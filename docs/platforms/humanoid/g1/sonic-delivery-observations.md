@@ -106,12 +106,13 @@ documented timing bounds can be supplied.
 
 ## Read-only hardware probe
 
-`demo_g1_sonic_delivery.py` (`/scripts/demo_g1_sonic_delivery.py`) runs
+[`demo_g1_sonic_delivery.py`](/scripts/demo_g1_sonic_delivery.py) runs
 the native DimOS RealSense camera, three DDS readers and the delivery adapter
 for 2–30 seconds. It creates no service, policy client, robot command writer or
 controller client. It saves one image and a JSON report, then stops its camera,
 subscriptions, adapter and Zenoh sessions. DDS participants close at process
-exit. Native-camera dependencies must already be installed; the script does
+exit. It needs the DDS extra (`uv sync --extra dds --inexact`) for its
+readers. Native-camera dependencies must already be installed; the script does
 not build or install them.
 
 The 2026-10-13 [PC2 ownership check](/docs/artifacts/g1_delivery_observation_20261013/pc2-preflight.json)

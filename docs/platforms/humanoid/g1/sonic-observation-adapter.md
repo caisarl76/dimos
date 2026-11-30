@@ -172,7 +172,7 @@ describes the latest paired observation, not controller or task readiness.
 
 ## Bounded hardware diagnostic
 
-`scripts/demo_g1_sonic_observation.py` (`/scripts/demo_g1_sonic_observation.py`)
+[`scripts/demo_g1_sonic_observation.py`](/scripts/demo_g1_sonic_observation.py)
 starts only the native camera, feedback subscriber and observation adapter.
 It uses unique loopback topics, listens on an isolated unwritten
 `measured_state` topic, saves one RGB snapshot and reports freshness. Collection

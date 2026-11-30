@@ -258,8 +258,14 @@ cd /home/unitree/dimos-g1-service-20261014
 ```
 
 17° is the 0.3 rad move that passed at 11:56. Session journals go to `~/.local/state/dimos/sonic-arm/`.
-Stop the blueprint with Ctrl-C (or `dimos stop`); that requests the planner, and native control keeps
-running.
+To stop, first retreat the arm. The motion skills return "started" while the arm still moves, and
+shutdown can hand a raised arm to the native planner before its retreat completes. So:
+
+1. Run `dimos mcp call stop_arm`.
+2. Wait for the `stop_arm` completion update. `dimos mcp call` does not print it; watch
+   `dimos log -f` (or the agent's reply) for it.
+3. Then stop the blueprint with Ctrl-C (or `dimos stop`). That requests the planner, and native
+   control keeps running.
 
 **Agent variant: `unitree-g1-sonic-arm-agentic`** (installed on pc2 2026-10-15). **Run on the robot
 2026-10-15 16:59, PASS:** "swing your left arm forward 17 degrees" made one tool call, the shoulder
