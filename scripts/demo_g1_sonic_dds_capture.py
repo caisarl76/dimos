@@ -88,8 +88,10 @@ def capture(interface: str, endpoint: str, seconds: float) -> dict[str, Any]:
                         "taken_monotonic": time.monotonic(),
                         "source_timestamp_ns": state.sample_info.source_timestamp,
                         "publication_handle": handle,
-                        "q": [float(m.q) for m in motors],
-                        "dq": [float(m.dq) for m in motors],
+                        # Nonfinite readings become null so one bad value can't void the report;
+                        # the comparator skips that pair.
+                        "q": [float(m.q) if math.isfinite(m.q) else None for m in motors],
+                        "dq": [float(m.dq) if math.isfinite(m.dq) else None for m in motors],
                     }
             if socket.poll(2):
                 parts = socket.recv_multipart()

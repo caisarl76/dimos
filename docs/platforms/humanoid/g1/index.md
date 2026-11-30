@@ -4,11 +4,11 @@
 
 The [G1 SONIC service implementation log](/docs/platforms/humanoid/g1/implementation-log.md) records progress on the external-controller integration. The [2026-10-07 checkpoint](/docs/platforms/humanoid/g1/implementation-log-2026-10-07.md) distinguishes local implementation, simulation results, prior hardware observations and work still unverified.
 
-The validation pages are run records. Only their summaries (Markdown and JSON) are under
-`docs/artifacts/`. The run scripts they name there (`demo_*.py`, `demo_*.sh`, `test_*.py`) and the raw
-output are archived on the G1 development workstation, not in this repository. Their commands record
-what was run, not steps to repeat. The reusable probes are in `scripts/` and are linked from their
-pages.
+The validation pages are run records. Their summaries (Markdown and JSON) and some raw captures are
+under `docs/artifacts/`. Most raw captures and one-off run scripts (`demo_*.py`, `demo_*.sh`,
+`test_*.py`) are archived on the G1 development workstation. Commands that name an archived script
+record what was run, not steps to repeat. The reusable probes are in `scripts/` and are linked from
+their pages.
 
 ## Requirements
 
