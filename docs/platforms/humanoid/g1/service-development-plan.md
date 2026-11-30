@@ -20,7 +20,7 @@ Proposed acceptance run: 20 operator-supervised attempts with fixed initial cond
 
 DimOS's [native D435i runtime is now built and verified on `.222`](/docs/platforms/humanoid/g1/pc2-222-camera-setup.md): two camera-only checks received RGB, aligned depth, calibration, and camera TF at the selected 640×480/15 fps profile, then stopped cleanly. The installed launcher makes that check repeatable. Camera-to-robot calibration and timestamp synchronization remain open. A bracketed clock comparison found `.222` approximately 550 seconds behind the workstation; neither clock was adjusted.
 
-Test procedures, results, and original inventory are in the [resource guide](/docs/platforms/humanoid/g1/resource-guide.md). The two examples are joint control (`/scripts/demo_g1_sim_manipulation.py`) and Cartesian/linear control (`/scripts/demo_g1_sim_cartesian.py`).
+Test procedures, results, and original inventory are in the [resource guide](/docs/platforms/humanoid/g1/resource-guide.md). The two examples were joint control (`demo_g1_sim_manipulation.py`) and Cartesian/linear control (`demo_g1_sim_cartesian.py`); both are archived outside this repository.
 
 ## Control architecture decision
 

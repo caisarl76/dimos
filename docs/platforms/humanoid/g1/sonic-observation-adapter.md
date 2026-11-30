@@ -183,8 +183,8 @@ Run on PC2 with the required modules installed, an idle camera, the established
 native RealSense setup and an explicit telemetry endpoint:
 
 ```bash skip
-DIMOS_TRANSPORT=zenoh DIMOS_ZENOH_SCOUTING=false DIMOS_ZENOH_INTERFACE=lo \
-  DIMOS_ROBOT_IP= DIMOS_ROBOT_IPS= DIMOS_ZENOH_CONNECT= \
+DIMOS_TRANSPORT=zenoh ZENOH_SCOUTING=false ZENOH_INTERFACE=lo \
+  ROBOT_IP= ROBOT_IPS= ZENOH_CONNECT= \
   .venv/bin/python scripts/demo_g1_sonic_observation.py \
   --feedback-endpoint tcp://127.0.0.1:5557 \
   --seconds 10 --output /tmp/g1-observation-check

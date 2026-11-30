@@ -39,7 +39,9 @@ The run ID was `20261006-000320-unitree-g1-teleop`; its logs are under `logs/202
 
 **Python exercise: inspect → plan → preview → execute.**
 
-The reusable G1 simulation example (`/scripts/demo_g1_sim_manipulation.py`) attaches to this running stack. It requires `MujocoSimModule`, rejects a runtime containing `G1WholeBodyConnection`, and selects the `G1Manipulation` instance explicitly. Keep browser motion controls, WebXR, and other motion scripts idle while it runs: both arms share one pending plan on this module.
+The two G1 simulation examples, `demo_g1_sim_manipulation.py` and `demo_g1_sim_cartesian.py`, are not in this repository. They were run on 2026-10-06 against a manipulation API that main has since changed (`OperationStatus.FAULT` and `.COMPLETED` no longer exist), so the commands below are a record of that run, not steps to repeat. The scripts are archived with the raw run data on the G1 development workstation.
+
+The G1 simulation example (`scripts/demo_g1_sim_manipulation.py`, archived) attaches to this running stack. It requires `MujocoSimModule`, rejects a runtime containing `G1WholeBodyConnection`, and selects the `G1Manipulation` instance explicitly. Keep browser motion controls, WebXR, and other motion scripts idle while it runs: both arms share one pending plan on this module.
 
 Open `http://localhost:8095` on the workstation (or `http://192.168.0.62:8095` from the same LAN), then run from this checkout:
 
@@ -67,7 +69,7 @@ The initial attempt also caught a pre-existing `PLANNING` state left by an earli
 
 **Cartesian exercise: reach a hand-tip XYZ target.**
 
-After the joint exercise, run the Cartesian-reaching example (`/scripts/demo_g1_sim_cartesian.py`). It attaches to the same MuJoCo stack and selects `left_arm`. Open the manipulation panel before starting, and keep other motion controls idle:
+After the joint exercise, run the Cartesian-reaching example (`scripts/demo_g1_sim_cartesian.py`, archived). It attaches to the same MuJoCo stack and selects `left_arm`. Open the manipulation panel before starting, and keep other motion controls idle:
 
 ```bash skip
 .venv/bin/python scripts/demo_g1_sim_cartesian.py

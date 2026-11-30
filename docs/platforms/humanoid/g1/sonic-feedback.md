@@ -12,7 +12,7 @@ From `/home/jihun/work/dimos_dev`, the current venv already has the required pac
 uv sync --extra sonic-feedback --inexact
 ```
 
-Connect explicitly to the existing controller's **feedback** endpoint:
+Connect explicitly to the existing controller's **feedback** endpoint with [`demo_g1_sonic_feedback.py`](/scripts/demo_g1_sonic_feedback.py):
 
 ```bash skip
 .venv/bin/python scripts/demo_g1_sonic_feedback.py \
@@ -124,7 +124,7 @@ The [deployment trace](/docs/platforms/humanoid/g1/sonic-upstream-status.md#inst
 
 ## Compare SONIC with independent DDS feedback
 
-The capture script (`/scripts/demo_g1_sonic_dds_capture.py`) runs on PC2 using its existing Python packages. It constructs DDS readers for `rt/lowstate` and `rt/dex3/{left,right}/state`, plus a ZeroMQ subscriber to the SONIC feedback endpoint. It constructs no command writers or motion clients. Both streams are observed in one process using PC2's monotonic clock, avoiding the workstation-to-PC2 clock offset for this diagnostic.
+The [capture script](/scripts/demo_g1_sonic_dds_capture.py) runs on PC2 using its existing Python packages. It constructs DDS readers for `rt/lowstate` and `rt/dex3/{left,right}/state`, plus a ZeroMQ subscriber to the SONIC feedback endpoint. It constructs no command writers or motion clients. Both streams are observed in one process using PC2's monotonic clock, avoiding the workstation-to-PC2 clock offset for this diagnostic.
 
 Run these commands from the workstation checkout. SSH sends the script through stdin; it does not install code on PC2. The capture and report stay on the workstation:
 
@@ -138,7 +138,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=8 pc2_222 \
   /tmp/g1-sonic-dds-capture.json --max-gap 0.05
 ```
 
-The offline analyzer (`/scripts/demo_g1_sonic_dds_compare.py`) reuses the actual DimOS decoder on the saved SONIC wire bytes. It reports maximum absolute position/velocity differences for each joint, comparing the unchanged motor slots. It rejects repeated SONIC indices and declines pairs whose local read times differ by more than 50 ms, whose DDS values are invalid, or whose topic had multiple observed DDS publication handles. The 50 ms setting is a diagnostic pairing limit, not a sensor-age guarantee or validated control deadline. The capture records at most 20 SONIC rows per second, while counting all packets it receives.
+The [offline analyzer](/scripts/demo_g1_sonic_dds_compare.py) reuses the actual DimOS decoder on the saved SONIC wire bytes. It reports maximum absolute position/velocity differences for each joint, comparing the unchanged motor slots. It rejects repeated SONIC indices and declines pairs whose local read times differ by more than 50 ms, whose DDS values are invalid, or whose topic had multiple observed DDS publication handles. The 50 ms setting is a diagnostic pairing limit, not a sensor-age guarantee or validated control deadline. The capture records at most 20 SONIC rows per second, while counting all packets it receives.
 
 `comparison_available` (exit 0) means each group has at least one usable pair; it does **not** mean the errors are acceptable. Inspect the per-joint errors and read-time gaps. `insufficient_data` (exit 2) means one or more groups lack a usable pair. In particular, no SONIC publisher produces no comparison even when DDS is healthy. Agreement in stationary or symmetric poses cannot prove every joint permutation or anatomical finger label. These are local read times, not simultaneous sensor capture times, and a new SONIC index does not prove fresh underlying DDS measurements.
 

@@ -132,7 +132,7 @@ and [temporary-overlay cleanup](/docs/artifacts/g1_sonic_timing_20261013/pc2-cle
 
 ## Reusable diagnostic
 
-Source: capture script (`/scripts/demo_g1_sonic_dds_timing.py`) and
+Source: [capture script](/scripts/demo_g1_sonic_dds_timing.py) and
 offline analyzer (`/dimos/robot/unitree/g1/sonic_dds_timing.py`).
 The script requires both files to be available in PC2's Python environment;
 this audit used a temporary import overlay instead of installing them.

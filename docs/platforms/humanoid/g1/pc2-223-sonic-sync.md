@@ -261,9 +261,13 @@ cd /home/unitree/dimos-g1-service-20261014
 To stop, first retreat the arm. The motion skills return "started" while the arm still moves, and
 shutdown can hand a raised arm to the native planner before its retreat completes. So:
 
-1. Run `dimos mcp call stop_arm`.
-2. Wait for the `stop_arm` completion update. `dimos mcp call` does not print it; watch
-   `dimos log -f` (or the agent's reply) for it.
+1. Run `dimos mcp call stop_arm`. It returns at once, in one of two ways:
+   - `No arm motion is running.` The arm is idle. No update follows; go to step 3.
+   - `Stopping: the arm returns smoothly to its start pose; ...` A motion was running. Go to step 2.
+2. Wait for the running motion's final result. It carries the name of the original motion skill
+   (for example `move_left_arm_forward`), not `stop_arm`. `dimos mcp call` does not print it; in
+   `dimos log -f`, wait for the `Arm skill result` line with `tool=<that motion>` (or for the
+   agent's reply).
 3. Then stop the blueprint with Ctrl-C (or `dimos stop`). That requests the planner, and native
    control keeps running.
 
