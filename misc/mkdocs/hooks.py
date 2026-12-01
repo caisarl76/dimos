@@ -37,7 +37,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
 README_ASSETS = REPO_ROOT / "assets" / "readme"
 
-GITHUB_BLOB = "https://github.com/dimensionalOS/dimos/blob/main"
+# The fork: its G1 SONIC sources are not upstream.
+GITHUB_BLOB = "https://github.com/caisarl76/dimos/blob/main"
 
 # Repo-root absolute links that are source, not docs: these leave the site.
 SOURCE_ROOTS = (
