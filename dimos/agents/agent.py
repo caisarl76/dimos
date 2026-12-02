@@ -51,7 +51,7 @@ from dimos.utils.sequential_ids import SequentialIds
 
 logger = setup_logger()
 
-_RESPONSES_REASONING_MODEL_PREFIXES = ("gpt-5", "o1", "o3", "o4")
+_RESPONSES_REASONING_MODEL_PREFIXES = ("gpt-5", "gpt-6", "o1", "o3", "o4")
 # How much of a failed turn's error message goes into the agent's history.
 _FAILED_TURN_ERROR_CHARS = 300
 
@@ -62,8 +62,29 @@ def _preload_agent_deps() -> None:
     import langchain_openai  # noqa: F401
 
 
-def init_model(model_name: str, trace_dir: Path | None = None) -> Any:
+# Where each provider's LangChain chat model takes a reasoning-effort level.
+# Claude Opus 5.5 and Fable 5.2 always think; effort is their only depth control.
+_REASONING_EFFORT_OPTIONS: dict[str, Callable[[str], dict[str, Any]]] = {
+    "openai": lambda effort: {"reasoning_effort": effort},
+    "anthropic": lambda effort: {"thinking": {"type": "adaptive"}, "effort": effort},
+    "google_genai": lambda effort: {"thinking_level": effort},
+}
+
+
+def init_model(
+    model_name: str,
+    trace_dir: Path | None = None,
+    *,
+    max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
+    use_responses_api: bool | None = None,
+) -> Any:
     """Initialize a model while preserving LangChain provider resolution.
+
+    *model_name* is ``provider:model`` (``openai:``, ``anthropic:``, ``google_genai:``,
+    ``ollama:``, ...) or a bare OpenAI name; the model part passes through unchanged.
+    OpenAI reasoning models (``gpt-5*``, ``gpt-6*``, ``o1/o3/o4*``) use the Responses
+    API unless *use_responses_api* says otherwise.
 
     With *trace_dir*, every request/response body goes to disk whole
     (:mod:`dimos.agents.llm_trace`). Only OpenAI-backed models take the
@@ -74,19 +95,37 @@ def init_model(model_name: str, trace_dir: Path | None = None) -> Any:
     from langchain.chat_models import init_chat_model
     from langchain_openai import ChatOpenAI
 
-    client = None if trace_dir is None else tracing_http_client(trace_dir)
-    if ":" in model_name or not model_name.startswith(_RESPONSES_REASONING_MODEL_PREFIXES):
-        model = init_chat_model(model=model_name)
-        if client is not None and isinstance(model, ChatOpenAI):
-            return init_chat_model(model=model_name, http_client=client)
-        return model
+    provider, separator, name = model_name.partition(":")
+    if not separator:
+        provider, name = "", model_name
+    is_openai = provider in ("", "openai")
+    if use_responses_api is None:
+        use_responses_api = is_openai and name.startswith(_RESPONSES_REASONING_MODEL_PREFIXES)
+    if use_responses_api and not is_openai:
+        raise ValueError(f"use_responses_api needs an OpenAI model, got {model_name!r}")
 
-    return ChatOpenAI(
-        model=model_name,
-        use_responses_api=True,
-        reasoning={"effort": "medium", "summary": "auto"},
-        http_client=client,
-    )
+    client = None if trace_dir is None else tracing_http_client(trace_dir)
+    if use_responses_api:
+        return ChatOpenAI(
+            model=name,
+            use_responses_api=True,
+            reasoning={"effort": reasoning_effort or "medium", "summary": "auto"},
+            max_completion_tokens=max_tokens,
+            http_client=client,
+        )
+
+    options: dict[str, Any] = {}
+    if max_tokens is not None:
+        options["max_tokens"] = max_tokens
+    if reasoning_effort is not None:
+        effort_options = _REASONING_EFFORT_OPTIONS.get(provider or "openai")
+        if effort_options is None:
+            raise ValueError(f"reasoning_effort is not supported for {model_name!r}")
+        options.update(effort_options(reasoning_effort))
+    model = init_chat_model(model=model_name, **options)
+    if client is not None and isinstance(model, ChatOpenAI):
+        return init_chat_model(model=model_name, http_client=client, **options)
+    return model
 
 
 class AgentConfig(ModuleConfig):
@@ -96,6 +135,11 @@ class AgentConfig(ModuleConfig):
     # None: the McpServer in this blueprint; without one the agent has no tools.
     mcp_server_url: str | None = None
     trace_dir: Path | None = None
+    # Output-token cap; thinking tokens count against it on reasoning models.
+    max_tokens: int | None = None
+    reasoning_effort: str | None = None
+    # None: Responses API for OpenAI reasoning models (gpt-5*, gpt-6*, o-series).
+    use_responses_api: bool | None = None
 
 
 class Agent(BaseAgent):
@@ -293,7 +337,13 @@ class Agent(BaseAgent):
 
                 model = MockModel(json_path=self.config.model_fixture)
             else:
-                model = init_model(self.config.model, trace_dir=self.config.trace_dir)
+                model = init_model(
+                    self.config.model,
+                    trace_dir=self.config.trace_dir,
+                    max_tokens=self.config.max_tokens,
+                    reasoning_effort=self.config.reasoning_effort,
+                    use_responses_api=self.config.use_responses_api,
+                )
             logger.info(
                 "Agent model ready.",
                 model=self.config.model_fixture or self.config.model,

@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 from pytest_mock import MockerFixture
 
+from dimos.agents.skills import move_to
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Transform import Transform
@@ -31,7 +32,6 @@ from dimos.navigation.go2.replanning_a_star import global_planner
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, StopMessage
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
-from dimos.robot.unitree import unitree_skill_container
 from dimos.robot.unitree.unitree_skill_container import UnitreeSkillContainer
 
 
@@ -74,12 +74,12 @@ def test_move_to_before_planner_inputs_returns_failure(
     )
     tfbuffer.return_value.get.return_value = pose
     # Advance the skill's polling clock without sleeping or mocking navigation results.
-    clock = mocker.patch.object(unitree_skill_container, "time")
+    clock = mocker.patch.object(move_to, "time")
     clock.monotonic.side_effect = count()
 
     result = skill.move_to(x=0.3, relative=True)
 
-    assert result == (
+    assert result.message == (
         f"Navigation failed: {reason}. "
         "Robot is at x=1.00 y=1.00 heading=0deg; goal was x=1.30 y=1.00 heading=0deg."
     )
@@ -113,7 +113,7 @@ def test_move_to_reports_failed_turn_reason(
         UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock
     )
     tfbuffer.return_value.get.return_value = pose
-    clock = mocker.patch.object(unitree_skill_container, "time")
+    clock = mocker.patch.object(move_to, "time")
     clock.monotonic.side_effect = count()
     log = mocker.spy(global_planner.logger, "info")
     set_goal = navigation.set_goal
@@ -129,7 +129,7 @@ def test_move_to_reports_failed_turn_reason(
 
     result = skill.move_to(degrees=180, relative=True)
 
-    assert result == (
+    assert result.message == (
         f"Navigation failed: {reason}. "
         "Robot is at x=1.00 y=1.00 heading=0deg; goal was x=1.00 y=1.00 heading=180deg."
     )
@@ -178,7 +178,7 @@ def test_move_to_reports_external_cancellation(
         UnitreeSkillContainer, "tfbuffer", new_callable=mocker.PropertyMock
     )
     tfbuffer.return_value.get.return_value = pose
-    clock = mocker.patch.object(unitree_skill_container, "time")
+    clock = mocker.patch.object(move_to, "time")
     clock.monotonic.side_effect = count()
     log = mocker.spy(global_planner.logger, "info")
     actions = {
@@ -202,7 +202,7 @@ def test_move_to_reports_external_cancellation(
 
     result = skill.move_to(x=2, relative=True)
 
-    assert result == (
+    assert result.message == (
         f"Navigation cancelled: {reason}. "
         "Robot is at x=1.00 y=1.00 heading=0deg; goal was x=3.00 y=1.00 heading=0deg."
     )
