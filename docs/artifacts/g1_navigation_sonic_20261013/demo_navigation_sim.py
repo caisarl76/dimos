@@ -297,6 +297,11 @@ def main() -> None:
     parser.add_argument("--gpu", required=True)
     parser.add_argument("--reference-port", type=int, required=True)
     parser.add_argument("--feedback-port", type=int, required=True)
+    parser.add_argument(
+        "--agentic",
+        action="store_true",
+        help="Two-host only: pc2 also serves the agent skills over MCP on 127.0.0.1",
+    )
     parser.add_argument("--pacing", choices=["relative", "absolute"], default="absolute")
     parser.add_argument(
         "--binary", type=Path, help="Explicit private native binary for a matched A/B trial"

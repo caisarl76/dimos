@@ -1,0 +1,137 @@
+# G1 frontier agent monitoring
+
+This page is the operator runbook for watching the G1 frontier agent. It has one written command set for each step: the simulator, the two-host simulator, and the real robot.
+
+The monitor is `dimos/robot/unitree/g1/agent_monitor.py`. It is a read-only process on the workstation. It measures how old each watched topic is, how long the LLM waits, whether a stop was confirmed, and how goals end. It prints text and alerts. It does not send commands.
+
+## What is verified, and what is not
+
+Verified on 2026-12-02 on the workstation (logs under `logs/monitor/`):
+
+- Step 1, stream loss: after `dimos stop`, `STALE odom` showed after 1.3 s and `STALE color_image` after 2.6 s.
+- Step 1, LLM stall: with the model stub set to a 45 s delay, `LLM_SLOW` showed 20.6 s after the message and cleared when the stub answered.
+- Step 1, run isolation: the simulator ran in Zenoh domain `a`. A small publisher sent `odom` in domain `b`. After the simulator stopped, the monitor of domain `a` showed `STALE odom`. The monitor of domain `b` still showed a fresh `odom`.
+- Step 1, stop: the real model called `stop_moving`. The result began with `Stopped.` and no `STOP_` alert showed.
+- Step 1, Cockpit in Chromium: the head camera showed live frames, the map showed the robot marker and a green path during a simulated move, and the chat displayed a browser message and the local model stub’s reply.
+- Step 2, two-host simulator with `--agentic`: one monitor log has fresh `odometry`, `lidar_raw` and `imu_raw`, a parsed `navigation_status`, the agent's `navigation_status` tool call with its result and reply, `STALE` and `NAV_FAULT` lines during the simulator's outage cases, and the phase change `stopping` then `disarmed`.
+
+Not verified:
+
+- In the two-host sim check, the model is a scripted stub (`demo_slow_llm.py`). It is not a real LLM. The check proves the path from agent to MCP to skills to monitor.
+- The two-host simulator run ended with a failed assertion of its own (`unsupported/no resets required`). Three runs without `--agentic` on the same day failed with the same assertion. So this run does not show whether `--agentic` changes the simulator verdict.
+- No hardware check of the monitor has been run.
+- The camera alert on hardware is pending (see Limits).
+- The native guard line has not been run on hardware.
+
+## Step 1: simulator
+
+Start the simulator with the cockpit blueprint, then start the monitor in a second terminal.
+
+```bash skip
+dimos --simulation mujoco --viewer rerun run --local-relay unitree-g1-agentic-cockpit \
+  --agent.trace-dir logs/llm-trace/$(date +%Y%m%d-%H%M%S)
+python -m dimos.robot.unitree.g1.agent_monitor --profile sim --log logs/monitor/$(date +%Y%m%d-%H%M%S).jsonl
+```
+
+Optional tools, each in its own terminal: `dimos agentspy`, `dimos spy`, `dimos top`, `dimos log -f`.
+
+For a namespaced run, pass `--zenoh-domain <name>` to the simulator and `--domain <name>` to the monitor. A second publisher in a different Zenoh domain is sufficient to verify isolation.
+
+## Step 2: two-host simulator
+
+The two-host simulator is started with `run_two_host.sh <run-name> --agentic`. Then attach the monitor, the agent, or one question with `monitor_two_host.sh`. The scripts are in `docs/artifacts/g1_navigation_sonic_20261013/`.
+
+```bash skip
+cd docs/artifacts/g1_navigation_sonic_20261013
+./run_two_host.sh <run-name> --agentic
+./monitor_two_host.sh <run-name> monitor logs/monitor/$(date +%Y%m%d-%H%M%S).jsonl
+./monitor_two_host.sh <run-name> agent
+./monitor_two_host.sh <run-name> ask "<text>"
+```
+
+Run each `monitor_two_host.sh` line in its own terminal. The `agent` mode starts the scripted model stub and the agent. The `ask` mode sends one message to the agent. Do not use `dimos agent-send` here: it publishes on the pc2 side, and the agent listens on the peer side.
+
+Start the attachment once the run manifest exists. It waits up to three minutes for that run’s peer router. The log path is relative to the repository root.
+
+The simulator script cancels goals on purpose, so `GOAL_FAILS` shows during this run. That is expected here.
+
+The simulator runs in a private network namespace. The Rerun web page is not reachable from the host browser. Check the map view on the hardware harness (Step 3).
+
+## Step 3: real robot
+
+Create the local `logs/monitor` directory before redirecting the sampler output. Run these commands on the workstation after the walk harness shows its menu. Before the session, run `bash launch.sh --check-only` on pc2. This is the readiness probe.
+
+```bash skip
+PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/workstation/rerun_view.py
+AGENT__MCP_SERVER_URL=http://<pc2>:9990/mcp dimos run unitree-g1-sonic-navigation-agent \
+  --agent.trace-dir logs/llm-trace/$(date +%Y%m%d-%H%M%S)
+python -m dimos.robot.unitree.g1.agent_monitor --profile sonic \
+  --router tcp/127.0.0.1:17211 --mcp-url http://<pc2>:9990/mcp \
+  --native-log logs/monitor/native.jsonl --log logs/monitor/$(date +%Y%m%d-%H%M%S).jsonl
+ssh pc2 'tail -n 0 -F <pc2 run directory>/walk-<session>.jsonl' > logs/monitor/native.jsonl
+dimos agentspy
+ssh pc2 'tegrastats --interval 2000 & while sleep 2; do echo "loadavg $(cut -d" " -f1-3 /proc/loadavg) / $(nproc) cpus"; done'
+```
+
+Run each command in its own terminal. Open the Rerun URL that `rerun_view.py` prints.
+
+Screen layout:
+
+| Position | Content |
+|---|---|
+| Left | Rerun |
+| Right, top | the monitor |
+| Right, middle | `dimos agentspy` |
+| Right, bottom | the pc2 load terminal |
+
+## What the monitor shows
+
+The display has these labels:
+
+| Label | Meaning |
+|---|---|
+| `session phase (pc2)` | Phase of the SONIC navigation session on pc2. Phase `active` means the operator began a session. |
+| `peer planner (workstation)` | State of the planner on the workstation. |
+| `native IDLE` | Whether the native controller is known to be idle. `unknown` is the normal reading until a stop is confirmed. |
+| `native guard (pc2 sampler)` | Newest row of the walk-harness sampler log. |
+| `stop:` | Note about the last stop, for example `session already disarmed`. |
+
+### Evidence rules
+
+The monitor accepts only this proof.
+
+| Question | Proof | Not proof |
+|---|---|---|
+| Sim stop confirmed? | A `stop_moving` tool result whose text is JSON with `message` starting `Stopped.` (`MoveToSkillContainer.stop_moving` returns it only after the planner is idle and the pose is still). | Any other text. A failed tool call reaches the agent as plain exception text: `Agent._mcp_tool_to_langchain.call_tool` drops MCP `isError`, so `ToolMessage.status` stays `success`. |
+| SONIC stop confirmed? | Both: (a) the `stop_walking` result says `Stopping: navigation phase stopping.` (this stop moved the session into `stopping`), and (b) a `navigation_status` poll that **started after** that result reports phase `disarmed`. From `stopping`, the session reaches `disarmed` only after the native IDLE acknowledgement, the peer cancel confirmation and settling (`SonicNavigationSession.tick`). | Phase `stopping`. A poll that started before the result, even if it returns after it. No `--mcp-url`. |
+| SONIC stop with nothing to stop? | The result says phase `disarmed` or `pose`: `SonicNavigationSession.end` returns at once and sends nothing. The display says `stop: session already disarmed`. No alert. Native IDLE stays `unknown`. | This is not a native acknowledgement. |
+| SONIC stop failed? | The result says phase `fault`, or any other text, or a poll that started after the result reports phase `fault`. | |
+| Goal ended without arrival (SONIC)? | A `goal_reached` message with `data == False` on the peer router. `GlobalPlanner.cancel_goal` publishes `Bool(arrived)` once per terminal outcome. A `False` that follows a stop tool call for the same goal is a cancel and is not counted. | `walk_to` returning `Walking to …` (that is goal acceptance only). |
+| Goal ended without arrival (sim)? | A `move_to` tool result with `metadata.outcome` other than `reached` or `superseded` (`move_to` blocks until the terminal outcome). | |
+| Native SONIC IDLE? | `native IDLE: confirmed by session` only from the confirmed-stop rule above. Otherwise `native IDLE: unknown`. | Peer planner state `idle`. That is the workstation planner, not the native controller. An already-disarmed stop result. |
+| Native guard state (hardware)? | The newest row of the walk-harness sampler log (`walk_agent.py` writes `/verification/walk-<session>.jsonl` at 25 Hz): `mode`, `latched`, `lease_armed`, and feedback age = row `monotonic` minus row `feedback_monotonic` (both are pc2 clocks). The row must have reached the workstation less than `--native-budget` seconds ago. | A row older than the budget (the display says `unknown`, samples stopped). An error row. A row with `feedback` false. |
+
+### Alert table
+
+Defaults are calibration knobs. On the real robot, the first action for every alert is the native stop.
+
+| Alert | Condition | Default | What the operator does |
+|---|---|---|---|
+| `WAITING <topic>` | topic never received since start, after the grace time | `--grace 5` | Native stop on the real robot. Check that the source process runs and that the router or domain is right. |
+| `STALE <topic> <age>s` | time since last receipt > budget | sim: `odom` 1.0, `color_image` 2.0. sonic: `odometry` 1.0, `lidar_raw` 1.0, `imu_raw` 1.0. Override or add with `--watch name=seconds` | Native stop on the real robot. Do not send new goals until the topic is fresh. |
+| `LLM_SLOW <s>s` | last agent message is a Human or Tool message, agent not idle, wait > budget | `--llm-budget 20` | Native stop on the real robot. Check the model endpoint and the trace directory. |
+| `STOP_UNCONFIRMED <s>s` | a stop tool call has no proof (Evidence rules) after budget | `--stop-budget 5` | Native stop. Do not assume the robot is stopped. |
+| `STOP_FAILED` | a stop result that is not proof (sim); a SONIC stop result with phase `fault` or unknown text; or phase `fault` in a poll started after the stop result. Stays until a later confirmed stop | | Native stop. Read the stop result in `dimos agentspy`. |
+| `NATIVE_LOG_STALE <s>s` | `--native-log` is set and no new sampler row arrived within the budget | `--native-budget 3` | Native stop. Check that the walk harness runs and that the ssh tail is alive. |
+| `GOAL_FAILS <n>` | n goals in a row that were refused or ended without arrival | `--goal-fail-limit 3` | Native stop. Look at the map in Rerun before the next goal. |
+| `NAV_FAULT <text>` | session phase `fault`, a session or peer fault other than `None`, peer status unavailable, or status text that does not parse | poll every `--mcp-period 2` | Native stop. Read `<text>` and the pc2 logs. |
+| `MCP_UNREACHABLE` | the MCP poll fails or times out | timeout 1 s | Native stop. Check the network to pc2 and the MCP server. |
+
+## Limits
+
+- **pc2 load limits are initial values.** They are: load average above the CPU count, or a `tegrastats` temperature within 10 °C of its trip point (`/sys/class/thermal/thermal_zone*/trip_point_0_temp`). To confirm on the first hardware run.
+- **Camera alert on hardware: pending.** The `sonic` profile has no camera row until the head-camera stream is ported (decision B1). After that, run with `--watch color_image=2.0`.
+- **Native guard line.** It reads the walk-harness sampler log, so it works only while the harness runs. `<pc2 run directory>` is the host directory that `launch.sh` mounts at `/verification`. `<session>` is the harness output directory name. Rows arrive in bursts, because the file is buffered. `unknown (samples stopped …)` for more than a few seconds means the sampler or the ssh tail stopped. Not yet run on hardware. Guard fields that the sampler does not record stay open until a pc2 re-provision.
+- **`GOAL_FAILS`** counts refusals and goals that ended without arrival. A session ended by the harness also counts.
+- **Stops.** The monitor sees only stops that the agent makes. An operator's native stop or a direct MCP call does not appear on `/agent`.
+- **Topic age** is receipt age on the workstation. Source-stamp checks stay in the readiness probe and `NavigationReadiness`.

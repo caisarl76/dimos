@@ -51,6 +51,8 @@ import numpy as np
 import psutil
 import zmq
 
+from dimos.agents.mcp.constants import mcp_url
+from dimos.agents.mcp.mcp_server import DEFAULT_MCP_PORT, McpServer
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -58,6 +60,9 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2 import (
     unitree_g1_sonic_navigation_pc2,
+)
+from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic import (
+    unitree_g1_sonic_navigation_pc2_agentic,
 )
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
@@ -358,8 +363,13 @@ def observe_peer(
                 log.write(json.dumps({"monotonic": time.monotonic(), "error": repr(exc)}) + "\n")
 
 
-def build_pc2(output: Path) -> ModuleCoordinator:
-    blueprint = unitree_g1_sonic_navigation_pc2.solidify()
+MCP_HOST = "127.0.0.1"  # the graph validator refuses all interfaces
+
+
+def build_pc2(output: Path, agentic: bool = False) -> ModuleCoordinator:
+    blueprint = (
+        unitree_g1_sonic_navigation_pc2_agentic if agentic else unitree_g1_sonic_navigation_pc2
+    ).solidify()
     parsed = BlueprintConfigParser(blueprint).parse(
         environ={},
         overrides={
@@ -392,6 +402,7 @@ def build_pc2(output: Path) -> ModuleCoordinator:
                 "zenoh_gossip": True,
                 "serve_coordinator_rpc": False,
             },
+            **({McpServer.name: {"host": MCP_HOST}} if agentic else {}),
         },
     )
     return ModuleCoordinator.build(blueprint, parsed)
@@ -483,6 +494,8 @@ def run_two_host(args: Any) -> None:
         "interfaces": socket.if_nameindex(),
         "gpu": args.gpu,
         "ports": PORTS,
+        "pid": os.getpid(),
+        **({"mcp_url": mcp_url(MCP_HOST, DEFAULT_MCP_PORT)} if args.agentic else {}),
         "peer_clock_offsets_s": PEER_CLOCK_OFFSETS,
         "binary_sha256": sha(binary),
         "peer_native_sha256": {name: sha(path) for name, path in natives.items()},
@@ -731,7 +744,7 @@ def run_two_host(args: Any) -> None:
 
     def attach_pc2() -> None:
         nonlocal pc2, execution
-        pc2 = build_pc2(args.output)
+        pc2 = build_pc2(args.output, args.agentic)
         execution = pc2.get_instance(SonicExecutionModule)
         unsubscribe.append(
             pc2.transports[("navigation_input", NavigationInput)].subscribe(record_input)
