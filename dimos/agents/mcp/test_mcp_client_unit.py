@@ -318,6 +318,74 @@ def test_on_system_modules_ready_uses_responses_api_model(
     assert model.reasoning == {"effort": "medium", "summary": "auto"}
 
 
+@pytest.mark.parametrize("model_name", ["gpt-6.2-astra", "openai:gpt-6.2-astra"])
+def test_openai_reasoning_models_use_responses_api_with_or_without_prefix(
+    model_name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider prefix must not route a reasoning model off the Responses API."""
+    from langchain_openai import ChatOpenAI
+
+    from dimos.agents.agent import init_model
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    model = init_model(model_name, max_tokens=4096, reasoning_effort="high")
+
+    assert isinstance(model, ChatOpenAI)
+    assert model.model_name == "gpt-6.2-astra"
+    assert model.use_responses_api is True
+    assert model.reasoning == {"effort": "high", "summary": "auto"}
+    assert model.max_tokens == 4096
+
+
+def test_use_responses_api_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The override turns the Responses API off for a reasoning model, or on for any OpenAI one."""
+    from dimos.agents.agent import init_model
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    assert init_model("openai:gpt-6.2-astra", use_responses_api=False).use_responses_api is not True
+    assert init_model("gpt-4o", use_responses_api=True).use_responses_api is True
+    with pytest.raises(ValueError, match="needs an OpenAI model"):
+        init_model("anthropic:claude-opus-5-5", use_responses_api=True)
+
+
+def test_anthropic_model_takes_adaptive_thinking_effort_and_output_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from langchain_anthropic import ChatAnthropic
+
+    from dimos.agents.agent import init_model
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "constructor-only")
+    model = init_model("anthropic:claude-fable-5-2", max_tokens=32000, reasoning_effort="high")
+
+    assert isinstance(model, ChatAnthropic)
+    assert model.model == "claude-fable-5-2"
+    assert model.max_tokens == 32000
+    assert model.thinking == {"type": "adaptive"}
+    assert model.effort == "high"
+
+
+def test_google_model_takes_thinking_level_and_output_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
+    from dimos.agents.agent import init_model
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "constructor-only")
+    model = init_model("google_genai:gemini-4-argon", max_tokens=32000, reasoning_effort="high")
+
+    assert isinstance(model, ChatGoogleGenerativeAI)
+    assert model.model.removeprefix("models/") == "gemini-4-argon"
+    assert model.max_output_tokens == 32000
+    assert model.thinking_level == "high"
+
+
+def test_reasoning_effort_on_an_unmapped_provider_fails_loudly() -> None:
+    from dimos.agents.agent import init_model
+
+    with pytest.raises(ValueError, match="reasoning_effort is not supported"):
+        init_model("ollama:qwen3:8b", reasoning_effort="high")
+
+
 @pytest.mark.parametrize("model_name", ["gpt-4o", "ollama:qwen3:8b", "huggingface:Qwen/Qwen3-8B"])
 def test_on_system_modules_ready_resolves_non_reasoning_models(
     configured_mcp_client: Agent, model_name: str

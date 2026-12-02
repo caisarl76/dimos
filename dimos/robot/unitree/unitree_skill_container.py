@@ -14,28 +14,15 @@
 
 from __future__ import annotations
 
-import datetime
 import difflib
-import math
-import time
 
 from dimos.agents.annotation import skill
-from dimos.core.core import rpc
-from dimos.core.module import Module
-from dimos.core.stream import In
-from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
-from dimos.msgs.geometry_msgs.Quaternion import Quaternion
-from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.navigation.base import NavigationState
-from dimos.navigation.go2.replanning_a_star.spec import NavigationInterfaceSpec
+from dimos.agents.skills.move_to import MoveToSkillContainer
 from dimos.robot.unitree.go2.connection_spec import GO2ConnectionSpec
 from dimos.robot.unitree.webrtc_connect import RTC_TOPIC
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
-
-_POSE_TIMEOUT = 5.0
 
 
 UNITREE_WEBRTC_CONTROLS: list[tuple[str, int, str]] = [
@@ -194,127 +181,10 @@ _UNITREE_COMMANDS = {
 }
 
 
-def _goal_pose(
-    current: PoseStamped, x: float, y: float, degrees: float | None, relative: bool
-) -> PoseStamped:
-    """Where move_to sends the robot, in the world frame."""
-    euler = current.orientation.to_euler()
-    if relative:
-        position = current.position + current.orientation.rotate_vector(Vector3(x, y, 0))
-        yaw = euler.yaw + math.radians(degrees or 0.0)
-    else:
-        position = Vector3(x, y, current.position.z)
-        yaw = euler.yaw if degrees is None else math.radians(degrees)
-    orientation = Quaternion.from_euler(Vector3(euler.roll, euler.pitch, yaw))
-    return PoseStamped(position=position, orientation=orientation, frame_id="world")
-
-
-def _pose_text(pose: PoseStamped) -> str:
-    yaw = math.degrees(pose.orientation.to_euler().yaw)
-    return f"x={pose.position.x:.2f} y={pose.position.y:.2f} heading={yaw:.0f}deg"
-
-
-class UnitreeSkillContainer(Module):
+class UnitreeSkillContainer(MoveToSkillContainer):
     """Container for Unitree Go2 robot skills using the new framework."""
 
-    _navigation: NavigationInterfaceSpec
     _connection: GO2ConnectionSpec
-
-    tf: In[TFMessage]
-
-    @rpc
-    def start(self) -> None:
-        super().start()
-        # Subscribe before the first skill call so incoming poses are retained.
-        self.tfbuffer  # noqa: B018
-
-    @rpc
-    def stop(self) -> None:
-        super().stop()
-
-    @skill
-    def move_to(
-        self, x: float = 0.0, y: float = 0.0, degrees: float | None = None, relative: bool = False
-    ) -> str:
-        """Move to a position and wait until the robot arrives or gives up.
-
-        By default x, y are world coordinates in meters: the frame odometry and the
-        lidar readouts use, +x east and +y north. degrees is the world heading to
-        face on arrival (0 = +x, 90 = +y).
-
-        With relative=True, x is forward and y is left in meters from where the
-        robot stands now, and degrees is a turn relative to its current heading.
-
-        Example calls:
-
-            move_to(x=3.2, y=-0.5)                   # go to world (3.2, -0.5)
-            move_to(x=3.2, y=-0.5, degrees=90)       # ...and end up facing north
-            move_to(x=2, y=-1, relative=True)        # 2 m forward, 1 m right
-            move_to(x=-1, relative=True)             # back up 1 m
-            move_to(degrees=-90, relative=True)      # turn right 90 degrees in place
-            move_to(y=3, degrees=90, relative=True)  # 3 m left, and face that way
-
-        Returns the outcome and where the robot ended up, in world coordinates.
-        """
-        x, y = float(x), float(y)
-        degrees = None if degrees is None else float(degrees)
-
-        # Startup may complete before the first TF message reaches this module.
-        tf = self.tfbuffer.get("world", "base_link", forward_tolerance=_POSE_TIMEOUT)
-        if tf is None:
-            return "Failed to get the position of the robot."
-
-        goal = _goal_pose(tf.to_pose(), x, y, degrees, relative)
-        self._navigation.set_goal(goal)
-        outcome = self._wait_for_goal()
-
-        tf = self.tfbuffer.get("world", "base_link")
-        now = "unknown" if tf is None else _pose_text(tf.to_pose())
-        return f"{outcome}. Robot is at {now}; goal was {_pose_text(goal)}."
-
-    def _wait_for_goal(self, timeout: float = 100.0, settle: float = 2.0) -> str:
-        """Block until the planner arrives, gives up, or `timeout` passes.
-
-        The planner drops out of FOLLOWING_PATH for a moment every time it
-        replans, so a pause only counts as the end once it has lasted `settle`
-        seconds without the goal being reached.
-        """
-        # TODO: Improve this. This is not a nice way to do it. I should
-        # subscribe to arrival/cancellation events instead.
-        time.sleep(1.0)
-
-        deadline = time.monotonic() + timeout
-        idle_since: float | None = None
-        while time.monotonic() < deadline:
-            if self._navigation.is_goal_reached():
-                return "Navigation goal reached"
-            if self._navigation.get_state() == NavigationState.FOLLOWING_PATH:
-                idle_since = None
-            elif idle_since is None:
-                idle_since = time.monotonic()
-            elif time.monotonic() - idle_since > settle:
-                reason = self._navigation.get_goal_cancel_reason()
-                if reason is not None:
-                    outcome = "cancelled" if self._navigation.is_goal_cancelled() else "failed"
-                    return f"Navigation {outcome}: {reason}"
-                return "Navigation was cancelled or failed"
-            time.sleep(0.1)
-        return "Navigation timed out"
-
-    @skill
-    def wait(self, seconds: float) -> str:
-        """Wait for a specified amount of time.
-
-        Args:
-            seconds: Seconds to wait
-        """
-        time.sleep(seconds)
-        return f"Wait completed with length={seconds}s"
-
-    @skill
-    def current_time(self) -> str:
-        """Provides current time."""
-        return str(datetime.datetime.now())
 
     @skill
     def execute_sport_command(self, command_name: str) -> str:

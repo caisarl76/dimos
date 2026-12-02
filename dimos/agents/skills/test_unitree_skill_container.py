@@ -19,17 +19,14 @@ from typing import Any
 from langchain_core.messages import HumanMessage
 import pytest
 
+from dimos.agents.skills.move_to import _goal_pose
 from dimos.core.core import rpc
 from dimos.core.module import Module
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.navigation.base import NavigationState
-from dimos.robot.unitree.unitree_skill_container import (
-    _UNITREE_COMMANDS,
-    UnitreeSkillContainer,
-    _goal_pose,
-)
+from dimos.robot.unitree.unitree_skill_container import _UNITREE_COMMANDS, UnitreeSkillContainer
 
 
 class StubNavigation(Module):
