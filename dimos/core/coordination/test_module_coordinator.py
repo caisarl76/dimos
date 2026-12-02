@@ -51,7 +51,7 @@ from dimos.core.coordination.module_coordinator import (
 from dimos.core.coordination.worker_manager_python import WorkerManagerPython
 from dimos.core.core import rpc
 from dimos.core.global_config import GlobalConfig
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import IO, In, Out, Stream
 from dimos.core.transport import CloudflareTransport, PubSubTransport
@@ -914,6 +914,57 @@ def test_check_requirements_failure(mocker) -> None:
         _check_requirements(bp)
 
 
+class _EndpointConfig(ModuleConfig):
+    endpoint: str = "tcp://127.0.0.1:1"
+
+
+class _EndpointModule(Module):
+    config: _EndpointConfig
+
+
+def _reject_graph(seen: list[Any]) -> Callable[[Blueprint, Any], None]:
+    def check(blueprint: Blueprint, module_kwargs: Any) -> None:
+        seen.append(([a.module for a in blueprint.active_blueprints], module_kwargs))
+        raise ValueError("graph rejected")
+
+    return check
+
+
+def test_validators_see_final_graph_and_resolved_kwargs_before_startup(mocker) -> None:
+    seen: list[Any] = []
+    blueprint = autoconnect(
+        _EndpointModule.blueprint(endpoint="tcp://127.0.0.1:2").validators(_reject_graph(seen)),
+        ModuleC.blueprint(),
+    ).solidify()
+    parsed = BlueprintConfigParser(blueprint).parse(
+        environ={},
+        overrides={"g": {"viewer": "none"}, _EndpointModule.name: {"endpoint": "tcp://10.0.0.1:3"}},
+    )
+    configure = mocker.patch("dimos.core.coordination.module_coordinator._run_configurators")
+    materialize = mocker.patch("dimos.core.coordination.module_coordinator._materialize_transports")
+    start = mocker.patch.object(ModuleCoordinator, "start")
+
+    with pytest.raises(ValueError, match="graph rejected"):
+        ModuleCoordinator.build(blueprint, parsed)
+
+    assert seen[0][0] == [_EndpointModule, ModuleC]
+    assert seen[0][1][_EndpointModule.name]["endpoint"] == "tcp://10.0.0.1:3"
+    configure.assert_not_called()
+    materialize.assert_not_called()
+    start.assert_not_called()
+
+
+def test_load_blueprint_validators_run_before_workers(dynamic_coordinator, mocker) -> None:
+    seen: list[Any] = []
+    add_workers = mocker.spy(WorkerManagerPython, "add_workers")
+
+    with pytest.raises(ValueError, match="graph rejected"):
+        dynamic_coordinator.load_blueprint(ModuleA.blueprint().validators(_reject_graph(seen)))
+
+    assert seen[0] == ([ModuleA], {ModuleA.name: {}})
+    add_workers.assert_not_called()
+
+
 def test_missing_dependency_prevents_worker_and_transport_startup(mocker) -> None:
     mocker.patch.object(ModuleB, "check_dependencies", side_effect=ImportError("install extra"))
     start = mocker.patch.object(ModuleCoordinator, "start")
@@ -1538,6 +1589,101 @@ def test_shutdown_unblocks_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     looper.join(timeout=5)
     assert not looper.is_alive()
     assert stopped.is_set()
+
+
+class ValueProviderConfig(ModuleConfig):
+    value: str = ""
+
+
+class ValueProviderSpec(Spec, Protocol):
+    @rpc
+    def get_value(self) -> str: ...
+
+
+class ValueProvider(Module):
+    config: ValueProviderConfig
+
+    @rpc
+    def get_value(self) -> str:
+        return self.config.value
+
+
+class TwoRefConsumer(Module):
+    _a: ValueProviderSpec
+    _b: ValueProviderSpec
+
+
+def test_module_ref_remapped_to_instance_name() -> None:
+    blueprint = autoconnect(
+        ValueProvider.blueprint(instance_name="p_a", value="a"),
+        ValueProvider.blueprint(instance_name="p_b", value="b"),
+        TwoRefConsumer.blueprint(),
+    ).remappings([(TwoRefConsumer, "_a", "p_a"), (TwoRefConsumer, "_b", "p_b")])
+
+    coordinator = _build_without_rerun(blueprint)
+    try:
+        consumer = coordinator.get_instance(TwoRefConsumer)
+        assert consumer._a.get_value() == "a"
+        assert consumer._b.get_value() == "b"
+    finally:
+        coordinator.stop()
+
+
+def test_module_ref_remapped_to_unknown_instance_name_raises() -> None:
+    blueprint = autoconnect(
+        ValueProvider.blueprint(instance_name="p_a", value="a"),
+        TwoRefConsumer.blueprint(),
+    ).remappings([(TwoRefConsumer, "_a", "p_a"), (TwoRefConsumer, "_b", "nope")])
+
+    with pytest.raises(ValueError, match="nope"):
+        _build_without_rerun(blueprint)
+
+
+def test_namespaced_module_ref_remapped_to_instance_name() -> None:
+    blueprint = (
+        autoconnect(
+            ValueProvider.blueprint(instance_name="p_a", value="a"),
+            ValueProvider.blueprint(instance_name="p_b", value="b"),
+            TwoRefConsumer.blueprint(),
+        )
+        .remappings([(TwoRefConsumer, "_a", "p_a"), (TwoRefConsumer, "_b", "p_b")])
+        .namespace("pair")
+        .solidify()
+    )
+    consumer_name = f"pair/{TwoRefConsumer.name}"
+    assert blueprint.remapping_map[consumer_name, "_a"] == "pair/p_a"
+    assert blueprint.remapping_map[consumer_name, "_b"] == "pair/p_b"
+
+    coordinator = _build_without_rerun(blueprint)
+    try:
+        consumer = coordinator.get_instance(TwoRefConsumer)
+        assert consumer._a.get_value() == "a"
+        assert consumer._b.get_value() == "b"
+    finally:
+        coordinator.stop()
+
+
+def test_namespace_keeps_a_module_ref_to_an_outside_instance() -> None:
+    inner = TwoRefConsumer.blueprint().remappings([(TwoRefConsumer, "_a", "shared")])
+    remap = inner.namespace("pair").remapping_map
+    assert remap[f"pair/{TwoRefConsumer.name}", "_a"] == "shared"
+
+
+class NotAValueProvider(Module):
+    @rpc
+    def get_other(self) -> str:
+        return ""
+
+
+def test_module_ref_remapped_to_instance_missing_spec_methods_raises() -> None:
+    blueprint = autoconnect(
+        ValueProvider.blueprint(instance_name="p_a", value="a"),
+        NotAValueProvider.blueprint(instance_name="p_x"),
+        TwoRefConsumer.blueprint(),
+    ).remappings([(TwoRefConsumer, "_a", "p_a"), (TwoRefConsumer, "_b", "p_x")])
+
+    with pytest.raises(ValueError, match=r"\._b .*'p_x'.*ValueProviderSpec.*missing: get_value"):
+        _build_without_rerun(blueprint)
 
 
 class PlainPingSpec(Spec, Protocol):

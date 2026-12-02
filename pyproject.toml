@@ -398,6 +398,12 @@ scene = [
     "usd-core>=23.11",
 ]
 
+# Read-only feedback from an independently operated C++ GEAR-SONIC runtime.
+sonic-feedback = [
+    "pyzmq>=27.1.0",
+    "msgpack>=1.1.2",
+]
+
 all = [
     "dimos[apriltag,cuda,drone,manipulation,misc,scene,unitree,webrtc]",
 ]
@@ -408,7 +414,7 @@ autofix = ["ruff==0.14.3"]
 
 # Project deps shared by `tests` and `lint`.
 project-deps = [
-    "dimos[web,visualization,webrtc]",
+    "dimos[web,visualization,webrtc,sonic-feedback]",
     # Blackwell (sm_120) needs torch 2.7 from pytorch-cu128. Cap below 2.8.
     "torch>=2.1,<2.8",
     "torchvision>=0.16,<0.23",
@@ -684,6 +690,7 @@ python-dotenv = "dotenv"
 python-socketio = "socketio"
 PyTurboJPEG = "turbojpeg"
 pyyaml = "yaml"
+pyzmq = "zmq"
 rerun-sdk = "rerun"
 unitree-sdk2py-dimos = "unitree_sdk2py"
 usd-core = "pxr"
@@ -900,4 +907,6 @@ ignore = [
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.
     "web/shared/fixtures/manifests.json",
     "web/shared/fixtures/topics_invalid.json",
+    # Two-host sim harness: one script, run by hand.
+    "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
 ]

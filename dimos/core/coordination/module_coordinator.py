@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 import dataclasses
 import importlib
@@ -55,6 +55,7 @@ from dimos.core.transport import (
 )
 from dimos.core.transport_factory import make_transport, zenoh_prefix
 from dimos.spec.utils import (
+    get_protocol_method_signatures,
     is_spec,
     spec_annotation_compliance,
     spec_methods_without_rpc,
@@ -484,6 +485,7 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config
         )
+        _run_validators(blueprint, module_kwargs)
         global_config.update(**global_values)
         coordinator = cls(g=global_config, module_rpc_namespace=module_rpc_namespace)
         if parsed_config is None:
@@ -584,6 +586,7 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config, sparse_globals=True
         )
+        _run_validators(blueprint, module_kwargs)
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
             self._serve_coordinator_rpc = self._global_config.serve_coordinator_rpc
@@ -1064,6 +1067,15 @@ def _run_configurators(blueprint: Blueprint) -> None:
         sys.exit(1)
 
 
+def _run_validators(blueprint: Blueprint, module_kwargs: Mapping[str, Mapping[str, Any]]) -> None:
+    resolved = {
+        bp.name: {**bp.kwargs, **module_kwargs.get(bp.name, {})}
+        for bp in blueprint.active_blueprints
+    }
+    for check in blueprint.validator_checks:
+        check(blueprint, resolved)
+
+
 def check_module_dependencies(
     blueprint: Blueprint, parsed_config: ParsedBlueprintConfig | None = None
 ) -> None:
@@ -1183,6 +1195,11 @@ def resolve_module_refs(blueprint: Blueprint) -> dict[tuple[str, str], str]:
     for consumer in blueprint.active_blueprints:
         for reference in consumer.module_refs:
             replacement = blueprint.remapping_map.get((consumer.name, reference.name))
+            if isinstance(replacement, str):
+                resolved[consumer.name, reference.name] = _resolve_named_ref(
+                    consumer.name, reference, replacement, blueprint.active_blueprints
+                )
+                continue
             spec = (
                 replacement
                 if is_module_type(replacement) or is_spec(replacement)
@@ -1335,6 +1352,56 @@ def _resolve_single_ref(
     )
 
 
+def _check_named_provider(
+    consumer: str, module_ref: Any, instance: str, provider: type[ModuleBase]
+) -> None:
+    """A provider bound by instance name must meet the ref's spec, as a searched one must."""
+    spec = module_ref.spec
+    where = (
+        f"{consumer}.{module_ref.name} is remapped to instance {instance!r} ({provider.__name__})"
+    )
+    if is_module_type(spec):
+        if not issubclass(provider, spec):
+            raise ValueError(f"{where}, which is not a {spec.__name__}.")
+        return
+    if not spec_structural_compliance(provider, spec):
+        missing = [
+            name for name in get_protocol_method_signatures(spec) if not hasattr(provider, name)
+        ]
+        raise ValueError(
+            f"{where}, which does not meet the {spec.__name__} spec; missing: {', '.join(missing)}."
+        )
+    if not spec_annotation_compliance(provider, spec):
+        logger.warning(
+            _ref_msg(
+                consumer,
+                module_ref,
+                spec.__name__,
+                f"{instance} met the spec structurally but had annotation mismatches.\n"
+                f"Please either change the {spec.__name__} spec or the {provider.__name__} module.",
+            )
+        )
+    if without_rpc := spec_methods_without_rpc(provider, spec):
+        raise ValueError(
+            f"{where}, which has {', '.join(without_rpc)} without @rpc, "
+            "and a module reference can only call @rpc methods. Add @rpc to them."
+        )
+
+
+def _resolve_named_ref(
+    consumer: str, module_ref: Any, instance: str, atoms: Iterable[BlueprintAtom]
+) -> str:
+    """The instance name a ref is remapped to, once that instance exists and meets the ref's spec."""
+    provider = next((atom.module for atom in atoms if atom.name == instance), None)
+    if provider is None:
+        raise ValueError(
+            f"{consumer}.{module_ref.name} is remapped to instance "
+            f"{instance!r}, but no module has that name."
+        )
+    _check_named_provider(consumer, module_ref, instance, provider)
+    return instance
+
+
 def _connect_module_refs(
     blueprint: Blueprint,
     module_coordinator: ModuleCoordinator,
@@ -1366,6 +1433,15 @@ def _connect_module_refs(
             declared_spec[ref_key] = module_ref.spec
             if ref_key in external_refs:
                 mod_and_mod_ref_to_proxy[ref_key] = external_refs.pop(ref_key)
+                continue
+            named_instance = blueprint.remapping_map.get(ref_key)
+            if isinstance(named_instance, str):
+                mod_and_mod_ref_to_proxy[ref_key] = _resolve_named_ref(
+                    bp.name,
+                    module_ref,
+                    named_instance,
+                    (*blueprint.active_blueprints, *existing_atoms),
+                )
                 continue
             spec = mod_and_mod_ref_to_proxy.get((bp.name, module_ref.name), module_ref.spec)
 

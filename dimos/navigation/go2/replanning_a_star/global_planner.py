@@ -40,6 +40,7 @@ from dimos.utils.logging_config import setup_logger
 from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
+_NO_PATH = "GlobalPlanner: no path found to the goal"
 
 
 class GlobalPlanner(Resource):
@@ -76,6 +77,11 @@ class GlobalPlanner(Resource):
     _stuck_threshold: float = 0.4
     _max_path_deviation: float = 0.9
     _replanning_enabled: bool = True
+    # Keep a goal with no path this long, replanning, before giving up: a person or
+    # object briefly blocking the way when the goal is sent.
+    _no_path_retry_window: float = 3.0
+    _no_path_retry_period: float = 0.5
+    _no_path_since: float | None = None
 
     def __init__(
         self,
@@ -84,6 +90,8 @@ class GlobalPlanner(Resource):
         robot_rotation_diameter: float,
         nerf_speed: float = 1.0,
         simulation: bool = False,
+        min_angular_velocity: float = 0.2,
+        initial_rotation_tolerance: float = 0.35,
     ) -> None:
         self.path = Subject()
         self.goal_reached = Subject()
@@ -97,6 +105,8 @@ class GlobalPlanner(Resource):
             robot_width=robot_width,
             nerf_speed=nerf_speed,
             simulation=simulation,
+            min_angular_velocity=min_angular_velocity,
+            initial_rotation_tolerance=initial_rotation_tolerance,
         )
 
         stuck_threshold = self._stuck_threshold
@@ -152,6 +162,7 @@ class GlobalPlanner(Resource):
             self._goal_reached = False
             self._goal_cancel_reason = None
             self._goal_cancelled = False
+            self._no_path_since = None
             self._replan_limiter.reset()
             current_odom = self._current_odom
             plan_id = self._begin_plan()
@@ -197,6 +208,7 @@ class GlobalPlanner(Resource):
                 self._goal_reached = arrived
                 self._goal_cancel_reason = None if arrived else reason
                 self._goal_cancelled = not arrived and not failed
+                self._no_path_since = None
                 self._replan_limiter.reset()
 
             self._local_planner.stop_planning()
@@ -260,8 +272,15 @@ class GlobalPlanner(Resource):
             with self._lock:
                 current_goal = self._current_goal
                 current_odom = self._current_odom
+                no_path_since = self._no_path_since
 
             if not current_goal or not current_odom:
+                continue
+
+            if no_path_since is not None:
+                if time.perf_counter() - last_stuck_check >= self._no_path_retry_period:
+                    self._retry_no_path()
+                    last_stuck_check = time.perf_counter()
                 continue
 
             if (
@@ -373,6 +392,15 @@ class GlobalPlanner(Resource):
 
         self._plan_path(plan_id, current_goal, current_odom)
 
+    def _retry_no_path(self) -> None:
+        with self._lock:
+            current_goal = self._current_goal
+            current_odom = self._current_odom
+            if current_goal is None:
+                return
+            plan_id = self._begin_plan()
+        self._plan_path(plan_id, current_goal, current_odom)
+
     def _begin_plan(self) -> int:
         """Supersede earlier calculations while the caller holds the goal lock."""
         self._plan_id += 1
@@ -386,9 +414,18 @@ class GlobalPlanner(Resource):
         with self._lock:
             if self._current_goal is None or self._plan_id != plan_id:
                 return
+            if result == _NO_PATH:
+                now = time.monotonic()
+                if self._no_path_since is None:
+                    self._no_path_since = now
+                waited = now - self._no_path_since
+                if waited < self._no_path_retry_window:
+                    logger.info("No path found to the goal yet.", waited=round(waited, 2))
+                    return
             if isinstance(result, str):
                 self.cancel_goal(reason=result, failed=True)
                 return
+            self._no_path_since = None
             self._local_planner.start_planning(result)
             self.path.on_next(result)
 
@@ -422,7 +459,7 @@ class GlobalPlanner(Resource):
             logger.warning(
                 "No path found to the goal.", x=round(safe_goal.x, 3), y=round(safe_goal.y, 3)
             )
-            return "GlobalPlanner: no path found to the goal"
+            return _NO_PATH
 
         return smooth_resample_path(path, current_goal, 0.1)
 

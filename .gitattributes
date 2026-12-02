@@ -10,6 +10,8 @@ deno.lock -diff linguist-generated
 flake.lock -diff linguist-generated
 package-lock.json -diff linguist-generated
 crate-hashes.json -diff linguist-generated
+# The navigation replay archive exceeds the 75 KB source limit.
+docs/artifacts/g1_navigation_sonic_20261013/stamp-replay/dds-inputs.npz filter=lfs diff=lfs merge=lfs -text
 # Treat designated file types as binary and do not alter their contents or line endings.
 *.png filter=lfs diff=lfs merge=lfs -text binary
 *.jpg filter=lfs diff=lfs merge=lfs -text binary
