@@ -168,7 +168,9 @@ def run(
     earlier = tmp_path / "earlier"
     earlier.mkdir()
     cases = [{"name": n, "passed": True} for n in prior]
-    (earlier / "results.json").write_text(json.dumps({"operator_ready": TOKEN, "cases": cases}))
+    (earlier / "results.json").write_text(
+        json.dumps({"operator_ready": TOKEN, "pc2": "223", "cases": cases})
+    )
     out = tmp_path / "session"
     worlds: list[World] = []
 
@@ -182,7 +184,7 @@ def run(
             return FakePeer(world)
         return FakeAgent(worlds[0])
 
-    def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any]) -> None:
+    def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any], pc2: str) -> None:
         while not stop.wait(0.05):
             latest.update(ready=True, monotonic=time.monotonic(), settled_for_s=1.0)
 
@@ -191,8 +193,8 @@ def run(
     def scripted(prompt: str = "") -> str:
         return next(script)  # StopIteration: the harness asked more than the script holds
 
-    monkeypatch.setattr(walk, "peer_command", lambda out: ["peer", str(out)])
-    monkeypatch.setattr(walk, "agent_command", lambda out: ["agent"])
+    monkeypatch.setattr(walk, "peer_command", lambda out, pc2: ["peer", str(out)])
+    monkeypatch.setattr(walk, "agent_command", lambda out, pc2: ["agent"])
     monkeypatch.setattr(walk, "JsonLines", child)
     monkeypatch.setattr(walk, "observe_link", observe_link)
     monkeypatch.setattr(walk, "REFRESH_SETTLE_S", 0.0)
@@ -201,7 +203,8 @@ def run(
     walk.run_session(
         SimpleNamespace(
             operator_ready=TOKEN,
-            extrinsic_acceptance=walk.HERE / "extrinsic-acceptance.json",
+            pc2="223",
+            extrinsic_acceptance=walk.HERE / "extrinsic-acceptance-223.json",
             output=out,
             prior_session=[earlier],
             ignore_rear_occupancy=False,

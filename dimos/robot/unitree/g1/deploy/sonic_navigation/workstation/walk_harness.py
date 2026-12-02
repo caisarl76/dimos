@@ -41,6 +41,7 @@ import os
 from pathlib import Path
 import queue
 import readline  # noqa: F401  # line editing for the operator's input() answers
+import shlex
 import subprocess
 import sys
 import threading
@@ -50,18 +51,28 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
+    is_nominal_mount,
+    load_hosts,
+    nominal_mount,
+)
 from dimos.robot.unitree.g1.sonic_navigation_link import SonicNavigationLink
 
 HERE = Path(__file__).resolve().parent
-PC2 = "pc2"
 CONTAINER = "dimos-g1-sonic-navigation-graph-20261013"
 AGENT = "/opt/sonic-navigation/package/walk_agent.py"
-ENDPOINTS = {
-    "router": "tcp/127.0.0.1:17211",
-    "link_bind": "tcp://192.168.0.62:17103",
-    "cloud": "tcp://192.168.0.223:17101",
-    "state": "tcp://192.168.0.223:17102",
-}
+
+
+def endpoints(pc2: str) -> dict[str, str]:
+    host = load_hosts()[pc2]
+    return {
+        "router": "tcp/127.0.0.1:17211",
+        "link_bind": host["peer_endpoint"],
+        "cloud": f"tcp://{host['ip']}:17101",
+        "state": f"tcp://{host['ip']}:17102",
+    }
+
+
 MOUNT = "g1_tf_publisher.torso_to_mid360"  # what the peer host configures
 MIN_MOTION = 0.02  # m or rad: below this the robot "stayed in place"
 IDLE_POSITION_M = 0.02  # operator decision 2026-10-15: a one-time stance settle is IDLE
@@ -193,13 +204,15 @@ def blocked(name: str, results: list[dict[str, Any]]) -> str | None:
     return f"requires {', '.join(missing)}" if missing else None
 
 
-def prior_passed(sessions: list[Path], token: str) -> list[dict[str, Any]]:
+def prior_passed(sessions: list[Path], token: str, pc2: str) -> list[dict[str, Any]]:
     """Passed cases of earlier sessions under the same operator token (same day)."""
     cases = []
     for session in sessions:
         result = json.loads((session / "results.json").read_text())
         if result["operator_ready"] != token:
             raise SystemExit(f"{session} was run under {result['operator_ready']}, not {token}")
+        if result.get("pc2") != pc2:
+            raise SystemExit(f"{session} was run for pc2 {result.get('pc2')!r}, not {pc2!r}")
         cases += [{**c, "session": session.name} for c in result["cases"] if c["passed"]]
     return cases
 
@@ -463,12 +476,12 @@ class JsonLines:
                 self.process.kill()
 
 
-def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any]) -> None:
+def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any], pc2: str) -> None:
     """Read-only status client on the peer's link: readiness, faults and settling."""
     with path.open("a", buffering=1) as log:
         while not stop.wait(0.2):
             try:
-                with SonicNavigationLink(ENDPOINTS["link_bind"]) as link:
+                with SonicNavigationLink(endpoints(pc2)["link_bind"]) as link:
                     while not stop.wait(0.1):
                         result, t0, t1 = link.control("status", None)
                         snapshot = result["readiness"]
@@ -495,33 +508,57 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def peer_command(out: Path) -> list[str]:
-    endpoints = (f"--{k.replace('_', '-')}={v}" for k, v in ENDPOINTS.items())
+def peer_command(out: Path, pc2: str) -> list[str]:
+    flags = (f"--{k.replace('_', '-')}={v}" for k, v in endpoints(pc2).items())
     script = HERE / "peer_host.py"
-    return [sys.executable, "-u", str(script), "--output", str(out), *endpoints]
+    return [sys.executable, "-u", str(script), "--output", str(out), *flags]
 
 
-def agent_command(out: Path) -> list[str]:
+def agent_command(out: Path, pc2: str) -> list[str]:
+    """ssh to the pc2's alias; the remote side checks its own IP before it attaches.
+
+    Both robots use the same container name and the agent's first reply has no host
+    identity, so an alias that reaches the other robot must stop before docker exec.
+    """
+    host = load_hosts()[pc2]
     log = f"/verification/walk-{out.name}.jsonl"
-    return ["ssh", "-o", "BatchMode=yes", PC2, "docker", "exec", "-i", CONTAINER, "python", AGENT,
-            "--log", log]  # fmt: skip
+    remote = (
+        f'case " $(hostname -I) " in *" {host["ip"]} "*) '
+        f"exec {shlex.join(['docker', 'exec', '-i', CONTAINER, 'python', AGENT, '--log', log])} ;; "
+        f'*) echo "ssh {host["ssh"]} reached $(hostname -I), not {host["ip"]}" >&2; exit 97 ;; esac'
+    )
+    return ["ssh", "-o", "BatchMode=yes", host["ssh"], remote]
+
+
+def check_acceptance(acceptance: dict[str, Any], pc2: str) -> None:
+    """Refuse an acceptance that is not for this pc2 and the transform the peer uses."""
+    given = acceptance.get("torso_to_sensor_xyz_xyzw")
+    if acceptance.get("accepted") is not True or acceptance.get("mount") != MOUNT:
+        raise SystemExit(f"the operator has not accepted the mount the peer uses ({MOUNT})")
+    if acceptance.get("host") != pc2:
+        raise SystemExit(f"acceptance host {acceptance.get('host')!r} is not pc2 {pc2!r}")
+    if not is_nominal_mount(given):
+        raise SystemExit(f"acceptance transform {given} is not the nominal mount {nominal_mount()}")
 
 
 def run_session(args: Any) -> None:
     check_token(args.operator_ready)
+    pc2 = args.pc2
+    if not args.extrinsic_acceptance.exists():
+        raise SystemExit(f"no extrinsic acceptance for pc2 {pc2}: {args.extrinsic_acceptance}")
     acceptance = json.loads(args.extrinsic_acceptance.read_text())
-    if acceptance.get("accepted") is not True or acceptance.get("mount") != MOUNT:
-        raise SystemExit(f"the operator has not accepted the mount the peer uses ({MOUNT})")
-    prior = prior_passed(args.prior_session, args.operator_ready)
+    check_acceptance(acceptance, pc2)
+    prior = prior_passed(args.prior_session, args.operator_ready, pc2)
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
     root = HERE.parents[6]
     results: dict[str, Any] = {
         "operator_ready": args.operator_ready,
+        "pc2": pc2,
         "ignore_rear_occupancy": args.ignore_rear_occupancy,
         "extrinsic_acceptance": acceptance,
         "prior_passed": [{"session": c["session"], "name": c["name"]} for c in prior],
-        "endpoints": ENDPOINTS,
+        "endpoints": endpoints(pc2),
         "cases_offered": {name: asdict(case) for name, case in CASES.items()},
         "harness_sha256": {
             p.name: sha(p)
@@ -543,16 +580,16 @@ def run_session(args: Any) -> None:
     save()
     log = (out / "harness.log").open("a")
     env = {**os.environ, "PYTHONPATH": f"{root}:{HERE}"}
-    peer = JsonLines(peer_command(out), log, env, stdout_log=out / "peer-stdout.log")
+    peer = JsonLines(peer_command(out, pc2), log, env, stdout_log=out / "peer-stdout.log")
     ready = peer.read(120.0)
     assert ready["op"] == "ready", ready
-    agent = JsonLines(agent_command(out), log, stdout_log=out / "agent-stdout.log")
+    agent = JsonLines(agent_command(out, pc2), log, stdout_log=out / "agent-stdout.log")
     results["agent_attach"] = agent.read(30.0)
     save()
     stop = threading.Event()
     link: dict[str, Any] = {}
     threading.Thread(
-        target=observe_link, args=(out / "peer-readiness.jsonl", stop, link), daemon=True
+        target=observe_link, args=(out / "peer-readiness.jsonl", stop, link, pc2), daemon=True
     ).start()
 
     def status() -> dict[str, Any]:
@@ -1075,8 +1112,12 @@ def run_session(args: Any) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--operator-ready", required=True, help="operator-ready-YYYYMMDD (today)")
+    parser.add_argument("--pc2", choices=sorted(load_hosts()), default="223")
     parser.add_argument(
-        "--extrinsic-acceptance", type=Path, default=HERE / "extrinsic-acceptance.json"
+        "--extrinsic-acceptance",
+        type=Path,
+        default=None,
+        help="default: extrinsic-acceptance-<pc2>.json beside this script",
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
@@ -1091,7 +1132,10 @@ def main() -> None:
         action="store_true",
         help="goal_1m: ignore occupied cells behind the robot within 0.5 m (support crane)",
     )
-    run_session(parser.parse_args())
+    args = parser.parse_args()
+    if args.extrinsic_acceptance is None:
+        args.extrinsic_acceptance = HERE / f"extrinsic-acceptance-{args.pc2}.json"
+    run_session(args)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,16 @@
 
 import ast
 import inspect
+import json
 from pathlib import Path
+import shutil
+from typing import Any
 
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
+    HERE,
+    load_hosts,
+    render_host,
+)
 from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools import readiness_probe as probe
 
 
@@ -104,8 +112,8 @@ def test_lowstate_health_needs_29_finite_joints_imu_and_advancing_tick() -> None
     assert not probe.lowstate_health(rollback, expected_joints=29)["ready"]
 
 
-def test_verdict_blocks_on_any_unready_prerequisite() -> None:
-    ready = {
+def ready_report() -> dict[str, Any]:
+    return {
         "clocks": {"pinned": True},
         "sonic_processes": [],
         "ports_in_use": [],
@@ -115,8 +123,19 @@ def test_verdict_blocks_on_any_unready_prerequisite() -> None:
         "conversion_errors": 0,
         "extrinsic_commissioned": True,
     }
+
+
+def rendered_probe_config(host: str, tmp_path: Path) -> dict[str, Any]:
+    shutil.copytree(HERE / "package", tmp_path / "package")
+    render_host(load_hosts()[host], tmp_path)
+    config: dict[str, Any] = json.loads((tmp_path / "package/config/probe.json").read_text())
+    return config
+
+
+def test_verdict_blocks_on_any_unready_prerequisite() -> None:
+    ready = ready_report()
     assert probe.verdict(ready) == []
-    cases = {
+    cases: dict[str, dict[str, Any]] = {
         "clocks_not_pinned": {"clocks": {"pinned": False}},
         "sonic_process_running": {"sonic_processes": [{"pid": 1}]},
         "task_ports_in_use:5556": {"ports_in_use": [5556]},
@@ -128,6 +147,50 @@ def test_verdict_blocks_on_any_unready_prerequisite() -> None:
     }
     for issue, change in cases.items():
         assert probe.verdict({**ready, **change}) == [issue]
+
+
+def test_222_config_reads_all_hand_topics(tmp_path: Path) -> None:
+    topics = probe.probe_topics(rendered_probe_config("222", tmp_path))
+    for topic in (
+        "rt/dex3/left/cmd",
+        "rt/dex3/right/cmd",
+        "rt/dex3/left/state",
+        "rt/dex3/right/state",
+    ):
+        assert topic in topics
+
+
+def test_222_report_without_hand_evidence_blocks() -> None:
+    report = {**ready_report(), "dex3_hands": True}
+    assert probe.verdict(report) == ["hand_evidence_missing"]
+
+
+def test_hand_command_traffic_blocks() -> None:
+    report = {
+        **ready_report(),
+        "dex3_hands": True,
+        "hand_cmd_traffic_samples": 5,
+        "hand_state": {"left": 40, "right": 40},
+    }
+    assert probe.verdict(report) == ["active_hand_commands"]
+
+
+def test_missing_hand_state_blocks() -> None:
+    report = {
+        **ready_report(),
+        "dex3_hands": True,
+        "hand_cmd_traffic_samples": 0,
+        "hand_state": {"left": 40, "right": 0},
+    }
+    assert probe.verdict(report) == ["hand_state_unready:right"]
+
+
+def test_223_report_without_hands_is_unchanged(tmp_path: Path) -> None:
+    assert not any(
+        "rt/dex3" in t for t in probe.probe_topics(rendered_probe_config("223", tmp_path))
+    )
+    assert probe.verdict({**ready_report(), "dex3_hands": False}) == []
+    assert probe.verdict(ready_report()) == []
 
 
 def test_probe_never_creates_writers_or_command_sockets() -> None:

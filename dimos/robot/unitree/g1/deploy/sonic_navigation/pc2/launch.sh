@@ -22,8 +22,18 @@ sysfs_root="${SONIC_SYSFS_ROOT:-/sys}"  # overrides exist only for the offline l
 proc_root="${SONIC_PROC_ROOT:-/proc}"
 package="$task/package"
 source_dir="$task/native/gear_sonic_deploy"
-image=dimos-g1-sonic-navigation:20261013
 container=dimos-g1-sonic-navigation-graph-20261013
+source "$package/host.env"
+[[ " $(hostname -I) " == *" $PC2_HOST_IP "* ]] \
+    || { echo "payload is for $PC2_HOST_IP, not this host ($(hostname -I))" >&2; exit 1; }
+[[ "$DEX3_HANDS" == enabled || "$DEX3_HANDS" == disabled ]] \
+    || { echo "host.env: DEX3_HANDS must be enabled or disabled, not '$DEX3_HANDS'" >&2; exit 1; }
+# Run only the image this task provisioned, by ID. The tag dimos-g1-sonic-navigation:20261013
+# is shared by both hosts and every attempt, so it can point at another payload's image.
+image_record="$task/provision/image-inspect.json"
+image=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[0]["Id"])' "$image_record" 2> /dev/null) \
+    || { echo "No provisioned image record: $image_record" >&2; exit 1; }
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Bad image ID in $image_record: $image" >&2; exit 1; }
 
 foreign_controllers() {  # SONIC controllers on this host that are not this task's binary
     local pid ours
@@ -118,9 +128,9 @@ case "$3" in
             --input-type zmq_manager --output-type all
             --zmq-host 127.0.0.1 --zmq-port 5556
             --reference-timeout-ms 200 --guarded-planner
-            --disable-dex3-hands
-            --enable-csv-logs --logs-dir "$logs_dir"
         )
+        [[ "$DEX3_HANDS" == disabled ]] && command+=(--disable-dex3-hands)
+        command+=(--enable-csv-logs --logs-dir "$logs_dir")
         mkdir -p "$logs_dir"
         printf '%q ' "${command[@]}" > "$logs_dir/command.txt"
         echo "Starting real SONIC motor control. Native logs: $logs_dir"

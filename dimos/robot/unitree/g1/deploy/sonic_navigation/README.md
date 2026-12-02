@@ -3,8 +3,9 @@
 DimOS navigation through one guarded SONIC controller on a Unitree G1, split over two
 hosts:
 
-- **pc2** (`unitree@192.168.0.223`, the robot's Jetson): the native SONIC controller and a
-  container running the pc2 graph (sensor sender, relay, execution owner).
+- **pc2** (`unitree@192.168.0.223` or `unitree@192.168.0.222`, the robot's Jetson): the
+  native SONIC controller and a container running the pc2 graph (sensor sender, relay,
+  execution owner). Two robots are supported: `223` and `222`.
 - **The workstation**: the peer graph (sensor receiver, PointLIO, ray map, costmap,
   replanning A*, MovementManager, peer module), the walk harness and the viewer.
 
@@ -19,7 +20,10 @@ attempt 12 (2026-10-22, commit `7320a98e1`) is the installed one.
 
 | Path | Purpose |
 | --- | --- |
-| `pc2/assemble.py` | Rebuilds the pc2 payload from committed inputs into `build/sonic-navigation-pc2/payload`, writes `pc2/manifest.json` |
+| `pc2/assemble.py` | Rebuilds one host's pc2 payload from committed inputs (`--host 223\|222`) into `build/sonic-navigation-pc2/<host>/payload`, writes `build/sonic-navigation-pc2/<host>/manifest.json` |
+| `pc2/hosts.json` | Everything that differs per robot: IP, ssh alias, planner port, guard stage, controller and engine hashes, hands, mount |
+| `pc2/manifest.json` | The tracked, read-only record of the 223 install |
+| `pc2/Dockerfile.base` | The small base image, built by `provision.sh` when missing |
 | `pc2/inputs/`, `pc2/native-navigation-pc2.patch` | pc2's baseline native source, the manipulation port and the navigation guard port, with provenance |
 | `pc2/Dockerfile`, `pc2/package/` | The pc2 graph image: graph entry, configs, smoke check, private zenoh router |
 | `pc2/provision.sh` | On pc2: fingerprint checks, native build and tests, model copy, image build, smoke check |
@@ -29,22 +33,74 @@ attempt 12 (2026-10-22, commit `7320a98e1`) is the installed one.
 | `workstation/peer_host.py` | The peer graph with its private zenoh router, started by the walk harness |
 | `workstation/walk_harness.py` | The supervised robot session: bounded named cases, evidence in `results.json` |
 | `workstation/rerun_view.py` | Live Rerun web view of the peer: costmaps, voxel map, robot marker, path |
-| `workstation/extrinsic-acceptance.json` | The operator-accepted torso-to-MID360 mount |
+| `workstation/extrinsic-acceptance-<id>.json` | The operator-accepted torso-to-MID360 mount of one host (`223` exists) |
 
 ## Provision pc2
 
 Run when the code changes; the robot must be idle (no SONIC process, no task container).
+Each host has its own payload. `provision.sh` refuses another host's payload.
 
-1. On the workstation, from a clean checkout:
-   `python dimos/robot/unitree/g1/deploy/sonic_navigation/pc2/assemble.py`.
+1. On the workstation, from the root of a clean, committed checkout, with its venv:
+   `.venv/bin/python -m dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble --host 223`
+   (or `--host 222`). The assembler imports DimOS, so a bare `python …/assemble.py`
+   fails. The payload is `build/sonic-navigation-pc2/<host>/payload`.
+   `pc2/hosts.json` holds everything that differs per robot: IP, ssh alias, planner port
+   (17103 for 223, 17104 for 222), guard stage, controller and engine hashes, hands and
+   mount.
 2. On pc2, set the previous install aside as
    `sonic-navigation-20261013.attemptN-<why>`, remove the image
    `dimos-g1-sonic-navigation:20261013`, and copy the payload to
    `/home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013/package/`.
+   To keep the old image, tag it first, then remove the name:
+   `docker image tag dimos-g1-sonic-navigation:20261013 dimos-g1-sonic-navigation:20261013-attemptN`
+   and `docker rmi dimos-g1-sonic-navigation:20261013`.
 3. On pc2, in `package/`: `bash provision.sh`. It refuses an existing task directory or
-   image, and checks the 1,232 stored environment fingerprints, pc2's 71 original
-   native source files and the shared controllers before and after.
+   image, and checks the 1,232 stored environment fingerprints, the original native
+   source files and the shared controllers before and after. On first use it writes
+   `environment-before.sha256`. It builds the small base image (`Dockerfile.base`) when
+   missing and records its ID in `provision/base-image.id`. A cached base image must carry
+   the hash of this `Dockerfile.base` in its label, or `provision.sh` refuses it.
+   `launch.sh` runs only the image ID recorded in `provision/image-inspect.json`, never the
+   shared tag.
 4. `bash launch.sh --check-only` must report ready with nothing blocking.
+
+## pc2_222 one-time setup
+
+1. `sudo usermod -aG docker unitree`, then log in again. `docker ps` must work.
+2. `sudo jetson_clocks` after each boot.
+3. The Dex3 hands are enabled on 222. `--check-only` blocks on Dex3 command traffic
+   (`active_hand_commands`) and on missing Dex3 state (`hand_state_unready:<side>`,
+   `hand_evidence_missing`).
+
+### Mount check on a new host
+
+A new host starts with `torso_to_sensor` null, so `--check-only` blocks with
+`extrinsic_uncommissioned`. Only the nominal mount (`torso_to_mid360()`) can be accepted
+today. A measured mount needs a peer change.
+
+1. With the robot standing still, run this 3 times on pc2 (`N` = 1, 2, 3):
+   ```bash
+   out=/home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013/checks/extrinsic
+   mkdir -p "$out"
+   docker run --rm --init --network host --user 1000:1000 --cap-drop ALL \
+     --security-opt no-new-privileges --cpus 2 --memory 2g \
+     --mount "type=bind,source=$out,target=/verification" \
+     --env XDG_STATE_HOME=/verification/state --env XDG_CACHE_HOME=/tmp/cache \
+     dimos-g1-sonic-navigation:20261013 \
+     python /opt/sonic-navigation/package/extrinsic_check.py --output /verification/extrinsic-N.json
+   ```
+   Optional flags: `--interface` (default `enP8p1s0`), `--domain`, `--seconds`.
+2. On acceptance, add `workstation/extrinsic-acceptance-<id>.json`, with the fields of the
+   223 file plus `host`, and set `torso_to_sensor` for the host in `pc2/hosts.json`. The
+   walk harness refuses a file that does not name the host or does not equal the nominal
+   transform.
+3. Commit the acceptance file and the `hosts.json` change. The assembler refuses
+   uncommitted changes under `dimos/`.
+4. Replace the install: set the task aside and keep the old image (Provision pc2, step 2),
+   then assemble into a new folder:
+   `.venv/bin/python -m dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble --host <id> --output build/sonic-navigation-pc2/<id>-mount/payload`.
+   Copy that payload and run `provision.sh` again (the base image is reused).
+5. `bash launch.sh --check-only` must report nothing blocking.
 
 ## Run a session
 
@@ -67,8 +123,13 @@ On the workstation, from the repository root:
 PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/workstation/walk_harness.py \
   --operator-ready operator-ready-<today> \
   --output docs/artifacts/g1_navigation_sonic_20261013/hardware/session-<date>-<n> \
-  [--prior-session <earlier session today>] [--ignore-rear-occupancy]
+  [--pc2 223|222] [--prior-session <earlier session today>] [--ignore-rear-occupancy]
 ```
+
+- `--pc2` (default `223`) picks the host's ssh alias, endpoints and acceptance file.
+  `--prior-session` must come from the same pc2.
+- The first session on 222 runs the cases in this order: `idle`, `operator_stop`,
+  `forward_010`. Watch the hands.
 
 - The walk harness starts the peer graph and attaches the walk agent to the pc2
   container. A case is offered once its prerequisites passed today.
@@ -106,7 +167,8 @@ in each `rust/` directory) and link the binaries from `target/release` there.
 ## Agent skills: `graph-agentic`
 
 `graph-agentic` starts the same graph plus `SonicNavigationSkills` and an MCP server on
-pc2's LAN address (`192.168.0.223:9990`, `pc2/package/config/pc2-graph-agentic.json`).
+pc2's LAN address (`192.168.0.223:9990` on 223, `192.168.0.222:9990` on 222,
+`pc2/package/config/pc2-graph-agentic.json`).
 Use it in place of `graph`.
 
 - The skills are `walk_to(forward_m, left_m)`, `stop_walking()` and
@@ -119,7 +181,7 @@ Use it in place of `graph`.
 Once the walk harness has begun a request, start the agent on the workstation:
 
 ```bash
-AGENT__MCP_SERVER_URL=http://192.168.0.223:9990/mcp dimos run unitree-g1-sonic-navigation-agent
+AGENT__MCP_SERVER_URL=http://<pc2 ip>:9990/mcp dimos run unitree-g1-sonic-navigation-agent
 ```
 
 ## Safety notes

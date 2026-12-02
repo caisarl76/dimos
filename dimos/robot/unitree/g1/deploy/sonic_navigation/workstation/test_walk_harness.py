@@ -17,10 +17,21 @@
 from datetime import date
 import json
 import math
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from types import SimpleNamespace
 
 import pytest
 
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
+    HERE as PC2_HERE,
+    load_hosts,
+    render_host,
+)
 from dimos.robot.unitree.g1.deploy.sonic_navigation.workstation import walk_harness as walk
+from dimos.robot.unitree.g1.g1_tf_publisher import torso_to_mid360
 
 
 def passed(*names: str) -> list[dict]:
@@ -124,13 +135,15 @@ def test_prior_session_counts_only_its_passed_cases_with_the_same_token(tmp_path
     old = tmp_path / "s1"
     old.mkdir()
     cases = [*passed("idle", "operator_stop"), {"name": "forward_010", "passed": False}]
-    (old / "results.json").write_text(json.dumps({"operator_ready": token, "cases": cases}))
-    prior = walk.prior_passed([old], token)
+    (old / "results.json").write_text(
+        json.dumps({"operator_ready": token, "pc2": "223", "cases": cases})
+    )
+    prior = walk.prior_passed([old], token, "223")
     assert [c["name"] for c in prior] == ["idle", "operator_stop"]
     assert walk.blocked("forward_010", prior) is None
     assert walk.blocked("turn_left_020", prior) == "requires forward_020"
     with pytest.raises(SystemExit):
-        walk.prior_passed([old], "operator-ready-20000101")  # another day's readiness
+        walk.prior_passed([old], "operator-ready-20000101", "223")  # another day's readiness
 
 
 def test_idle_accepts_a_one_time_stance_settle_but_not_walking() -> None:
@@ -367,3 +380,115 @@ def test_a_goal_counts_as_planned_only_on_a_non_empty_path_after_it(tmp_path) ->
 def test_the_map_refresh_is_a_case_available_from_the_start() -> None:
     assert walk.CASES["refresh_map"].kind == "refresh"
     assert walk.blocked("refresh_map", []) is None
+
+
+def test_pc2_222_uses_its_alias_and_endpoints(tmp_path: Path) -> None:
+    ep = walk.endpoints("222")
+    assert list(ep) == ["router", "link_bind", "cloud", "state"]
+    assert ep["cloud"] == "tcp://192.168.0.222:17101"
+    assert ep["state"] == "tcp://192.168.0.222:17102"
+    assert ep["link_bind"] == "tcp://192.168.0.62:17104"
+    cmd = walk.agent_command(tmp_path / "s", "222")
+    assert cmd[:4] == ["ssh", "-o", "BatchMode=yes", "pc2_222"]
+    peer = walk.peer_command(tmp_path / "s", "222")
+    assert "--link-bind=tcp://192.168.0.62:17104" in peer
+
+
+@pytest.mark.parametrize(
+    ("reached", "attached"), [("192.168.0.223", False), ("192.168.0.222", True)]
+)
+def test_agent_attaches_only_when_the_alias_reaches_the_selected_pc2(
+    tmp_path: Path, reached: str, attached: bool
+) -> None:
+    # The remote script runs locally with stub hostname/docker: pc2_222 resolving to 223.
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "hostname").write_text(f'#!/bin/sh\necho "{reached} 192.168.123.164"\n')
+    (stubs / "docker").write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > {tmp_path}/docker-called\n")
+    for stub in stubs.iterdir():
+        stub.chmod(0o755)
+    # A legal --output name with a space and shell metacharacters must arrive as one argument.
+    remote = walk.agent_command(tmp_path / "first walk;$HOME", "222")[-1]
+    env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"}
+    result = subprocess.run(["sh", "-c", remote], env=env, capture_output=True, text=True)
+    assert (tmp_path / "docker-called").exists() is attached
+    if attached:
+        assert result.returncode == 0
+        args = (tmp_path / "docker-called").read_text().splitlines()
+        assert args == ["exec", "-i", walk.CONTAINER, "python", walk.AGENT,
+                        "--log", "/verification/walk-first walk;$HOME.jsonl"]  # fmt: skip
+    else:
+        assert result.returncode == 97 and "not 192.168.0.222" in result.stderr
+
+
+def test_222_relay_and_peer_agree(tmp_path: Path) -> None:
+    shutil.copytree(PC2_HERE / "package", tmp_path / "package")
+    render_host(load_hosts()["222"], tmp_path)
+    text = (tmp_path / "package/config/pc2-graph.json").read_text()
+    assert f'"peer_endpoint": "{walk.endpoints("222")["link_bind"]}"' in text
+
+
+def test_223_keeps_its_endpoint(tmp_path: Path) -> None:
+    assert walk.endpoints("223")["link_bind"] == "tcp://192.168.0.62:17103"
+    assert walk.endpoints("223")["cloud"] == "tcp://192.168.0.223:17101"
+    assert walk.agent_command(tmp_path / "s", "223")[3] == "pc2"
+
+
+def nominal() -> list[float]:
+    m = torso_to_mid360()
+    return [m.translation.x, m.translation.y, m.translation.z,
+            m.rotation.x, m.rotation.y, m.rotation.z, m.rotation.w]  # fmt: skip
+
+
+def good(pc2: str) -> dict:
+    return {"accepted": True, "mount": walk.MOUNT, "host": pc2,
+            "torso_to_sensor_xyz_xyzw": nominal()}  # fmt: skip
+
+
+def test_222_without_acceptance_refuses(tmp_path: Path) -> None:
+    missing = tmp_path / "extrinsic-acceptance-222.json"  # not the real file Task 7 adds
+    with pytest.raises(SystemExit, match="extrinsic-acceptance-222.json"):
+        walk.run_session(
+            SimpleNamespace(
+                pc2="222",
+                extrinsic_acceptance=missing,
+                operator_ready=f"operator-ready-{date.today():%Y%m%d}",
+                output=tmp_path / "o",
+                prior_session=[],
+            )
+        )
+
+
+def test_copied_223_acceptance_refused_for_222() -> None:
+    acceptance = json.loads((walk.HERE / "extrinsic-acceptance-223.json").read_text())
+    walk.check_acceptance(acceptance, "223")
+    with pytest.raises(SystemExit, match="host"):
+        walk.check_acceptance(acceptance, "222")
+
+
+def test_acceptance_with_other_transform_refused() -> None:
+    walk.check_acceptance(good("222"), "222")
+    other = good("222")
+    other["torso_to_sensor_xyz_xyzw"][2] += 0.001
+    with pytest.raises(SystemExit, match="transform"):
+        walk.check_acceptance(other, "222")
+
+
+def test_nonfinite_acceptance_transform_refused() -> None:
+    for mount in (json.loads("[NaN, NaN, NaN, NaN, NaN, NaN, NaN]"), [float("inf")] * 7, None):
+        with pytest.raises(SystemExit, match="transform"):
+            walk.check_acceptance({**good("222"), "torso_to_sensor_xyz_xyzw": mount}, "222")
+
+
+def test_prior_session_from_other_pc2_refused(tmp_path: Path) -> None:
+    token = f"operator-ready-{date.today():%Y%m%d}"
+    old = tmp_path / "s1"
+    old.mkdir()
+    (old / "results.json").write_text(
+        json.dumps({"operator_ready": token, "pc2": "223", "cases": []})
+    )
+    with pytest.raises(SystemExit, match="pc2"):
+        walk.prior_passed([old], token, "222")
+    (old / "results.json").write_text(json.dumps({"operator_ready": token, "cases": []}))
+    with pytest.raises(SystemExit, match="pc2"):
+        walk.prior_passed([old], token, "223")

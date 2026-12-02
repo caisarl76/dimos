@@ -23,6 +23,7 @@ import subprocess
 import pytest
 
 LAUNCH = Path(__file__).with_name("launch.sh")
+IMAGE_ID = "sha256:" + "2" * 64  # this task's provisioned image
 DOCKER = """#!/usr/bin/env bash
 echo "docker $*" >> "$STUB_LOG"
 if [[ "$1 $2" == "container inspect" ]]; then [[ "${STUB_CONTAINER:-0}" == 1 ]]; exit; fi
@@ -44,6 +45,7 @@ def host(tmp_path, monkeypatch):
             'if [[ -n "${STUB_SONIC_PIDS:-}" ]]; then printf "%s\\n" $STUB_SONIC_PIDS; exit 0; fi\n'
             '[[ "${STUB_SONIC:-0}" == 1 ]]\n'
         ),
+        "hostname": '#!/usr/bin/env bash\necho "192.168.0.223 192.168.123.164"\n',
         "sha256sum": (
             '#!/usr/bin/env bash\necho "sha256sum $*" >> "$STUB_LOG"\n'
             '[[ "$1" == --check ]] || echo "${STUB_HASH:-stub}  $1"\n'
@@ -67,6 +69,12 @@ def host(tmp_path, monkeypatch):
     binary.write_text(f"#!/usr/bin/env bash\necho native-started > {tmp_path}/native-started\n")
     binary.chmod(0o755)
     (task / "package").mkdir()
+    (task / "provision").mkdir()
+    (task / "provision/image-inspect.json").write_text(json.dumps([{"Id": IMAGE_ID}]))
+    (task / "package/host.env").write_text(
+        "PC2_HOST_IP=192.168.0.223\nGUARD_STAGE=/home/unitree/stage\n"
+        "DEX3_HANDS=disabled\nBASE_IMAGE=dimos-g1-sonic-navigation-base:20261201\n"
+    )
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -202,7 +210,6 @@ def test_start_sends_the_operator_start_only_to_this_tasks_idle_controller(host)
     root, env = host
     task = Path(env["SONIC_NAV_TASK_ROOT"])
     ours = task / "native/gear_sonic_deploy/target/release/g1_deploy_onnx_ref"
-    (task / "provision").mkdir()
     (task / "provision/controller.sha256").write_text(f"abc123  {ours}\n")
     fake_process(root, 4343, ours)
     started = "operator_start.py --start-idle-planner"
@@ -224,3 +231,57 @@ def test_start_sends_the_operator_start_only_to_this_tasks_idle_controller(host)
     ok = run(env, "--commission", TOKEN, "start", STUB_SONIC_PIDS="4343", STUB_HASH="abc123")
     assert ok.returncode == 0, ok.stderr
     assert started in calls(root) and "--network host" in calls(root)
+
+
+@pytest.mark.parametrize(("hands", "expected"), [("disabled", True), ("enabled", False)])
+def test_native_command_disables_hands_only_when_host_says_so(host, hands, expected) -> None:
+    root, env = host
+    task = Path(env["SONIC_NAV_TASK_ROOT"])
+    env_file = task / "package/host.env"
+    env_file.write_text(env_file.read_text().replace("DEX3_HANDS=disabled", f"DEX3_HANDS={hands}"))
+    started = run(
+        env, "--commission", TOKEN, "native", STUB_BLOCKING='["extrinsic_uncommissioned"]'
+    )
+    assert started.returncode == 0, started.stderr
+    command = next((task / "logs").glob("native-*/command.txt")).read_text()
+    assert ("--disable-dex3-hands" in command) is expected
+
+
+def test_launch_refuses_payload_for_another_host(host) -> None:
+    root, env = host
+    env_file = Path(env["SONIC_NAV_TASK_ROOT"]) / "package/host.env"
+    env_file.write_text(env_file.read_text().replace("192.168.0.223", "192.168.0.222"))
+    refused = run(env, "--check-only")
+    assert refused.returncode == 1 and "payload is for 192.168.0.222" in refused.stderr
+    assert "docker" not in calls(root)
+
+
+def test_launch_refuses_an_unknown_hand_mode(host) -> None:
+    root, env = host
+    env_file = Path(env["SONIC_NAV_TASK_ROOT"]) / "package/host.env"
+    env_file.write_text(env_file.read_text().replace("DEX3_HANDS=disabled", "DEX3_HANDS=enable"))
+    refused = run(env, "--check-only")
+    assert refused.returncode == 1 and "DEX3_HANDS must be enabled or disabled" in refused.stderr
+    assert "docker" not in calls(root)
+
+
+def test_every_container_runs_the_provisioned_image_id_not_the_shared_tag(host) -> None:
+    root, env = host
+    assert run(env, "--commission", TOKEN, "graph").returncode == 0
+    assert run(env, "--check-only").returncode == 0
+    runs = [line for line in calls(root).splitlines() if line.startswith("docker run")]
+    assert len(runs) == 2 and all(IMAGE_ID in line for line in runs)
+    assert "dimos-g1-sonic-navigation:20261013" not in calls(root)
+
+
+@pytest.mark.parametrize("record", [None, "[]", '[{"Id": "dimos-g1-sonic-navigation:20261013"}]'])
+def test_launch_refuses_without_a_provisioned_image_id(host, record) -> None:
+    root, env = host
+    path = Path(env["SONIC_NAV_TASK_ROOT"]) / "provision/image-inspect.json"
+    if record is None:
+        path.unlink()
+    else:
+        path.write_text(record)
+    refused = run(env, "--check-only")
+    assert refused.returncode == 1 and "image" in refused.stderr.lower()
+    assert "docker" not in calls(root)

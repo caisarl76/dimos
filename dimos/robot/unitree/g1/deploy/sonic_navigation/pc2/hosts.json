@@ -1,0 +1,41 @@
+{
+  "223": {
+    "ip": "192.168.0.223",
+    "ssh": "pc2",
+    "peer_endpoint": "tcp://192.168.0.62:17103",
+    "guard_stage": "/home/unitree/dimos-sonic-guard-pc2-223-20261014",
+    "shared_controllers": {
+      "/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/target/release/g1_deploy_onnx_ref": "bc0b17c45d06e458b847c217ec62c9e1bbb8d7db66f6688750beceb5c773a3b5",
+      "/home/unitree/dimos-sonic-guard-pc2-223-20261014/gear_sonic_deploy/target/release/g1_deploy_onnx_ref": "9c6ee5fbde7fc62121a35d62450919dc87125e727ec243afd179415d4b73cdfa"
+    },
+    "native_baseline": "inputs/native-baseline.json",
+    "model_overrides": {},
+    "dex3_hands": false,
+    "torso_to_sensor": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ]
+  },
+  "222": {
+    "ip": "192.168.0.222",
+    "ssh": "pc2_222",
+    "peer_endpoint": "tcp://192.168.0.62:17104",
+    "guard_stage": "/home/unitree/dimos-sonic-guard-20261014",
+    "shared_controllers": {
+      "/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/target/release/g1_deploy_onnx_ref": "5526b184875f6f5e392cf6a5c95a8f55ab2d0a698177078a214db2231a0ec425",
+      "/home/unitree/dimos-sonic-guard-20261014/gear_sonic_deploy/target/release/g1_deploy_onnx_ref": "c59a92204944d1fb242911dd5111ac8cb1a1144810809da05453f8ea9ac7d42e"
+    },
+    "native_baseline": "hosts/222-native-baseline.json",
+    "model_overrides": {
+      "policy/sonic_v1_1/encoder_model_encoder.trt": "2dde6d4146d8ce03d2482f49a2a84d3c1ac664c13aaf361ee69b3feb14c4b780",
+      "policy/sonic_v1_1/policy_model_decoder.trt": "faebaabfe2daeb12144a5eeaa7587d6eadf75febbfea3be9c5d5c375c8fa41e4"
+    },
+    "dex3_hands": true,
+    "torso_to_sensor": null
+  }
+}
