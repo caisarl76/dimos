@@ -279,8 +279,18 @@ def observe_dds(interface: str, domain: int, seconds: float, hands: bool = False
         "hand_state_right": HandState_,
     }
     topics = {**READER_TOPICS, **(HAND_TOPICS if hands else {})}
+    # Only the three measured streams need every sample. The command and hand topics need
+    # "any sample at all", and Python deserialization of ~800 Hz hand state starved the loop
+    # on 222 (0.3 s passes), so those readers keep and take one sample per pass.
+    latest = Qos(
+        Policy.Reliability.BestEffort, Policy.Durability.Volatile, Policy.History.KeepLast(1)
+    )
     readers = {
-        name: DataReader(participant, Topic(participant, topic, kinds[name]), qos=qos)
+        name: DataReader(
+            participant,
+            Topic(participant, topic, kinds[name]),
+            qos=qos if name in BUDGETS else latest,
+        )
         for name, topic in topics.items()
     }
     writer_topics = {"rt/lowcmd", "rt/arm_sdk"} | {t for n, t in topics.items() if "_cmd_" in n}
@@ -297,7 +307,7 @@ def observe_dds(interface: str, domain: int, seconds: float, hands: bool = False
                     "participant": str(sample.participant_key),
                 }
         for name, reader in readers.items():
-            for sample in reader.take(256):
+            for sample in reader.take(256 if name in BUDGETS else 1):
                 if not sample.sample_info.valid_data:
                     continue
                 now = time.monotonic()
