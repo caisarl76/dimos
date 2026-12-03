@@ -86,10 +86,16 @@ if os.environ.get("SONIC_TWO_HOST_OUTPUT"):
     demo_navigation_audit.install()
 
 
+def _is_up(interface: str) -> bool:
+    return bool(int(Path(f"/sys/class/net/{interface}/flags").read_text(), 16) & 1)  # IFF_UP
+
+
 def isolated(host_netns: str) -> None:
-    if [name for _, name in socket.if_nameindex()] != ["lo"] or os.readlink(
-        "/proc/self/ns/net"
-    ) == host_netns:
+    # A host with tunnel modules loaded (ipip, sit, gre) puts a fallback device such as
+    # tunl0 in every new namespace. It stays down and cannot be removed, so only
+    # interfaces that are up count.
+    up = [name for _, name in socket.if_nameindex() if _is_up(name)]
+    if up != ["lo"] or os.readlink("/proc/self/ns/net") == host_netns:
         raise RuntimeError("requires a separate loopback-only namespace")
 
 
