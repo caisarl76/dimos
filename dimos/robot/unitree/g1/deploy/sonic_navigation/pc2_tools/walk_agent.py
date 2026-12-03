@@ -40,6 +40,8 @@ from dimos.robot.unitree.g1.sonic_navigation import _yaw
 
 SAMPLE_PERIOD_S = 0.04
 ROUTER = "tcp/127.0.0.1:17111"
+# The graph config pins this prefix; without it each run gets a random one.
+EXECUTION_RPC = "pc2-graph/modules/SonicExecutionModule"
 
 
 class Agent:
@@ -126,7 +128,7 @@ def main() -> None:
         zenoh_gossip=True,
         serve_coordinator_rpc=False,
     )
-    execution = RPCClient.remote(SonicExecutionModule)
+    execution = RPCClient.remote(SonicExecutionModule, remote_name=EXECUTION_RPC)
     agent = Agent(execution)
     stop = threading.Event()
 

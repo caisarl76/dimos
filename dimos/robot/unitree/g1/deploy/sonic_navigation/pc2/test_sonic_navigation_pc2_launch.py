@@ -200,6 +200,11 @@ def test_agentic_graph_config_is_the_pc2_graph_plus_an_explicit_mcp_server() -> 
     agentic = json.loads((config_dir / "pc2-graph-agentic.json").read_text())
     mcp = agentic.pop("mcpserver")
     assert agentic == plain
+    # The walk agent has no Coordinator to ask, so it calls this fixed address.
+    assert (
+        f"{plain['g']['module_rpc_namespace']}/SonicExecutionModule"
+        in (LAUNCH.parents[1] / "pc2_tools/walk_agent.py").read_text()
+    )
     pc2_address = plain["sonicnavigationsensorsender"]["cloud_bind"].split("//")[1].split(":")[0]
     assert mcp["host"] == pc2_address
     probe = json.loads((config_dir / "probe.json").read_text())
