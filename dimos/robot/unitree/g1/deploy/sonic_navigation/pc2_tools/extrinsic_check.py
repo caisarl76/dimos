@@ -202,12 +202,24 @@ def observe(interface: str, domain: int, seconds: float) -> dict[str, Any]:
     return seen
 
 
+def write_result(path: Path, result: dict[str, Any]) -> None:
+    """Create `path` exclusively: a capture never replaces an earlier one with the same N."""
+    with path.open("x") as stream:
+        stream.write(json.dumps(result, indent=2) + "\n")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--interface", default="enP8p1s0")
     parser.add_argument("--domain", type=int, default=0)
     parser.add_argument("--seconds", type=float, default=5.0)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--robot", required=True, help="robot ID verified by launch.sh --mount-check"
+    )
+    parser.add_argument(
+        "--image-id", required=True, help="provisioned image ID that ran this capture"
+    )
     args = parser.parse_args()
     started = time.time()
     seen = observe(args.interface, args.domain, args.seconds)
@@ -225,6 +237,8 @@ def main() -> None:
     )
     mid360, pelvis = np.array(seen["mid360"]), np.array(seen["pelvis"])
     result.update(
+        robot=args.robot,
+        image_id=args.image_id,
         started_unix=started,
         observation_seconds=args.seconds,
         mount="g1_tf_publisher.torso_to_mid360 (URDF mount pitch + upside-down roll)",
@@ -234,7 +248,7 @@ def main() -> None:
         pelvis_accel_norm=float(np.linalg.norm(pelvis.mean(axis=0))),
         waist_mean_rad=np.mean(seen["waist"], axis=0).tolist(),
     )
-    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    write_result(args.output, result)
     print(
         json.dumps({k: result[k] for k in ("passed", "static", "gravity", "floor_vs_mid360_deg")})
     )

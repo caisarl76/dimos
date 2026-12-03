@@ -14,6 +14,11 @@
 #       graph-agentic - the same graph plus the agent navigation skills, served by an MCP
 #                 server on pc2's LAN address (config/pc2-graph-agentic.json) for a
 #                 workstation agent. The skills act only inside a request begun here.
+#       graph and graph-agentic refuse an install whose mount is not accepted
+#       (torso_to_sensor null in package/config/probe.json).
+#   launch.sh --mount-check <robot id> <N>
+#       Passive mount capture N for the named robot (222 or 223), usually with SONIC
+#       standing in planner IDLE. Refuses when the install or this host is another robot.
 set -euo pipefail
 
 verify_root=/home/unitree/dimos-navigation-verify-20261009
@@ -97,12 +102,28 @@ case "${1:-}" in
         check_only ""
         echo 'Passive check complete; nothing was started.'
         ;;
+    --mount-check)
+        (($# == 3)) && [[ "$3" =~ ^[1-9][0-9]*$ ]] \
+            || { echo 'Usage: launch.sh --mount-check <robot id> <N>' >&2; exit 2; }
+        [[ "$2" == "$PC2_HOST_ID" ]] \
+            || { echo "Mount check for robot $2, but this install and host are robot $PC2_HOST_ID ($PC2_HOST_IP)" >&2; exit 1; }
+        verify_package
+        out="$task/checks/extrinsic"
+        [[ ! -e "$out/extrinsic-$3.json" ]] || { echo "Capture $3 exists: $out/extrinsic-$3.json" >&2; exit 1; }
+        mkdir -p "$out"
+        exec docker run --rm --init --network host --user 1000:1000 --cap-drop ALL \
+            --security-opt no-new-privileges --cpus 2 --memory 2g \
+            --mount "type=bind,source=$out,target=/verification" \
+            --env XDG_STATE_HOME=/verification/state --env XDG_CACHE_HOME=/tmp/cache \
+            "$image" python /opt/sonic-navigation/package/extrinsic_check.py \
+            --output "/verification/extrinsic-$3.json" --robot "$PC2_HOST_ID" --image-id "$image"
+        ;;
     --commission)
         (($# == 3)) || { echo 'Usage: launch.sh --commission operator-ready-YYYYMMDD native|start|graph|graph-agentic' >&2; exit 2; }
         [[ "$2" == "operator-ready-$(date +%Y%m%d)" ]] \
             || { echo "Commissioning needs today's token: operator-ready-$(date +%Y%m%d)" >&2; exit 2; }
         ;;
-    *) echo 'Usage: launch.sh --check-only | --commission operator-ready-YYYYMMDD native|start|graph|graph-agentic' >&2; exit 2 ;;
+    *) echo 'Usage: launch.sh --check-only | --mount-check <robot id> <N> | --commission operator-ready-YYYYMMDD native|start|graph|graph-agentic' >&2; exit 2 ;;
 esac
 [[ "$1" == --commission ]] || exit 0
 
@@ -156,6 +177,13 @@ case "$3" in
         ;;
     graph | graph-agentic)
         verify_package
+        # Navigation commands go through this graph: never from an install whose mount the
+        # operator has not accepted. Only the installed mount; no full readiness probe here,
+        # since the running SONIC controller would block it.
+        # The manifest-checked file is package/config/probe.json inside the payload.
+        python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).get("torso_to_sensor") is None)' \
+            "$package/package/config/probe.json" 2> /dev/null \
+            || { echo 'Refusing: this install has no accepted mount (package/config/probe.json torso_to_sensor). Install the payload assembled after mount acceptance.' >&2; exit 1; }
         # Other controllers subscribe to 127.0.0.1:5556 by default, which the execution
         # owner binds: never start the graph beside a controller this task does not own.
         foreign=$(foreign_controllers)

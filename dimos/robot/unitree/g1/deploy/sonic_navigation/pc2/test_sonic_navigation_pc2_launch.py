@@ -18,9 +18,16 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 
 import pytest
+
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
+    HERE,
+    load_hosts,
+    render_host,
+)
 
 LAUNCH = Path(__file__).with_name("launch.sh")
 IMAGE_ID = "sha256:" + "2" * 64  # this task's provisioned image
@@ -68,13 +75,11 @@ def host(tmp_path, monkeypatch):
     binary = task / "native/gear_sonic_deploy/target/release/g1_deploy_onnx_ref"
     binary.write_text(f"#!/usr/bin/env bash\necho native-started > {tmp_path}/native-started\n")
     binary.chmod(0o755)
-    (task / "package").mkdir()
+    # The installed payload, laid out as the assembler writes it (223: accepted mount).
+    shutil.copytree(HERE / "package", task / "package/package")
+    render_host(load_hosts()["223"], task / "package")
     (task / "provision").mkdir()
     (task / "provision/image-inspect.json").write_text(json.dumps([{"Id": IMAGE_ID}]))
-    (task / "package/host.env").write_text(
-        "PC2_HOST_IP=192.168.0.223\nGUARD_STAGE=/home/unitree/stage\n"
-        "DEX3_HANDS=disabled\nBASE_IMAGE=dimos-g1-sonic-navigation-base:20261201\n"
-    )
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -285,3 +290,52 @@ def test_launch_refuses_without_a_provisioned_image_id(host, record) -> None:
     refused = run(env, "--check-only")
     assert refused.returncode == 1 and "image" in refused.stderr.lower()
     assert "docker" not in calls(root)
+
+
+@pytest.mark.parametrize("component", ["graph", "graph-agentic"])
+def test_graph_refuses_an_install_without_an_accepted_mount(host, component) -> None:
+    root, env = host
+    payload = Path(env["SONIC_NAV_TASK_ROOT"]) / "package"
+    render_host({**load_hosts()["223"], "torso_to_sensor": None}, payload)  # a pre-mount install
+    refused = run(env, "--commission", TOKEN, component)
+    assert refused.returncode == 1 and "no accepted mount" in refused.stderr
+    assert "docker run" not in calls(root)
+    render_host(load_hosts()["223"], payload)  # the install assembled after acceptance
+    started = run(env, "--commission", TOKEN, component)
+    assert started.returncode == 0, started.stderr
+    assert "run-pc2-graph.sh" in calls(root)
+
+
+def test_native_and_start_stay_open_before_mount_acceptance(host) -> None:
+    # SONIC stands the robot in planner IDLE for the mount capture.
+    root, env = host
+    payload = Path(env["SONIC_NAV_TASK_ROOT"]) / "package"
+    render_host({**load_hosts()["223"], "torso_to_sensor": None}, payload)
+    started = run(
+        env, "--commission", TOKEN, "native", STUB_BLOCKING='["extrinsic_uncommissioned"]'
+    )
+    assert started.returncode == 0, started.stderr
+    assert (root / "native-started").exists()
+
+
+def test_mount_check_runs_only_for_the_named_robot(host) -> None:
+    root, env = host
+    refused = run(env, "--mount-check", "222", "1")  # a 223 install and host
+    assert refused.returncode == 1 and "robot 223" in refused.stderr
+    assert "docker" not in calls(root)
+    assert run(env, "--mount-check", "223", "1").returncode == 0
+    capture = next(line for line in calls(root).splitlines() if "extrinsic_check.py" in line)
+    assert f" {IMAGE_ID} python " in capture
+    assert "--output /verification/extrinsic-1.json --robot 223 " in capture
+    assert capture.endswith(f"--image-id {IMAGE_ID}")
+    assert "--network host" in capture and "--cap-drop ALL" in capture
+
+
+def test_mount_check_never_overwrites_a_capture(host) -> None:
+    root, env = host
+    out = Path(env["SONIC_NAV_TASK_ROOT"]) / "checks/extrinsic"
+    out.mkdir(parents=True)
+    (out / "extrinsic-2.json").write_text("{}")
+    refused = run(env, "--mount-check", "223", "2")
+    assert refused.returncode == 1 and "exists" in refused.stderr
+    assert "extrinsic_check.py" not in calls(root)

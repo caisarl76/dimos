@@ -119,7 +119,7 @@ def render_host(profile: dict[str, Any], out: Path) -> None:
     ip = profile["ip"]
     hands = "enabled" if profile["dex3_hands"] else "disabled"
     (out / "host.env").write_text(
-        f"PC2_HOST_IP={ip}\nGUARD_STAGE={profile['guard_stage']}\n"
+        f"PC2_HOST_ID={profile['id']}\nPC2_HOST_IP={ip}\nGUARD_STAGE={profile['guard_stage']}\n"
         f"DEX3_HANDS={hands}\nBASE_IMAGE={BASE_IMAGE}\n"
     )
     (out / "shared-controllers.sha256").write_text(sums(profile["shared_controllers"]))

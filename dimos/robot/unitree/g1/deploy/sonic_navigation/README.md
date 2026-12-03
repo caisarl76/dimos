@@ -27,7 +27,7 @@ attempt 12 (2026-10-22, commit `7320a98e1`) is the installed one.
 | `pc2/inputs/`, `pc2/native-navigation-pc2.patch` | pc2's baseline native source, the manipulation port and the navigation guard port, with provenance |
 | `pc2/Dockerfile`, `pc2/package/` | The pc2 graph image: graph entry, configs, smoke check, private zenoh router |
 | `pc2/provision.sh` | On pc2: fingerprint checks, native build and tests, model copy, image build, smoke check |
-| `pc2/launch.sh` | On pc2: `--check-only`, or `--commission operator-ready-<today> native\|start\|graph\|graph-agentic` |
+| `pc2/launch.sh` | On pc2: `--check-only`, `--mount-check <robot id> <N>`, or `--commission operator-ready-<today> native\|start\|graph\|graph-agentic` |
 | `pc2/stop.sh` | Stops only the task's graph container |
 | `pc2_tools/` | Shipped in the pc2 image: `readiness_probe.py` (`--check-only`), `operator_start.py` (`start`), `walk_agent.py` (attached by the walk harness), and `extrinsic_check.py`, the static mount check |
 | `workstation/peer_host.py` | The peer graph with its private zenoh router, started by the walk harness |
@@ -51,7 +51,8 @@ Each host has its own payload. `provision.sh` refuses another host's payload.
    `sonic-navigation-20261013.attemptN-<why>`, remove the image
    `dimos-g1-sonic-navigation:20261013`, and copy the payload to
    `/home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013/package/`.
-   To keep the old image, tag it first, then remove the name:
+   On a new host, create that folder first (`ssh <alias> mkdir -p …/package`); `rsync`
+   creates only the last folder. To keep the old image, tag it first, then remove the name:
    `docker image tag dimos-g1-sonic-navigation:20261013 dimos-g1-sonic-navigation:20261013-attemptN`
    and `docker rmi dimos-g1-sonic-navigation:20261013`.
 3. On pc2, in `package/`: `bash provision.sh`. It refuses an existing task directory or
@@ -78,29 +79,39 @@ A new host starts with `torso_to_sensor` null, so `--check-only` blocks with
 `extrinsic_uncommissioned`. Only the nominal mount (`torso_to_mid360()`) can be accepted
 today. A measured mount needs a peer change.
 
-1. With the robot standing still, run this 3 times on pc2 (`N` = 1, 2, 3):
+The capture reads the MID-360 IMU, the pelvis IMU, the waist joint angles and the LiDAR
+floor. It needs a level floor in view and a robot that is still (pelvis gyro RMS below
+0.05 rad/s); it does not need a controller. Take it in the posture navigation uses: SONIC
+standing in planner IDLE.
+
+1. The operator starts SONIC and stands the robot: `launch.sh --commission
+   operator-ready-<today> native`, then `start`. `start` begins real motor control and
+   returns after three feedback samples confirm planner IDLE. Do not start `graph`: it
+   refuses an install whose mount is not accepted.
+2. With the robot standing still in IDLE, run 3 captures on pc2, naming the robot you
+   intend (`N` = 1, 2, 3):
    ```bash
-   out=/home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013/checks/extrinsic
-   mkdir -p "$out"
-   docker run --rm --init --network host --user 1000:1000 --cap-drop ALL \
-     --security-opt no-new-privileges --cpus 2 --memory 2g \
-     --mount "type=bind,source=$out,target=/verification" \
-     --env XDG_STATE_HOME=/verification/state --env XDG_CACHE_HOME=/tmp/cache \
-     dimos-g1-sonic-navigation:20261013 \
-     python /opt/sonic-navigation/package/extrinsic_check.py --output /verification/extrinsic-N.json
+   cd /home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013/package
+   bash launch.sh --mount-check 222 N
    ```
-   Optional flags: `--interface` (default `enP8p1s0`), `--domain`, `--seconds`.
-2. On acceptance, add `workstation/extrinsic-acceptance-<id>.json`, with the fields of the
+   It refuses when the install or this host is another robot, verifies the package, and
+   runs the provisioned image ID. Each `checks/extrinsic/extrinsic-N.json` records `robot`
+   and `image_id`; check both before acceptance. It never overwrites a capture.
+3. After the third capture, the operator stops SONIC with the operator shutdown (`O`/`o`
+   in the native terminal, robot supported) and confirms that no controller runs:
+   `pgrep -af g1_deploy_onnx_ref` prints nothing. `stop.sh` stops only the graph, not
+   SONIC. Provisioning (step 6) needs no SONIC process.
+4. On acceptance, add `workstation/extrinsic-acceptance-<id>.json`, with the fields of the
    223 file plus `host`, and set `torso_to_sensor` for the host in `pc2/hosts.json`. The
    walk harness refuses a file that does not name the host or does not equal the nominal
    transform.
-3. Commit the acceptance file and the `hosts.json` change. The assembler refuses
+5. Commit the acceptance file and the `hosts.json` change. The assembler refuses
    uncommitted changes under `dimos/`.
-4. Replace the install: set the task aside and keep the old image (Provision pc2, step 2),
+6. Replace the install: set the task aside and keep the old image (Provision pc2, step 2),
    then assemble into a new folder:
    `.venv/bin/python -m dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble --host <id> --output build/sonic-navigation-pc2/<id>-mount/payload`.
    Copy that payload and run `provision.sh` again (the base image is reused).
-5. `bash launch.sh --check-only` must report nothing blocking.
+7. `bash launch.sh --check-only` must report nothing blocking.
 
 ## Run a session
 
@@ -190,6 +201,8 @@ AGENT__MCP_SERVER_URL=http://<pc2 ip>:9990/mcp dimos run unitree-g1-sonic-naviga
   task's binary runs: other controllers subscribe to `127.0.0.1:5556`, which the
   execution owner binds.
 - `start` refuses while the graph container exists.
+- `graph` and `graph-agentic` refuse an install whose mount is not accepted (`torso_to_sensor` null
+  in `package/config/probe.json`).
 - Navigation commands are bounded by the commissioned envelope: 0.2 m/s walking,
   0.2 rad/s turning and a 0.2 rad facing lead, enforced on pc2 and in the peer
   validator.
