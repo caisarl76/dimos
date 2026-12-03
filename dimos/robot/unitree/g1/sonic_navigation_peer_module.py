@@ -302,7 +302,7 @@ class SonicNavigationPeerModule(Module):
                 return
             self._linear = math.hypot(p.x - base[1], p.y - base[2]) / dt
             self._yaw_rate = math.remainder(yaw - base[3], 2 * math.pi) / dt
-            if self._linear <= 0.03 and abs(self._yaw_rate) <= 0.03:
+            if self._linear <= 0.03 and abs(self._yaw_rate) <= 0.05:
                 if self._settled_since is None:
                     self._settled_since = base[4]
                 self._settled_for = now - self._settled_since

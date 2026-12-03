@@ -349,7 +349,7 @@ def test_peer_cancel_and_native_idle_are_both_required_for_pose() -> None:
             "ready": True,
             "readiness_deadline": 10.87,
             "linear_speed_mps": 0.01,
-            "yaw_rate_radps": 0.01,
+            "yaw_rate_radps": -0.05,  # the limit itself still counts as still
             "settled_for_s": 0.5,
         },
         now=10.52,
@@ -387,6 +387,7 @@ def test_pose_has_no_planner_heartbeat_and_handback_requires_new_begin() -> None
         {"ready": False},
         {"linear_speed_mps": 0.2},
         {"yaw_rate_radps": 0.2},
+        {"yaw_rate_radps": 0.051},
         {"settled_for_s": 0.0},
         {"readiness_deadline": 10.55},
     ],

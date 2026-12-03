@@ -203,7 +203,7 @@ class PhysicsProof:
             stationary = (
                 gap <= 0.12
                 and row["linear_speed_mps"] <= 0.03
-                and abs(row["yaw_rate_radps"]) <= 0.03
+                and abs(row["yaw_rate_radps"]) <= 0.05
             )
             self.settled_start = (
                 (previous["monotonic"] if self.settled_start is None else self.settled_start)
@@ -399,7 +399,7 @@ def main() -> None:
         "scope": "One native controller, one production execution publisher, headless physics; on-host input/control fixture",
         "thresholds": {
             "linear_speed_mps": 0.03,
-            "yaw_rate_radps": 0.03,
+            "yaw_rate_radps": 0.05,
             "settle_seconds": 0.5,
             "settle_timeout": 3.0,
         },

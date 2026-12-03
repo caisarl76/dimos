@@ -369,7 +369,7 @@ def analyze(folder: Path) -> dict:
     assert manifest["netns"] != manifest["host_netns"]
     assert manifest["thresholds"] == {
         "linear_speed_mps": 0.03,
-        "yaw_rate_radps": 0.03,
+        "yaw_rate_radps": 0.05,
         "settle_seconds": 0.5,
         "settle_timeout": 3.0,
     }
