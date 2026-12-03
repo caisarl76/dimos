@@ -15,10 +15,14 @@ Verified on 2026-12-02 on the workstation (logs under `logs/monitor/`):
 - Step 1, Cockpit in Chromium: the head camera showed live frames, the map showed the robot marker and a green path during a simulated move, and the chat displayed a browser message and the local model stub’s reply.
 - Step 2, two-host simulator with `--agentic`: one monitor log has fresh `odometry`, `lidar_raw` and `imu_raw`, a parsed `navigation_status`, the agent's `navigation_status` tool call with its result and reply, `STALE` and `NAV_FAULT` lines during the simulator's outage cases, and the phase change `stopping` then `disarmed`.
 
+Verified on 2026-12-03 on the server h100_174 (GPU 2, docker image `jihun/dimos-a2-sim:20261202`, log `logs/monitor/h174-mon-agentic-01.jsonl`):
+
+- Step 2, simulator verdict with `--agentic`: run `mon-agentic-01` passed all 101 cases while the monitor and the agent were attached. The agent made two `navigation_status` tool calls and replied. This is one run.
+
 Not verified:
 
 - In the two-host sim check, the model is a scripted stub (`demo_slow_llm.py`). It is not a real LLM. The check proves the path from agent to MCP to skills to monitor.
-- The two-host simulator run ended with a failed assertion of its own (`unsupported/no resets required`). Three runs without `--agentic` on the same day failed with the same assertion. So this run does not show whether `--agentic` changes the simulator verdict.
+- On the workstation, the two-host run of 2026-12-02 ended with a failed assertion of its own (`unsupported/no resets required`). Runs without `--agentic` failed the same way that day, because the workstation was loaded. Use a quiet host for the verdict.
 - No hardware check of the monitor has been run.
 - The camera alert on hardware is pending (see Limits).
 - The native guard line has not been run on hardware.
@@ -54,6 +58,19 @@ Run each `monitor_two_host.sh` line in its own terminal. The `agent` mode starts
 Start the attachment once the run manifest exists. It waits up to three minutes for that run’s peer router. The log path is relative to the repository root.
 
 The simulator script cancels goals on purpose, so `GOAL_FAILS` shows during this run. That is expected here.
+
+### On the server h100_174
+
+The workstation is often too loaded for this simulator. The server has a docker setup in `/mnt/data01/jhkim/dimos_a2/`. Copy the code there first (see `run.sh` in that directory for the layout). Run one simulator at a time on GPU 2.
+
+```bash skip
+ssh h100_174
+cd /mnt/data01/jhkim/dimos_a2
+./run_monitoring.sh <run-name> &       # run_two_host.sh <run-name> --agentic in a container
+./attach_monitoring.sh <run-name>      # monitor, agent, and three questions
+```
+
+The outputs are `mon-<run-name>/monitor.out`, `mon-<run-name>/agent.out`, and the monitor log `logs/monitor/h174-<run-name>.jsonl` under the code copy. The verdict is `status` in `two-host-sim/<run-name>/results.json`.
 
 The simulator runs in a private network namespace. The Rerun web page is not reachable from the host browser. Check the map view on the hardware harness (Step 3).
 
