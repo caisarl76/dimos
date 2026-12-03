@@ -36,6 +36,14 @@
       "policy/sonic_v1_1/policy_model_decoder.trt": "faebaabfe2daeb12144a5eeaa7587d6eadf75febbfea3be9c5d5c375c8fa41e4"
     },
     "dex3_hands": true,
-    "torso_to_sensor": null
+    "torso_to_sensor": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ]
   }
 }
