@@ -35,7 +35,13 @@ def main() -> None:
     parser.add_argument("--pacing", choices=["relative", "absolute"], default="absolute")
     parser.add_argument("--max-seconds", type=float, default=240.0)
     args = parser.parse_args()
-    if [name for _, name in socket.if_nameindex()] != ["lo"]:
+    # Fallback tunnel devices (tunl0, sit0) of a host with tunnel modules stay down: skip them.
+    up = [
+        name
+        for _, name in socket.if_nameindex()
+        if int(Path(f"/sys/class/net/{name}/flags").read_text(), 16) & 1
+    ]
+    if up != ["lo"]:
         raise RuntimeError("Simulation requires a network namespace with only lo")
     if os.readlink("/proc/self/ns/net") == args.host_netns:
         raise RuntimeError("Refusing the host network namespace")
