@@ -615,6 +615,35 @@ def test_blocked_cancel_cannot_delay_native_idle_or_module_stop(navigating):
     assert not any(p.startswith(b"pose") for p in peer.snapshot())
 
 
+def test_peer_restart_after_confirmed_cancel_is_cancelled_again(navigating):
+    """A fresh peer holds no request: its status says request_mismatch until a new cancel."""
+    module, _, control, _ = navigating
+    module.end_navigation()
+    wait_until(lambda: control.get_navigation_peer_status.called, timeout=2)
+    confirmed_status = control.get_navigation_peer_status.side_effect
+    restarted = [True]
+
+    def cancel(request):
+        restarted[0] = False  # the fresh peer adopts the request with the cancel
+        return {"request_id": request, "cancelled": True, "state": "idle"}
+
+    def status():
+        if restarted[0]:
+            return {
+                "request_id": None,
+                "cancelled": False,
+                "state": "idle",
+                "fault": "request_mismatch",
+            }
+        return confirmed_status()
+
+    cancels = control.cancel_navigation.call_count
+    control.get_navigation_peer_status.side_effect = status
+    control.cancel_navigation.side_effect = cancel
+    wait_until(lambda: control.cancel_navigation.call_count > cancels, timeout=2)
+    wait_until(lambda: module.get_navigation_status()["pose_ready"], timeout=2)
+
+
 @pytest.mark.parametrize("topic", ["command", "planner", "pose"])
 def test_navigation_loses_any_required_subscription(navigating, topic):
     module, peer, _, _ = navigating
