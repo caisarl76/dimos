@@ -11,6 +11,8 @@
 #       start   - sends the one operator start to that controller and waits for planner
 #                 IDLE (as the pc2-proven start-idle-planner helper); graph must be down.
 #       graph   - starts the pc2 navigation graph (sensor sender, relay, execution owner).
+#       graph-agentic-camera - graph-agentic plus the head camera and the agent's observe
+#                 tool. Start g1_head_camera_server.py (127.0.0.1:5555) first.
 #       graph-agentic - the same graph plus the agent navigation skills, served by an MCP
 #                 server on pc2's LAN address (config/pc2-graph-agentic.json) for a
 #                 workstation agent. The skills act only inside a request begun here.
@@ -175,7 +177,7 @@ case "$3" in
             --security-opt no-new-privileges --cpus 1 --memory 1g "$image" \
             python /opt/sonic-navigation/package/operator_start.py --start-idle-planner
         ;;
-    graph | graph-agentic)
+    graph | graph-agentic | graph-agentic-camera)
         verify_package
         # Navigation commands go through this graph: never from an install whose mount the
         # operator has not accepted. Only the installed mount; no full readiness probe here,
@@ -195,8 +197,8 @@ case "$3" in
         fi
         out="$task/runs/graph-$(date +%Y%m%d-%H%M%S)"
         mkdir -p "$out/journal"
-        agentic=""
-        [[ "$3" == graph-agentic ]] && agentic=agentic
+        agentic="${3#graph}"
+        agentic="${agentic#-}"  # "", agentic or agentic-camera
         echo "Starting the pc2 navigation graph${agentic:+ with agent skills}; journal and logs: $out"
         exec docker run --rm --init --name "$container" --network host --user 1000:1000 \
             --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory 4g \
@@ -204,7 +206,7 @@ case "$3" in
             --mount "type=bind,source=$out,target=/verification" \
             --env XDG_STATE_HOME=/verification/state --env XDG_CACHE_HOME=/tmp/cache \
             --env XDG_CONFIG_HOME=/tmp/config --env HOME=/tmp \
-            "$image" /opt/sonic-navigation/package/run-pc2-graph.sh ${agentic:+agentic}
+            "$image" /opt/sonic-navigation/package/run-pc2-graph.sh ${agentic:+"$agentic"}
         ;;
-    *) echo 'Component must be native, start, graph or graph-agentic' >&2; exit 2 ;;
+    *) echo 'Component must be native, start, graph, graph-agentic or graph-agentic-camera' >&2; exit 2 ;;
 esac

@@ -134,6 +134,31 @@ def test_agentic_pc2_graph_adds_skills_and_an_explicit_mcp_server() -> None:
         check(with_skills, "peer", PEER_KWARGS)
 
 
+def test_camera_pc2_graph_adds_the_head_camera_for_observe_only() -> None:
+    from dimos.agents.mcp.mcp_server import McpServer
+    from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic_camera import (
+        unitree_g1_sonic_navigation_pc2_agentic_camera as camera_graph,
+    )
+    from dimos.robot.unitree.g1.head_camera import G1HeadCamera
+
+    # The blueprint names the camera endpoint, so pc2-graph-agentic.json serves it as is.
+    kwargs = {**PC2_KWARGS, McpServer.name: {"host": "192.168.0.223"}}
+    check(camera_graph, "pc2", kwargs)
+    with pytest.raises(ValueError, match="G1HeadCamera.endpoint must be an explicit"):
+        check(camera_graph, "pc2", {**kwargs, G1HeadCamera.name: {"endpoint": None}})
+    # The camera port must not be one the control graph owns.
+    with pytest.raises(ValueError, match="reuses port 5556"):
+        check(
+            camera_graph, "pc2", {**kwargs, G1HeadCamera.name: {"endpoint": "tcp://127.0.0.1:5556"}}
+        )
+    with pytest.raises(ValueError, match="not allowed"):
+        check(
+            autoconnect(unitree_g1_sonic_navigation_peer, G1HeadCamera.blueprint()),
+            "peer",
+            PEER_KWARGS,
+        )
+
+
 def test_graphs_are_role_specific() -> None:
     with pytest.raises(ValueError, match="not allowed"):
         check(unitree_g1_sonic_navigation_peer, "pc2", PC2_KWARGS)

@@ -30,6 +30,7 @@ import re
 from typing import Any, Literal
 
 from dimos.agents.mcp.mcp_server import McpServer
+from dimos.agents.skills.observe_skill import ObserveSkill
 from dimos.core.coordination.blueprints import Blueprint
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
@@ -38,6 +39,7 @@ from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner
 from dimos.navigation.go2.replanning_a_star.module import ReplanningAStarPlanner
 from dimos.navigation.movement_manager.movement_manager import MovementManager
+from dimos.robot.unitree.g1.head_camera import G1HeadCamera
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation_peer_module import SonicNavigationPeerModule
 from dimos.robot.unitree.g1.sonic_navigation_relay_module import SonicNavigationRelayModule
@@ -60,6 +62,8 @@ class _RoleGraph:
     optional: frozenset[type[ModuleBase]]
     edges: frozenset[Edge]
     endpoints: tuple[tuple[type[ModuleBase], str], ...]
+    # Edges between optional modules: allowed, not required.
+    optional_edges: frozenset[Edge] = frozenset()
 
 
 _R, _PL, _RM = SonicNavigationSensorReceiver, PointLio, RayTracingVoxelMap
@@ -99,7 +103,9 @@ ROLES: Mapping[Role, _RoleGraph] = {
         required=frozenset(
             {SonicNavigationSensorSender, SonicNavigationRelayModule, SonicExecutionModule}
         ),
-        optional=frozenset({SonicServiceModule, SonicNavigationSkills, McpServer}),
+        optional=frozenset(
+            {SonicServiceModule, SonicNavigationSkills, McpServer, G1HeadCamera, ObserveSkill}
+        ),
         edges=frozenset(
             {
                 (
@@ -116,7 +122,10 @@ ROLES: Mapping[Role, _RoleGraph] = {
             (SonicNavigationRelayModule, "peer_endpoint"),
             (SonicExecutionModule, "reference_bind"),
             (SonicExecutionModule, "feedback_endpoint"),
+            (G1HeadCamera, "endpoint"),
         ),
+        # The camera reaches only the agent's observe skill, never the control graph.
+        optional_edges=frozenset({(G1HeadCamera, "color_image", ObserveSkill, "color_image")}),
     ),
 }
 
@@ -165,8 +174,9 @@ def validate_sonic_navigation_graph(
         def names(edges: set[Edge]) -> str:
             return ", ".join(sorted(f"{a.__name__}.{b}->{c.__name__}.{d}" for a, b, c, d in edges))
 
-        if actual - graph.edges:
-            problems.append(f"unexpected connection: {names(actual - graph.edges)}")
+        extra = actual - graph.edges - graph.optional_edges
+        if extra:
+            problems.append(f"unexpected connection: {names(extra)}")
         if graph.edges - actual:
             problems.append(f"missing connection: {names(set(graph.edges) - actual)}")
     ports: dict[str, str] = {}
