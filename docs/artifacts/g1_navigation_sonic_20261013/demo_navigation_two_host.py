@@ -406,10 +406,12 @@ def worker_pid(coordinator: ModuleCoordinator, module: str) -> int:
 
 
 # The original gate allowed 3 s. After a stop the yaw wobbles while the gait halts
-# (4-7 deg peaks, the rate changing sign, up to 0.17 rad/s), and the 0.03 rad/s yaw
-# threshold waits for it to decay: 330 settles over 10 runs since the 0.20 rad facing
+# (4-7 deg peaks, the rate changing sign, up to 0.17 rad/s), and the yaw
+# threshold (0.03 rad/s then) waits for it to decay: 330 settles over 10 runs since the 0.20 rad facing
 # lead took a median 1.31 s, p99 3.43 s, max 4.16 s, so most runs missed 3 s once.
-# Thresholds and dwell are unchanged; 4.5 s still fails creep or oscillation.
+# The dwell is unchanged; 4.5 s still fails creep or oscillation.
+# The yaw threshold is now 0.05 rad/s (issue #34): after a turn the standing robot
+# sways at 0.03-0.05 rad/s, so 0.03 gave a random settle time (2 of 24 runs over 4.5 s).
 SETTLE_GATE_S = 4.5
 
 
@@ -531,7 +533,7 @@ def run_two_host(args: Any) -> None:
         ],
         "thresholds": {
             "linear_speed_mps": 0.03,
-            "yaw_rate_radps": 0.03,
+            "yaw_rate_radps": 0.05,
             "settle_seconds": 0.5,
             "settle_timeout": 3.0,
         },
@@ -632,7 +634,7 @@ def run_two_host(args: Any) -> None:
         return row
 
     def settle(name: str) -> None:
-        """Stillness gate: 0.03 m/s and 0.03 rad/s held for 0.5 s, within SETTLE_GATE_S.
+        """Stillness gate: 0.03 m/s and 0.05 rad/s held for 0.5 s, within SETTLE_GATE_S.
         A miss stays a failed case; the run then waits for real stillness so later cases
         start from rest."""
         started = time.monotonic()

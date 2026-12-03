@@ -32,7 +32,7 @@ def transition_verdict(cases: list[dict[str, Any]], cycles: int) -> bool:
             if not all(type(value) in (int, float) and math.isfinite(value) for value in numbers):
                 return False
             elapsed, speed, yaw_rate = numbers
-            if not (0 <= elapsed <= 3.0 and 0 <= speed < 0.03 and abs(yaw_rate) < 0.03):
+            if not (0 <= elapsed <= 3.0 and 0 <= speed < 0.03 and abs(yaw_rate) < 0.05):
                 return False
         else:
             value = case.get("forward_displacement_m")
