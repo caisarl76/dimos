@@ -352,6 +352,9 @@ def main() -> None:
         raise ValueError("A/B binary must belong to this private runtime")
     assets = runtime / "assets"
     expected = json.loads((Path(__file__).with_name("simulation-assets.json")).read_text())
+    expected["sha256"] |= expected.pop("engines")[
+        os.environ.get("SONIC_SIM_PROFILE", "workstation")
+    ]
     for name, digest in expected["sha256"].items():
         assert hashlib.sha256((assets / name).read_bytes()).hexdigest() == digest, name
     command = native_command(args, binary, assets, args.feedback_port)

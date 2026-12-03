@@ -456,6 +456,9 @@ def run_two_host(args: Any) -> None:
         raise ValueError("binary must belong to this private runtime")
     assets = runtime / "assets"
     expected = json.loads((HERE / "simulation-assets.json").read_text())
+    expected["sha256"] |= expected.pop("engines")[
+        os.environ.get("SONIC_SIM_PROFILE", "workstation")
+    ]
     for name, digest in expected["sha256"].items():
         assert sha(assets / name) == digest, name
     replay = HERE / "stamp-replay/dds-inputs.npz"
