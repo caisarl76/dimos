@@ -13,6 +13,7 @@ Verified on 2026-12-02 on the workstation (logs under `logs/monitor/`):
 - Step 1, run isolation: the simulator ran in Zenoh domain `a`. A small publisher sent `odom` in domain `b`. After the simulator stopped, the monitor of domain `a` showed `STALE odom`. The monitor of domain `b` still showed a fresh `odom`.
 - Step 1, stop: the real model called `stop_moving`. The result began with `Stopped.` and no `STOP_` alert showed.
 - Step 1, Cockpit in Chromium: the head camera showed live frames, the map showed the robot marker and a green path during a simulated move, and the chat displayed a browser message and the local model stub’s reply.
+- Step 1, Cockpit with the real model (2026-12-03, Chrome): the camera and map panels were live, and the agent panel showed a question, the tool calls `stop_moving` and `current_time` with their results, and the reply.
 - Step 2, two-host simulator with `--agentic`: one monitor log has fresh `odometry`, `lidar_raw` and `imu_raw`, a parsed `navigation_status`, the agent's `navigation_status` tool call with its result and reply, `STALE` and `NAV_FAULT` lines during the simulator's outage cases, and the phase change `stopping` then `disarmed`.
 
 Verified on 2026-12-03 on the server h100_174 (GPU 2, docker image `jihun/dimos-a2-sim:20261202`, log `logs/monitor/h174-mon-agentic-01.jsonl`):
