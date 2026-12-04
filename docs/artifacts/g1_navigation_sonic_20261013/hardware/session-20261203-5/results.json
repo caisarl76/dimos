@@ -1,0 +1,356 @@
+{
+  "operator_ready": "operator-ready-20261203",
+  "pc2": "222",
+  "ignore_rear_occupancy": false,
+  "extrinsic_acceptance": {
+    "accepted": true,
+    "host": "222",
+    "date": "2026-12-03",
+    "decided_by": "operator (user decision in session, 2026-12-03)",
+    "mount": "g1_tf_publisher.torso_to_mid360",
+    "torso_to_sensor_xyz_xyzw": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ],
+    "evidence": [
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-1.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-2.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-3.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-4.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-5.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-6.json"
+    ],
+    "residual": "static check, 6 captures, all failed the a-priori 1.0 deg limit on one term: Mid-360 vs pelvis gravity 0.84..1.07 deg (roll 0.84..1.07, pitch -0.01..-0.14); floor tilt 1.96 deg (captures 1-3, first position, torso height 0.872 m), 1.58 deg (capture 4, lab centre after start, 0.830 m), 0.77..0.81 deg (captures 5-6, same place after the posture changed, 0.797 m); floor vs Mid-360 0.68..1.35 deg. The values move with posture, so mount, IMU bias, waist encoders and the floor fit are not separable statically. Accepted because the constant part is within about 1.1 deg, the level accepted on 223; about 7 mm base x/y per degree, no heading effect",
+    "dynamic_check": "mount yaw from forward_010 lateral/forward ratio (heading_offset_deg)"
+  },
+  "prior_passed": [],
+  "endpoints": {
+    "router": "tcp/127.0.0.1:17211",
+    "link_bind": "tcp://192.168.0.62:17104",
+    "cloud": "tcp://192.168.0.222:17101",
+    "state": "tcp://192.168.0.222:17102"
+  },
+  "cases_offered": {
+    "idle": {
+      "kind": "idle",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 3.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "operator_stop": {
+      "kind": "operator_stop",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [
+        "idle"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "forward_010": {
+      "kind": "motion",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 1.0,
+      "requires": [
+        "idle",
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "forward_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": 0.0,
+      "seconds": 2.0,
+      "requires": [
+        "idle",
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "turn_left_020": {
+      "kind": "motion",
+      "vx": 0.0,
+      "wz": 0.2,
+      "seconds": 2.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "turn_right_020": {
+      "kind": "motion",
+      "vx": 0.0,
+      "wz": -0.2,
+      "seconds": 2.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "curve_left_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": 0.2,
+      "seconds": 4.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "curve_right_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": -0.2,
+      "seconds": 4.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "cancel": {
+      "kind": "cancel",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 0.6,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "source_pause": {
+      "kind": "source_pause",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 0.5,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "costmap_check": {
+      "kind": "costmap",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "refresh_map": {
+      "kind": "refresh",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "record_lidar": {
+      "kind": "record",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 30.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_1m": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "curve_left_020",
+        "curve_right_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_1m_left30": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "curve_left_020",
+        "curve_right_020"
+      ],
+      "bearing": 0.5235987755982988,
+      "distance": 1.0,
+      "event": ""
+    },
+    "startup_scan": {
+      "kind": "scan",
+      "vx": 0.0,
+      "wz": 0.2,
+      "seconds": 75.0,
+      "requires": [
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_detour": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 60.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "placed"
+    },
+    "goal_obstacle_appears": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 60.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "drop"
+    },
+    "goal_teleop_cancel": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "teleop"
+    }
+  },
+  "harness_sha256": {
+    "walk_harness.py": "721c4ca808eff9a044671dfb0f9ce98cb3199737c8153dd2030e1428e498b0c9",
+    "walk_agent.py": "f256a26abfe197b34e97a5bda29cf6d9f8433ec29d5885dfa7a8f7a66cd17458",
+    "peer_host.py": "448532f8fbf6e78603e367e9c5834b6a02aefa611efa964a319400ae96606d05"
+  },
+  "dimos_commit": "34cb0478189cc4d026c4b371c62ee0a68daac5b2",
+  "cases": [
+    {
+      "name": "idle",
+      "case": {
+        "kind": "idle",
+        "vx": 0.0,
+        "wz": 0.0,
+        "seconds": 3.0,
+        "requires": [],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796283148.9687223,
+      "begin": {
+        "op": "begin",
+        "monotonic": 1897.672521128,
+        "result": {
+          "phase": "rearming",
+          "request_id": "a813efbbcd1a4ab896a0df57cacdbe13",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.526903361082077e-06,
+      "end": {
+        "op": "end",
+        "monotonic": 1901.742035553,
+        "result": {
+          "phase": "stopping",
+          "request_id": "a813efbbcd1a4ab896a0df57cacdbe13",
+          "source_sequence": 39,
+          "guard_ack": 1897679687921,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.5792760169133544,
+      "native": {
+        "samples": 105,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 4063890351
+      },
+      "motion": {
+        "forward_m": 0.003902447477026858,
+        "lateral_m": 0.00402888518862765,
+        "yaw_rad": 0.008709905961763909,
+        "heading_offset_deg": 45.913305993990384
+      },
+      "command_window_s": 3.0002689007669687,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    }
+  ],
+  "agent_attach": {
+    "op": "status",
+    "monotonic": 1885.732129298,
+    "navigation": {
+      "phase": "disarmed",
+      "request_id": null,
+      "source_sequence": -1,
+      "guard_ack": 0,
+      "cancellation_pending": false,
+      "fault": null,
+      "pose_ready": true,
+      "rejected_input": null
+    },
+    "ready": true,
+    "subscriptions_ready": true,
+    "feedback_fresh": true
+  },
+  "link_ready_after_s": 1.6525502842850983
+}

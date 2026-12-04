@@ -1,0 +1,2476 @@
+{
+  "operator_ready": "operator-ready-20261204",
+  "pc2": "222",
+  "ignore_rear_occupancy": false,
+  "extrinsic_acceptance": {
+    "accepted": true,
+    "host": "222",
+    "date": "2026-12-03",
+    "decided_by": "operator (user decision in session, 2026-12-03)",
+    "mount": "g1_tf_publisher.torso_to_mid360",
+    "torso_to_sensor_xyz_xyzw": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ],
+    "evidence": [
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-1.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-2.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-3.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-4.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-5.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-6.json"
+    ],
+    "residual": "static check, 6 captures, all failed the a-priori 1.0 deg limit on one term: Mid-360 vs pelvis gravity 0.84..1.07 deg (roll 0.84..1.07, pitch -0.01..-0.14); floor tilt 1.96 deg (captures 1-3, first position, torso height 0.872 m), 1.58 deg (capture 4, lab centre after start, 0.830 m), 0.77..0.81 deg (captures 5-6, same place after the posture changed, 0.797 m); floor vs Mid-360 0.68..1.35 deg. The values move with posture, so mount, IMU bias, waist encoders and the floor fit are not separable statically. Accepted because the constant part is within about 1.1 deg, the level accepted on 223; about 7 mm base x/y per degree, no heading effect",
+    "dynamic_check": "mount yaw from forward_010 lateral/forward ratio (heading_offset_deg)"
+  },
+  "prior_passed": [
+    {
+      "session": "session-20261204-1",
+      "name": "idle"
+    },
+    {
+      "session": "session-20261204-1",
+      "name": "operator_stop"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "forward_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "curve_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "curve_right_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "turn_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "costmap_check"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "costmap_check"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "forward_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "refresh_map"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "curve_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "goal_1m"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "turn_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "turn_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "curve_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "curve_left_020"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "costmap_check"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "goal_detour"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "cancel"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "source_pause"
+    },
+    {
+      "session": "session-20261204-2",
+      "name": "operator_stop"
+    }
+  ],
+  "endpoints": {
+    "router": "tcp/127.0.0.1:17211",
+    "link_bind": "tcp://192.168.0.62:17104",
+    "cloud": "tcp://192.168.0.222:17101",
+    "state": "tcp://192.168.0.222:17102"
+  },
+  "cases_offered": {
+    "idle": {
+      "kind": "idle",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 3.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "operator_stop": {
+      "kind": "operator_stop",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [
+        "idle"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "forward_010": {
+      "kind": "motion",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 1.0,
+      "requires": [
+        "idle",
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "forward_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": 0.0,
+      "seconds": 2.0,
+      "requires": [
+        "idle",
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "turn_left_020": {
+      "kind": "motion",
+      "vx": 0.0,
+      "wz": 0.2,
+      "seconds": 2.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "turn_right_020": {
+      "kind": "motion",
+      "vx": 0.0,
+      "wz": -0.2,
+      "seconds": 2.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "curve_left_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": 0.2,
+      "seconds": 4.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "curve_right_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": -0.2,
+      "seconds": 4.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "cancel": {
+      "kind": "cancel",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 0.6,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "source_pause": {
+      "kind": "source_pause",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 0.5,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "costmap_check": {
+      "kind": "costmap",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "refresh_map": {
+      "kind": "refresh",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "record_lidar": {
+      "kind": "record",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 30.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_1m": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "curve_left_020",
+        "curve_right_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_1m_left30": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "curve_left_020",
+        "curve_right_020"
+      ],
+      "bearing": 0.5235987755982988,
+      "distance": 1.0,
+      "event": ""
+    },
+    "startup_scan": {
+      "kind": "scan",
+      "vx": 0.0,
+      "wz": 0.2,
+      "seconds": 75.0,
+      "requires": [
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_detour": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 60.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "placed"
+    },
+    "goal_obstacle_appears": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 60.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "drop"
+    },
+    "goal_teleop_cancel": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "teleop"
+    },
+    "agent_session": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 3.0,
+      "event": "agent"
+    }
+  },
+  "harness_sha256": {
+    "walk_harness.py": "b7c1ef65fe636bc38438efaf98ca109930adbe50116ff08267092fa149bd24c3",
+    "walk_agent.py": "f256a26abfe197b34e97a5bda29cf6d9f8433ec29d5885dfa7a8f7a66cd17458",
+    "peer_host.py": "448532f8fbf6e78603e367e9c5834b6a02aefa611efa964a319400ae96606d05"
+  },
+  "dimos_commit": "34cb0478189cc4d026c4b371c62ee0a68daac5b2",
+  "cases": [
+    {
+      "name": "agent_session",
+      "started_unix": 1796350313.6768737,
+      "ahead_points": [
+        [
+          -0.20464049282605923,
+          -0.019433630137314178
+        ],
+        [
+          -0.453302214785213,
+          -0.045266710331292315
+        ],
+        [
+          -0.7019639367443667,
+          -0.07109979052527045
+        ],
+        [
+          -0.9506256587035206,
+          -0.0969328707192486
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 2768,
+        "odometry": 2768,
+        "global_costmap": 2746,
+        "global_map": 2745
+      },
+      "costmap": {
+        "stamp": 1796349316.777982,
+        "shape": [
+          256,
+          238
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "5fcd228d7466d8a4387dd4bfba152ab524ba32ac6936278ae15ce5b48665b3e9",
+        "unknown": 42605,
+        "free": 12751,
+        "occupied": 4441,
+        "values": [
+          -1,
+          -1,
+          0,
+          0
+        ],
+        "robot_xy": [
+          0.04402122913309452,
+          0.0063994500566639636
+        ],
+        "robot_yaw": -3.038075553928702,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1804,
+          "unknown": 1227,
+          "free": 446,
+          "occupied": 86
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.0999997984617949,
+          -0.10000002197921276
+        ],
+        "unknown_goal": [
+          0.8500002305954695,
+          0.5999999884516001
+        ],
+        "occupied_goal": [
+          1.0500002335757017,
+          0.04999998025596142
+        ]
+      },
+      "snapshot": "costmap-01.npz",
+      "passed": false,
+      "measured_ok": false,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350313.6647093,
+        "op": "refresh_map",
+        "region": {
+          "cx": 0.046387363947014364,
+          "cy": 0.005019246896562858,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0434290496854657
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "error": "goal refused before begin: robot cell not known free (-1)",
+      "begin": {
+        "error": "goal refused before begin: robot cell not known free (-1)"
+      }
+    },
+    {
+      "name": "costmap_check",
+      "started_unix": 1796350334.139516,
+      "ahead_points": [
+        [
+          -0.20091407103349876,
+          -0.020114002802797494
+        ],
+        [
+          -0.44957420397537295,
+          -0.045962373841016556
+        ],
+        [
+          -0.6982343369172471,
+          -0.07181074487923561
+        ],
+        [
+          -0.9468944698591214,
+          -0.09765911591745467
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 2972,
+        "odometry": 2972,
+        "global_costmap": 2950,
+        "global_map": 2949
+      },
+      "costmap": {
+        "stamp": 1796349337.2292192,
+        "shape": [
+          256,
+          238
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "cc880b42fd269fcbe9bbe94f763df2a608473f997171a6bc6976f4da4062086f",
+        "unknown": 42484,
+        "free": 12696,
+        "occupied": 4568,
+        "values": [
+          -1,
+          -1,
+          0,
+          0
+        ],
+        "robot_xy": [
+          0.047746061908375464,
+          0.0057343682354215695
+        ],
+        "robot_yaw": -3.038014061178744,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1804,
+          "unknown": 1171,
+          "free": 407,
+          "occupied": 177
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.0999997984617949,
+          -0.15000002272427082
+        ],
+        "unknown_goal": [
+          0.5000002253800631,
+          0.8999999929219484
+        ],
+        "occupied_goal": [
+          -0.8499997947365046,
+          0.4499999862164259
+        ]
+      },
+      "snapshot": "costmap-02.npz",
+      "passed": true,
+      "measured_ok": true
+    },
+    {
+      "name": "refresh_map",
+      "started_unix": 1796350345.020681,
+      "op": "refresh_map",
+      "region": {
+        "cx": 0.04710432266899479,
+        "cy": 0.006093515404213521,
+        "radius": 2.5,
+        "floor": -1.2750000953674316,
+        "z_min": -1.1550000953674315,
+        "z_max": 1.0457510436738315
+      },
+      "passed": true,
+      "measured_ok": true
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350355.6899455,
+      "ahead_points": [
+        [
+          -0.20060530947810434,
+          -0.021026787366640463
+        ],
+        [
+          -0.4493049491484524,
+          -0.04649223901861442
+        ],
+        [
+          -0.6980045888188006,
+          -0.07195769067058838
+        ],
+        [
+          -0.9467042284891486,
+          -0.09742314232256233
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 3187,
+        "odometry": 3187,
+        "global_costmap": 3165,
+        "global_map": 3164
+      },
+      "costmap": {
+        "stamp": 1796349358.7841773,
+        "shape": [
+          256,
+          238
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "c5b494e263df5925c2f3e3dbfbae78373bed8051259bd9caabd4dafda7467517",
+        "unknown": 42499,
+        "free": 12835,
+        "occupied": 4497,
+        "values": [
+          -1,
+          -1,
+          0,
+          0
+        ],
+        "robot_xy": [
+          0.04809433019224374,
+          0.0044386642853334905
+        ],
+        "robot_yaw": -3.03955386930828,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1803,
+          "unknown": 1167,
+          "free": 437,
+          "occupied": 148
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.0999997984617949,
+          -0.15000002272427082
+        ],
+        "unknown_goal": [
+          -0.0499997828155756,
+          0.9999999944120646
+        ],
+        "occupied_goal": [
+          1.0500002335757017,
+          -2.0489096641540527e-08
+        ]
+      },
+      "snapshot": "costmap-04.npz",
+      "passed": false,
+      "measured_ok": false,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350355.678047,
+        "op": "refresh_map",
+        "region": {
+          "cx": 0.0461821380300041,
+          "cy": 0.005005134818291683,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.048230650038362
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "error": "goal refused before begin: robot cell not known free (-1)",
+      "begin": {
+        "error": "goal refused before begin: robot cell not known free (-1)"
+      }
+    },
+    {
+      "name": "costmap_check",
+      "started_unix": 1796350374.255088,
+      "ahead_points": [
+        [
+          -0.14735492116301024,
+          0.01398895072431456
+        ],
+        [
+          -0.3962864966060557,
+          -0.009099374192044749
+        ],
+        [
+          -0.6452180720491012,
+          -0.03218769910840405
+        ],
+        [
+          -0.8941496474921466,
+          -0.055276024024763365
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 3372,
+        "odometry": 3372,
+        "global_costmap": 3350,
+        "global_map": 3349
+      },
+      "costmap": {
+        "stamp": 1796349377.327152,
+        "shape": [
+          266,
+          238
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "604b11c1b8e0c099a937f4df037429ac74d156a9a9fcd0a4cfbf446a6366075e",
+        "unknown": 44197,
+        "free": 12754,
+        "occupied": 5028,
+        "values": [
+          -1,
+          -1,
+          0,
+          0
+        ],
+        "robot_xy": [
+          0.1015766542800352,
+          0.03707727564067387
+        ],
+        "robot_yaw": -3.0491075652290656,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1807,
+          "unknown": 1052,
+          "free": 502,
+          "occupied": 183
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.0499997977167368,
+          -0.10000001452863216
+        ],
+        "unknown_goal": [
+          -0.6499997917562723,
+          0.6999999973922968
+        ],
+        "occupied_goal": [
+          1.1000002343207598,
+          0.09999998845160007
+        ]
+      },
+      "snapshot": "costmap-05.npz",
+      "passed": true,
+      "measured_ok": true
+    },
+    {
+      "name": "refresh_map",
+      "started_unix": 1796350380.5132926,
+      "op": "refresh_map",
+      "region": {
+        "cx": 0.10014701206238766,
+        "cy": 0.032093631395156946,
+        "radius": 2.5,
+        "floor": -1.2750000953674316,
+        "z_min": -1.1550000953674315,
+        "z_max": 1.0523472913110954
+      },
+      "passed": true,
+      "measured_ok": true
+    },
+    {
+      "name": "startup_scan",
+      "started_unix": 1796350383.2194114,
+      "ahead_points": [
+        [
+          -0.14705976550183472,
+          0.011180141013284933
+        ],
+        [
+          -0.39599454948128665,
+          -0.011873564222611856
+        ],
+        [
+          -0.6449293334607386,
+          -0.03492726945850865
+        ],
+        [
+          -0.8938641174401905,
+          -0.057980974694405434
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 3461,
+        "odometry": 3461,
+        "global_costmap": 3439,
+        "global_map": 3438
+      },
+      "costmap": {
+        "stamp": 1796349386.2515357,
+        "shape": [
+          266,
+          238
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "334afdaaaf7b2413c772b7f8553d159d1dc2839ac4aa20511039c30de75f280b",
+        "unknown": 44320,
+        "free": 12731,
+        "occupied": 4957,
+        "values": [
+          -1,
+          -1,
+          0,
+          0
+        ],
+        "robot_xy": [
+          0.10187501847761718,
+          0.03423384624918172
+        ],
+        "robot_yaw": -3.0492466374107927,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1809,
+          "unknown": 1089,
+          "free": 496,
+          "occupied": 182
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.0499997977167368,
+          -0.10000001452863216
+        ],
+        "unknown_goal": [
+          -0.4499997887760401,
+          -0.800000024959445
+        ],
+        "occupied_goal": [
+          0.9500002320855856,
+          -0.5000000204890966
+        ]
+      },
+      "snapshot": "costmap-07.npz",
+      "passed": true,
+      "measured_ok": true,
+      "coverage_before": {
+        "total": {
+          "0.5-1.0 m": 68,
+          "1.0-2.0 m": 12
+        },
+        "0.5-1.0 m": [
+          63,
+          96,
+          99,
+          44,
+          77,
+          52,
+          53,
+          91,
+          65,
+          89,
+          42,
+          39
+        ],
+        "1.0-2.0 m": [
+          9,
+          1,
+          14,
+          1,
+          29,
+          0,
+          0,
+          38,
+          7,
+          16,
+          16,
+          12
+        ]
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4056.413428865,
+        "result": {
+          "phase": "rearming",
+          "request_id": "01a3906eef6b4b0f9cadf30a038abbc8",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "legs": [
+        {
+          "target_deg": 60.0,
+          "reached_s": 21.615197795908898,
+          "turned_deg": 55.733858990464476,
+          "rate_dps": 2.578457042896605
+        },
+        {
+          "target_deg": -60.0,
+          "reached_s": 43.31771917687729,
+          "turned_deg": -110.26480841933186,
+          "rate_dps": 2.545489709859666
+        },
+        {
+          "target_deg": 0.0,
+          "reached_s": 15.994898594915867,
+          "turned_deg": 48.43847439839451,
+          "rate_dps": 3.0283702088484103
+        }
+      ],
+      "settle_s": 0.6508113732561469,
+      "end": {
+        "op": "end",
+        "monotonic": 4143.570171677,
+        "result": {
+          "phase": "stopping",
+          "request_id": "01a3906eef6b4b0f9cadf30a038abbc8",
+          "source_sequence": 869,
+          "guard_ack": 4056417970803,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.6519404333084822,
+      "native": {
+        "samples": 1994,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 4143571681882
+      },
+      "snapshot_after": "costmap-07-after.npz",
+      "coverage_after": {
+        "total": {
+          "0.5-1.0 m": 39,
+          "1.0-2.0 m": 3
+        },
+        "0.5-1.0 m": [
+          9,
+          63,
+          65,
+          44,
+          35,
+          42,
+          35,
+          35,
+          49,
+          36,
+          22,
+          28
+        ],
+        "1.0-2.0 m": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          27,
+          3
+        ]
+      },
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350491.5442967,
+      "ahead_points": [
+        [
+          0.018368004763715806,
+          0.025278694689067096
+        ],
+        [
+          -0.23100290672491924,
+          0.04300292960421469
+        ],
+        [
+          -0.48037381821355424,
+          0.06072716451936228
+        ],
+        [
+          -0.7297447297021893,
+          0.07845139943450988
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 4542,
+        "odometry": 4542,
+        "global_costmap": 4518,
+        "global_map": 4517,
+        "cmd_vel": 1080
+      },
+      "costmap": {
+        "stamp": 1796349494.6249504,
+        "shape": [
+          268,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "94cf25bb21c9ad1fdc35df4b8dce0d0575144b04e3f5dbdf612357d68f1badc2",
+        "unknown": 61388,
+        "free": 14610,
+        "occupied": 6359,
+        "values": [
+          -1,
+          -1,
+          0,
+          0
+        ],
+        "robot_xy": [
+          0.26773891625235086,
+          0.0075544597739195
+        ],
+        "robot_yaw": 3.070636186741325,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1810,
+          "unknown": 690,
+          "free": 885,
+          "occupied": 186
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -0.8000004049390554,
+          8.381903171539307e-08
+        ],
+        "unknown_goal": [
+          1.4499996285885572,
+          -1.0499999318271875
+        ],
+        "occupied_goal": [
+          1.249999625608325,
+          0.20000008679926395
+        ]
+      },
+      "snapshot": "costmap-08.npz",
+      "passed": false,
+      "measured_ok": false,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350491.5268323,
+        "op": "refresh_map",
+        "region": {
+          "cx": 0.2690144684070108,
+          "cy": 0.0023599379304608996,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0514213524544642
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "error": "goal refused before begin: robot cell not known free (-1)",
+      "begin": {
+        "error": "goal refused before begin: robot cell not known free (-1)"
+      }
+    },
+    {
+      "name": "startup_scan",
+      "started_unix": 1796350507.3097742,
+      "ahead_points": [
+        [
+          -0.35843358378787216,
+          -0.08603928556244723
+        ],
+        [
+          -0.6083496965725332,
+          -0.07956344039717961
+        ],
+        [
+          -0.8582658093571944,
+          -0.07308759523191197
+        ],
+        [
+          -1.1081819221418556,
+          -0.06661175006664434
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 4699,
+        "odometry": 4699,
+        "global_costmap": 4675,
+        "global_map": 4674,
+        "cmd_vel": 1237
+      },
+      "costmap": {
+        "stamp": 1796349510.3672652,
+        "shape": [
+          268,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "752c2ce85fac26658a2bdd4e14a4735c52543e898ec014121cbfe895325ac9bb",
+        "unknown": 61144,
+        "free": 14693,
+        "occupied": 6501,
+        "values": [
+          -1,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -0.10851747100321096,
+          -0.09251513072771486
+        ],
+        "robot_yaw": 3.1156863752564994,
+        "robot_cell": -1,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1811,
+          "unknown": 585,
+          "free": 1041,
+          "occupied": 134
+        },
+        "occupied_within_0.5m": 4,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -0.9500004071742296,
+          0.45000009052455425
+        ],
+        "unknown_goal": [
+          0.6999996174126863,
+          0.5000000912696123
+        ],
+        "occupied_goal": [
+          0.5999996159225702,
+          -0.7999999281018972
+        ]
+      },
+      "snapshot": "costmap-09.npz",
+      "passed": true,
+      "measured_ok": true,
+      "coverage_before": {
+        "total": {
+          "0.5-1.0 m": 31,
+          "1.0-2.0 m": 2
+        },
+        "0.5-1.0 m": [
+          59,
+          100,
+          64,
+          16,
+          1,
+          0,
+          0,
+          0,
+          1,
+          26,
+          59,
+          42
+        ],
+        "1.0-2.0 m": [
+          4,
+          9,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          3,
+          4
+        ]
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4180.509135765,
+        "result": {
+          "phase": "rearming",
+          "request_id": "36d00c4d167942b8bf5f2c2936ed47ae",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "legs": [
+        {
+          "target_deg": 60.0,
+          "reached_s": 18.005868996027857,
+          "turned_deg": 56.744325567628,
+          "rate_dps": 3.1514349893440827
+        },
+        {
+          "target_deg": -60.0,
+          "reached_s": 46.60387914907187,
+          "turned_deg": -114.49735934889033,
+          "rate_dps": 2.4568203643015964
+        },
+        {
+          "target_deg": 0.0,
+          "reached_s": 15.464457662776113,
+          "turned_deg": 54.06904230087663,
+          "rate_dps": 3.496342612196747
+        }
+      ],
+      "settle_s": 2.935994416475296e-06,
+      "end": {
+        "op": "end",
+        "monotonic": 4266.164459701,
+        "result": {
+          "phase": "stopping",
+          "request_id": "36d00c4d167942b8bf5f2c2936ed47ae",
+          "source_sequence": 2091,
+          "guard_ack": 4180511203023,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.5761953517794609,
+      "native": {
+        "samples": 1961,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 122594855040
+      },
+      "snapshot_after": "costmap-09-after.npz",
+      "coverage_after": {
+        "total": {
+          "0.5-1.0 m": 24,
+          "1.0-2.0 m": 2
+        },
+        "0.5-1.0 m": [
+          19,
+          62,
+          64,
+          41,
+          22,
+          3,
+          0,
+          0,
+          4,
+          23,
+          32,
+          18
+        ],
+        "1.0-2.0 m": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          6,
+          13
+        ]
+      },
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "forward_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": 0.0,
+        "seconds": 2.0,
+        "requires": [
+          "idle",
+          "operator_stop"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796350601.9916089,
+      "begin": {
+        "op": "begin",
+        "monotonic": 4275.1883536,
+        "result": {
+          "phase": "rearming",
+          "request_id": "d06e68c6394541a0904c0011fb822313",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.0015083770267665,
+      "end": {
+        "op": "end",
+        "monotonic": 4279.225505681,
+        "result": {
+          "phase": "stopping",
+          "request_id": "d06e68c6394541a0904c0011fb822313",
+          "source_sequence": 2221,
+          "guard_ack": 4275192308273,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.590697867795825,
+      "native": {
+        "samples": 106,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 13060330667
+      },
+      "motion": {
+        "forward_m": 0.24788594723055662,
+        "lateral_m": 0.004882560629338523,
+        "yaw_rad": -0.06479385407126426,
+        "heading_offset_deg": 1.128397761792564
+      },
+      "command_window_s": 2.0002676360309124,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "forward_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": 0.0,
+        "seconds": 2.0,
+        "requires": [
+          "idle",
+          "operator_stop"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796350614.5428011,
+      "begin": {
+        "op": "begin",
+        "monotonic": 4287.740890435,
+        "result": {
+          "phase": "rearming",
+          "request_id": "3c4d4201a8414b4c843dd30a81a2fa37",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 0.9565224731341004,
+      "end": {
+        "op": "end",
+        "monotonic": 4291.768648214,
+        "result": {
+          "phase": "stopping",
+          "request_id": "3c4d4201a8414b4c843dd30a81a2fa37",
+          "source_sequence": 2346,
+          "guard_ack": 4287747862165,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 1.3521833582781255,
+      "native": {
+        "samples": 123,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 4022769494
+      },
+      "motion": {
+        "forward_m": 0.2394519319558567,
+        "lateral_m": 0.03557723776000689,
+        "yaw_rad": -0.019224305234856853,
+        "heading_offset_deg": 8.451055246822639
+      },
+      "command_window_s": 2.000217282678932,
+      "observation": {
+        "note": "agent_session",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350632.915387,
+      "ahead_points": [
+        [
+          -0.6898361332289489,
+          -0.02768408571736756
+        ],
+        [
+          -0.9338461587035689,
+          0.02671359316579114
+        ],
+        [
+          -1.177856184178189,
+          0.08111127204894984
+        ],
+        [
+          -1.4218662096528092,
+          0.13550895093210852
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 5952,
+        "odometry": 5951,
+        "global_costmap": 5926,
+        "global_map": 5925,
+        "cmd_vel": 2490
+      },
+      "costmap": {
+        "stamp": 1796349635.9787014,
+        "shape": [
+          269,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "12abde4b84571db8ef8b0f3aa043f4c5d83a17926aba0d0d1cb85237c40c55c6",
+        "unknown": 60866,
+        "free": 14955,
+        "occupied": 6881,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -0.44582610775432874,
+          -0.08208176460052626
+        ],
+        "robot_yaw": 2.92224729289935,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1813,
+          "unknown": 483,
+          "free": 1259,
+          "occupied": 63
+        },
+        "occupied_within_0.5m": 5,
+        "occupied_within_0.5m_behind": 3,
+        "clear_goal": [
+          -0.7000004034489393,
+          -1.0500001218169928
+        ],
+        "unknown_goal": [
+          0.29999961145222187,
+          -0.7500001173466444
+        ],
+        "occupied_goal": [
+          0.34999961219727993,
+          -0.7500001173466444
+        ]
+      },
+      "snapshot": "costmap-12.npz",
+      "passed": false,
+      "measured_ok": false,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350632.900357,
+        "op": "refresh_map",
+        "region": {
+          "cx": -0.44724742458085165,
+          "cy": -0.08189610343955865,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0376246910076061
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "error": "goal refused before begin: occupied cells within 0.5 m (5)",
+      "begin": {
+        "error": "goal refused before begin: occupied cells within 0.5 m (5)"
+      }
+    },
+    {
+      "name": "curve_left_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": 0.2,
+        "seconds": 4.0,
+        "requires": [
+          "forward_020"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796350643.3379583,
+      "begin": {
+        "op": "begin",
+        "monotonic": 4316.540758716,
+        "result": {
+          "phase": "rearming",
+          "request_id": "273d7bb97b1e4ea18a5ec9a6eaa865e9",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.6037022219970822,
+      "end": {
+        "op": "end",
+        "monotonic": 4323.213935162,
+        "result": {
+          "phase": "stopping",
+          "request_id": "273d7bb97b1e4ea18a5ec9a6eaa865e9",
+          "source_sequence": 2660,
+          "guard_ack": 4316546545532,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.5778848379850388,
+      "native": {
+        "samples": 166,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 31445248985
+      },
+      "motion": {
+        "forward_m": 0.3958901985544137,
+        "lateral_m": 0.21826609557902849,
+        "yaw_rad": 1.3498053973863717,
+        "heading_offset_deg": 28.86926108100313
+      },
+      "command_window_s": 4.000175402034074,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "curve_right_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": -0.2,
+        "seconds": 4.0,
+        "requires": [
+          "forward_020"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796350659.8995214,
+      "begin": {
+        "op": "begin",
+        "monotonic": 4333.100665855,
+        "result": {
+          "phase": "rearming",
+          "request_id": "fb9a24fcf78b41529c51739b9ed8d115",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.7527627758681774,
+      "end": {
+        "op": "end",
+        "monotonic": 4339.923922867,
+        "result": {
+          "phase": "stopping",
+          "request_id": "fb9a24fcf78b41529c51739b9ed8d115",
+          "source_sequence": 2827,
+          "guard_ack": 4333107776254,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.5255068712867796,
+      "native": {
+        "samples": 168,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 16709203046
+      },
+      "motion": {
+        "forward_m": 0.33268743580336224,
+        "lateral_m": -0.18854105222115053,
+        "yaw_rad": -1.0237639616131307,
+        "heading_offset_deg": -29.541151111019307
+      },
+      "command_window_s": 4.002126093953848,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350674.2779806,
+      "ahead_points": [
+        [
+          -1.4540922474594151,
+          -0.41128965536508977
+        ],
+        [
+          -1.7038699530812267,
+          -0.4218299482596758
+        ],
+        [
+          -1.953647658703038,
+          -0.4323702411542618
+        ],
+        [
+          -2.2034253643248496,
+          -0.44291053404884784
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 6365,
+        "odometry": 6364,
+        "global_costmap": 6338,
+        "global_map": 6338,
+        "cmd_vel": 2902
+      },
+      "costmap": {
+        "stamp": 1796349677.283708,
+        "shape": [
+          278,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "e374f76e387b40b937b9ed3c212988fc67b68f31a013314dd4cbc7481fd70607",
+        "unknown": 61744,
+        "free": 15946,
+        "occupied": 7904,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -1.2043145418376036,
+          -0.40074936247050374
+        ],
+        "robot_yaw": -3.099418981309973,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1799,
+          "unknown": 10,
+          "free": 1695,
+          "occupied": 76
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -2.200000425800681,
+          -0.5000001136213541
+        ],
+        "unknown_goal": [
+          -0.30000039748847485,
+          0.049999894574284554
+        ],
+        "occupied_goal": [
+          -0.2500003967434168,
+          -0.10000010766088963
+        ]
+      },
+      "snapshot": "costmap-15.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350674.2586398,
+        "op": "refresh_map",
+        "region": {
+          "cx": -1.212400882885962,
+          "cy": -0.40794801823181653,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.034674395595823
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4347.482946336,
+        "result": {
+          "phase": "rearming",
+          "request_id": "d200e524da41499daa95cb60dfa0f2e0",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -4.204993746993223,
+        -0.5430743775785049
+      ],
+      "start_xy": [
+        -1.2083869037731763,
+        -0.4004299694624282
+      ],
+      "goal": {},
+      "held_s": 3.6591816185973585,
+      "reached_s": null,
+      "events": {},
+      "cancel": {
+        "op": "end",
+        "monotonic": 4352.212369623,
+        "result": {
+          "phase": "disarmed",
+          "request_id": "d200e524da41499daa95cb60dfa0f2e0",
+          "source_sequence": 2913,
+          "guard_ack": 4350824578939,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": true,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 1.7988495528697968e-06,
+      "handback_s": 0.004988932982087135,
+      "native": {
+        "samples": 108,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 10899495249
+      },
+      "final_error_m": 2.9958265330504474,
+      "max_cross_track_m": 0.009600993455709595,
+      "moved_m": 0.007183826164037302,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350689.5202436,
+      "ahead_points": [
+        [
+          -1.4556242757488889,
+          -0.41167592987578633
+        ],
+        [
+          -1.705374170819019,
+          -0.42285581862563226
+        ],
+        [
+          -1.9551240658891493,
+          -0.43403570737547825
+        ],
+        [
+          -2.2048739609592793,
+          -0.44521559612532424
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 6517,
+        "odometry": 6516,
+        "global_costmap": 6491,
+        "global_map": 6490,
+        "cmd_vel": 3017
+      },
+      "costmap": {
+        "stamp": 1796349692.6309996,
+        "shape": [
+          278,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "0e5797c78015952bab76622b77478fed4b1fb713c346c96aa3bd7b92aaa96737",
+        "unknown": 61693,
+        "free": 16044,
+        "occupied": 7924,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -1.2058743806787586,
+          -0.40049604112594034
+        ],
+        "robot_yaw": -3.0968581798453467,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1802,
+          "unknown": 18,
+          "free": 1700,
+          "occupied": 72
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.20000041089952,
+          0.5999999027699232
+        ],
+        "unknown_goal": [
+          -0.30000039748847485,
+          0.049999894574284554
+        ],
+        "occupied_goal": [
+          -0.20000039599835873,
+          -0.45000011287629604
+        ]
+      },
+      "snapshot": "costmap-16.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350689.5056167,
+        "op": "refresh_map",
+        "region": {
+          "cx": -1.2062779353391269,
+          "cy": -0.4011712447918929,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0384261141120654
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4362.726051005,
+        "result": {
+          "phase": "rearming",
+          "request_id": "81842adfbf23487398f60f0bca8af8e8",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -4.20807110681244,
+        -0.5569613177909397
+      ],
+      "start_xy": [
+        -1.2117980956506267,
+        -0.40746870063771606
+      ],
+      "goal": {},
+      "held_s": 13.23004946205765,
+      "reached_s": null,
+      "events": {},
+      "cancel": {
+        "op": "end",
+        "monotonic": 4377.024508204,
+        "result": {
+          "phase": "disarmed",
+          "request_id": "81842adfbf23487398f60f0bca8af8e8",
+          "source_sequence": 3028,
+          "guard_ack": 4366077806898,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": true,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 1.5599653124809265e-06,
+      "handback_s": 0.007784935180097818,
+      "native": {
+        "samples": 325,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 3345560133
+      },
+      "final_error_m": 3.0003515740831115,
+      "max_cross_track_m": 0.015331360356437295,
+      "moved_m": 0.004088924027717764,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350710.8866415,
+      "ahead_points": [
+        [
+          -1.465339189644575,
+          -0.4173154930837319
+        ],
+        [
+          -1.7150867933090257,
+          -0.4285464531435171
+        ],
+        [
+          -1.9648343969734765,
+          -0.4397774132033023
+        ],
+        [
+          -2.214582000637927,
+          -0.4510083732630875
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 6730,
+        "odometry": 6729,
+        "global_costmap": 6703,
+        "global_map": 6703,
+        "cmd_vel": 3098
+      },
+      "costmap": {
+        "stamp": 1796349713.897215,
+        "shape": [
+          278,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "cbaf96a2cf8d179c500ccb9db8021dd6b64b3e686960f3e4c14773835d014a10",
+        "unknown": 61670,
+        "free": 16092,
+        "occupied": 7865,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -1.2155915859801245,
+          -0.40608453302394665
+        ],
+        "robot_yaw": -3.0966536890925775,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1809,
+          "unknown": 18,
+          "free": 1714,
+          "occupied": 71
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -0.450000399723649,
+          -1.0500001218169928
+        ],
+        "unknown_goal": [
+          -0.30000039748847485,
+          -1.0617077350616455e-07
+        ],
+        "occupied_goal": [
+          -0.20000039599835873,
+          -0.45000011287629604
+        ]
+      },
+      "snapshot": "costmap-17.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350710.8671138,
+        "op": "refresh_map",
+        "region": {
+          "cx": -1.2145136304751314,
+          "cy": -0.406194129163543,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0371653156432494
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4384.095372944,
+        "result": {
+          "phase": "rearming",
+          "request_id": "686f3b70a3f04ee89b339f85a3e73d07",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -4.2114720804887185,
+        -0.5619397051301724
+      ],
+      "start_xy": [
+        -1.215502998781778,
+        -0.4064750420839715
+      ],
+      "goal": {},
+      "held_s": 69.66483056778088,
+      "reached_s": null,
+      "events": {},
+      "cancel": {
+        "op": "end",
+        "monotonic": 4454.834670768,
+        "result": {
+          "phase": "disarmed",
+          "request_id": "686f3b70a3f04ee89b339f85a3e73d07",
+          "source_sequence": 3109,
+          "guard_ack": 4387441474193,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": true,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 1.4300458133220673e-06,
+      "handback_s": 0.0062466030940413475,
+      "native": {
+        "samples": 1608,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 21363667295
+      },
+      "final_error_m": 3.001609991309942,
+      "max_cross_track_m": 0.012545061517243555,
+      "moved_m": 0.0027620660064813255,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350802.0604908,
+      "ahead_points": [
+        [
+          -1.4574285156005715,
+          -0.4137550479624704
+        ],
+        [
+          -1.7071650895962915,
+          -0.42522865283976796
+        ],
+        [
+          -1.9569016635920113,
+          -0.43670225771706556
+        ],
+        [
+          -2.206638237587731,
+          -0.44817586259436315
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 7639,
+        "odometry": 7638,
+        "global_costmap": 7610,
+        "global_map": 7609,
+        "cmd_vel": 3313
+      },
+      "costmap": {
+        "stamp": 1796349805.1300695,
+        "shape": [
+          278,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "e4ddad850e132b90a483c722efd4e059a8843c36a53c2d1597596b729f0aa120",
+        "unknown": 61652,
+        "free": 16146,
+        "occupied": 7785,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -1.2076919416048517,
+          -0.40228144308517283
+        ],
+        "robot_yaw": -3.0956821075719714,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1804,
+          "unknown": 18,
+          "free": 1707,
+          "occupied": 73
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -2.100000424310565,
+          0.049999894574284554
+        ],
+        "unknown_goal": [
+          -0.30000039748847485,
+          0.049999894574284554
+        ],
+        "occupied_goal": [
+          -0.20000039599835873,
+          -0.45000011287629604
+        ]
+      },
+      "snapshot": "costmap-18.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350802.0457795,
+        "op": "refresh_map",
+        "region": {
+          "cx": -1.2135822775431093,
+          "cy": -0.4046855975452008,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0330304986008838
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4475.276416414,
+        "result": {
+          "phase": "rearming",
+          "request_id": "35151c5d1173447192a076c1fb818498",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -4.209416229979438,
+        -0.5566289024366895
+      ],
+      "start_xy": [
+        -1.2131356965421427,
+        -0.407287130166797
+      ],
+      "goal": {},
+      "held_s": 64.78949275799096,
+      "reached_s": null,
+      "events": {},
+      "cancel": {
+        "op": "end",
+        "monotonic": 4541.139472864,
+        "result": {
+          "phase": "disarmed",
+          "request_id": "35151c5d1173447192a076c1fb818498",
+          "source_sequence": 3364,
+          "guard_ack": 4484307474156,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": true,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 2.146698534488678e-06,
+      "handback_s": 0.009014450013637543,
+      "native": {
+        "samples": 1499,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 96865999963
+      },
+      "final_error_m": 2.601197689575304,
+      "max_cross_track_m": 0.13185726681979454,
+      "moved_m": 0.4096371893936343,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "agent_session",
+      "started_unix": 1796350875.5294085,
+      "ahead_points": [
+        [
+          -1.858672115333799,
+          -0.5092211476796282
+        ],
+        [
+          -2.108563985294784,
+          -0.5018690508765303
+        ],
+        [
+          -2.358455855255769,
+          -0.49451695407343244
+        ],
+        [
+          -2.6083477252167544,
+          -0.4871648572703345
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "lio_odometry": 8372,
+        "odometry": 8371,
+        "global_costmap": 8343,
+        "global_map": 8342,
+        "cmd_vel": 3439,
+        "path": 3,
+        "plan": 1
+      },
+      "costmap": {
+        "stamp": 1796349878.6278732,
+        "shape": [
+          278,
+          313
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "8f2f7147a5b71a23dbf91c2c4e6773c9a5576aa3a6f3bc068cbb864b49aa2c99",
+        "unknown": 61441,
+        "free": 16193,
+        "occupied": 7914,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -1.608780245372814,
+          -0.5165732444827261
+        ],
+        "robot_yaw": 3.1121800257369854,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1811,
+          "unknown": 0,
+          "free": 1748,
+          "occupied": 58
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -2.6000004317611456,
+          -0.6500001158565283
+        ],
+        "unknown_goal": [
+          -3.3500004429370165,
+          1.249999912455678
+        ],
+        "occupied_goal": [
+          -0.6000004019588232,
+          -0.5000001136213541
+        ]
+      },
+      "snapshot": "costmap-19.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "agent_session",
+        "started_unix": 1796350875.507745,
+        "op": "refresh_map",
+        "region": {
+          "cx": -1.6101963607334515,
+          "cy": -0.5176130913712134,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0336133062505337
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 4548.744832498,
+        "result": {
+          "phase": "rearming",
+          "request_id": "3d4e32da4be947aa8c2ab4c0f25da23f",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -4.6127147200386,
+        -0.4487153858415839
+      ],
+      "start_xy": [
+        -1.61363348494047,
+        -0.5229565151586848
+      ],
+      "goal": {},
+      "held_s": 32.470503714866936,
+      "reached_s": null,
+      "events": {},
+      "cancel": {
+        "op": "end",
+        "monotonic": 4582.284018685,
+        "result": {
+          "phase": "disarmed",
+          "request_id": "3d4e32da4be947aa8c2ab4c0f25da23f",
+          "source_sequence": 3450,
+          "guard_ack": 4552095201881,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": true,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 7.772818207740784e-06,
+      "handback_s": 0.004415127914398909,
+      "native": {
+        "samples": 765,
+        "walked": false,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 3345466433
+      },
+      "final_error_m": 3.0671951919267517,
+      "max_cross_track_m": 0.020733558891664963,
+      "moved_m": 0.06723558187285472,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "operator_stop",
+      "case": {
+        "kind": "operator_stop",
+        "vx": 0.0,
+        "wz": 0.0,
+        "seconds": 0.0,
+        "requires": [
+          "idle"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796350914.7003765,
+      "begin": {
+        "op": "begin",
+        "monotonic": 4587.91493776,
+        "result": {
+          "phase": "rearming",
+          "request_id": "535333b5a9af4e9a803bab184a5e46cb",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "stop_observed_s": 2.5058506233617663,
+      "settle_s": 2.105254679918289e-06,
+      "end": {
+        "op": "end",
+        "monotonic": 4592.49144492,
+        "result": {
+          "phase": "fault",
+          "request_id": "535333b5a9af4e9a803bab184a5e46cb",
+          "source_sequence": 3541,
+          "guard_ack": 4587917222719,
+          "cancellation_pending": true,
+          "fault": "feedback_lost",
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": null,
+      "native": {
+        "samples": 245,
+        "walked": false,
+        "ended_idle": false,
+        "latched": false,
+        "feedback_gaps": 165,
+        "applied_sequence_advance": 3331885722
+      },
+      "motion": {
+        "forward_m": -0.0082906068813366,
+        "lateral_m": -0.0059138570551188685,
+        "yaw_rad": 0.020776374971783973,
+        "heading_offset_deg": -144.49897106949925
+      },
+      "command_window_s": 3.505915056914091,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    }
+  ],
+  "agent_attach": {
+    "op": "status",
+    "monotonic": 3715.066436494,
+    "navigation": {
+      "phase": "disarmed",
+      "request_id": null,
+      "source_sequence": -1,
+      "guard_ack": 0,
+      "cancellation_pending": false,
+      "fault": null,
+      "pose_ready": true,
+      "rejected_input": null
+    },
+    "ready": true,
+    "subscriptions_ready": true,
+    "feedback_fresh": true
+  },
+  "link_ready_after_s": 0.3507375060580671
+}

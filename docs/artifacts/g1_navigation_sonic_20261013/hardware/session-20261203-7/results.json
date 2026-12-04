@@ -1,0 +1,3089 @@
+{
+  "operator_ready": "operator-ready-20261203",
+  "pc2": "222",
+  "ignore_rear_occupancy": false,
+  "extrinsic_acceptance": {
+    "accepted": true,
+    "host": "222",
+    "date": "2026-12-03",
+    "decided_by": "operator (user decision in session, 2026-12-03)",
+    "mount": "g1_tf_publisher.torso_to_mid360",
+    "torso_to_sensor_xyz_xyzw": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ],
+    "evidence": [
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-1.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-2.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-3.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-4.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-5.json",
+      "pc2-package/pc2-provision-222/sonic-navigation-20261013.attempt2-mount-check/checks/extrinsic/extrinsic-6.json"
+    ],
+    "residual": "static check, 6 captures, all failed the a-priori 1.0 deg limit on one term: Mid-360 vs pelvis gravity 0.84..1.07 deg (roll 0.84..1.07, pitch -0.01..-0.14); floor tilt 1.96 deg (captures 1-3, first position, torso height 0.872 m), 1.58 deg (capture 4, lab centre after start, 0.830 m), 0.77..0.81 deg (captures 5-6, same place after the posture changed, 0.797 m); floor vs Mid-360 0.68..1.35 deg. The values move with posture, so mount, IMU bias, waist encoders and the floor fit are not separable statically. Accepted because the constant part is within about 1.1 deg, the level accepted on 223; about 7 mm base x/y per degree, no heading effect",
+    "dynamic_check": "mount yaw from forward_010 lateral/forward ratio (heading_offset_deg)"
+  },
+  "prior_passed": [
+    {
+      "session": "session-20261203-5",
+      "name": "idle"
+    },
+    {
+      "session": "session-20261203-6",
+      "name": "operator_stop"
+    }
+  ],
+  "endpoints": {
+    "router": "tcp/127.0.0.1:17211",
+    "link_bind": "tcp://192.168.0.62:17104",
+    "cloud": "tcp://192.168.0.222:17101",
+    "state": "tcp://192.168.0.222:17102"
+  },
+  "cases_offered": {
+    "idle": {
+      "kind": "idle",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 3.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "operator_stop": {
+      "kind": "operator_stop",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [
+        "idle"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "forward_010": {
+      "kind": "motion",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 1.0,
+      "requires": [
+        "idle",
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "forward_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": 0.0,
+      "seconds": 2.0,
+      "requires": [
+        "idle",
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "turn_left_020": {
+      "kind": "motion",
+      "vx": 0.0,
+      "wz": 0.2,
+      "seconds": 2.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "turn_right_020": {
+      "kind": "motion",
+      "vx": 0.0,
+      "wz": -0.2,
+      "seconds": 2.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "curve_left_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": 0.2,
+      "seconds": 4.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "curve_right_020": {
+      "kind": "motion",
+      "vx": 0.2,
+      "wz": -0.2,
+      "seconds": 4.0,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "cancel": {
+      "kind": "cancel",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 0.6,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "source_pause": {
+      "kind": "source_pause",
+      "vx": 0.1,
+      "wz": 0.0,
+      "seconds": 0.5,
+      "requires": [
+        "forward_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "costmap_check": {
+      "kind": "costmap",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "refresh_map": {
+      "kind": "refresh",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 0.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "record_lidar": {
+      "kind": "record",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 30.0,
+      "requires": [],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_1m": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "curve_left_020",
+        "curve_right_020"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_1m_left30": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "curve_left_020",
+        "curve_right_020"
+      ],
+      "bearing": 0.5235987755982988,
+      "distance": 1.0,
+      "event": ""
+    },
+    "startup_scan": {
+      "kind": "scan",
+      "vx": 0.0,
+      "wz": 0.2,
+      "seconds": 75.0,
+      "requires": [
+        "operator_stop"
+      ],
+      "bearing": 0.0,
+      "distance": 1.0,
+      "event": ""
+    },
+    "goal_detour": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 60.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "placed"
+    },
+    "goal_obstacle_appears": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 60.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "drop"
+    },
+    "goal_teleop_cancel": {
+      "kind": "goal",
+      "vx": 0.0,
+      "wz": 0.0,
+      "seconds": 20.0,
+      "requires": [
+        "goal_1m"
+      ],
+      "bearing": 0.0,
+      "distance": 2.0,
+      "event": "teleop"
+    }
+  },
+  "harness_sha256": {
+    "walk_harness.py": "721c4ca808eff9a044671dfb0f9ce98cb3199737c8153dd2030e1428e498b0c9",
+    "walk_agent.py": "f256a26abfe197b34e97a5bda29cf6d9f8433ec29d5885dfa7a8f7a66cd17458",
+    "peer_host.py": "448532f8fbf6e78603e367e9c5834b6a02aefa611efa964a319400ae96606d05"
+  },
+  "dimos_commit": "34cb0478189cc4d026c4b371c62ee0a68daac5b2",
+  "cases": [
+    {
+      "name": "forward_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": 0.0,
+        "seconds": 2.0,
+        "requires": [
+          "idle",
+          "operator_stop"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796283450.6296344,
+      "begin": {
+        "op": "begin",
+        "monotonic": 2199.339417336,
+        "result": {
+          "phase": "rearming",
+          "request_id": "1142b6162e36474d98360ae32899d5dd",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.6022400688380003,
+      "end": {
+        "op": "end",
+        "monotonic": 2204.01482179,
+        "result": {
+          "phase": "stopping",
+          "request_id": "1142b6162e36474d98360ae32899d5dd",
+          "source_sequence": 46,
+          "guard_ack": 2199342402616,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.5689122318290174,
+      "native": {
+        "samples": 120,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 4674930850
+      },
+      "motion": {
+        "forward_m": 0.28185045463243563,
+        "lateral_m": 0.03593188315849463,
+        "yaw_rad": -0.02846264298169965,
+        "heading_offset_deg": 7.265198352301488
+      },
+      "command_window_s": 2.000200989190489,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "curve_left_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": 0.2,
+        "seconds": 4.0,
+        "requires": [
+          "forward_020"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796283465.3762672,
+      "begin": {
+        "op": "begin",
+        "monotonic": 2214.08560672,
+        "result": {
+          "phase": "rearming",
+          "request_id": "77ae6929a7674f78b000de6e871aa784",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.602187423966825,
+      "end": {
+        "op": "end",
+        "monotonic": 2220.760460955,
+        "result": {
+          "phase": "stopping",
+          "request_id": "77ae6929a7674f78b000de6e871aa784",
+          "source_sequence": 212,
+          "guard_ack": 2214091023697,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 1.0290258429013193,
+      "native": {
+        "samples": 176,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 16744707125
+      },
+      "motion": {
+        "forward_m": 0.45735153131449435,
+        "lateral_m": 0.3018099213427261,
+        "yaw_rad": 0.9940164528556537,
+        "heading_offset_deg": 33.421138111134404
+      },
+      "command_window_s": 4.00022431416437,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "curve_right_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": -0.2,
+        "seconds": 4.0,
+        "requires": [
+          "forward_020"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796283481.359151,
+      "begin": {
+        "op": "begin",
+        "monotonic": 2230.07000563,
+        "result": {
+          "phase": "rearming",
+          "request_id": "789bb56c862a46f9ba8290d2682d38b1",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 0.9539890056475997,
+      "end": {
+        "op": "end",
+        "monotonic": 2236.096835228,
+        "result": {
+          "phase": "stopping",
+          "request_id": "789bb56c862a46f9ba8290d2682d38b1",
+          "source_sequence": 365,
+          "guard_ack": 2230094463035,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.6331970389001071,
+      "native": {
+        "samples": 152,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 15336335549
+      },
+      "motion": {
+        "forward_m": 0.18173123230793575,
+        "lateral_m": -0.1475575656088895,
+        "yaw_rad": -1.0405283902993316,
+        "heading_offset_deg": -39.07504142238078
+      },
+      "command_window_s": 4.0024517541751266,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "goal_1m",
+      "started_unix": 1796283507.7849627,
+      "ahead_points": [
+        [
+          -1.017687096050046,
+          -0.6919772350003732
+        ],
+        [
+          -1.263314119908439,
+          -0.738532204127937
+        ],
+        [
+          -1.508941143766832,
+          -0.7850871732555007
+        ],
+        [
+          -1.7545681676252252,
+          -0.8316421423830643
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "odometry": 1050,
+        "lio_odometry": 1051,
+        "global_map": 1035,
+        "global_costmap": 1035,
+        "cmd_vel": 569
+      },
+      "costmap": {
+        "stamp": 1796282516.2174823,
+        "shape": [
+          295,
+          233
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "cfd741f4946a3d325250267929b310cf0de96f86c39a22f208d2a3a575252ca2",
+        "unknown": 44693,
+        "free": 13869,
+        "occupied": 8399,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -0.772060072191653,
+          -0.6454222658728096
+        ],
+        "robot_yaw": -2.954279342634978,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1811,
+          "unknown": 287,
+          "free": 1353,
+          "occupied": 151
+        },
+        "occupied_within_0.5m": 2,
+        "occupied_within_0.5m_behind": 2,
+        "clear_goal": [
+          -1.1999998968094587,
+          -1.5499998275190592
+        ],
+        "unknown_goal": [
+          0.20000012405216694,
+          -0.3999998103827238
+        ],
+        "occupied_goal": [
+          -0.2499998826533556,
+          -1.4999998267740011
+        ]
+      },
+      "snapshot": "costmap-04.npz",
+      "passed": false,
+      "measured_ok": false,
+      "refresh": {
+        "name": "goal_1m",
+        "started_unix": 1796283507.767649,
+        "op": "refresh_map",
+        "region": {
+          "cx": -0.7735564565995733,
+          "cy": -0.6488502542992278,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0465331669319924
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "error": "goal refused before begin: occupied cells within 0.5 m (2)",
+      "begin": {
+        "error": "goal refused before begin: occupied cells within 0.5 m (2)"
+      }
+    },
+    {
+      "name": "goal_1m",
+      "started_unix": 1796283539.7917206,
+      "ahead_points": [
+        [
+          -1.0178684056987792,
+          -0.6902265113033492
+        ],
+        [
+          -1.2635334526986504,
+          -0.7365804181780788
+        ],
+        [
+          -1.5091984996985215,
+          -0.7829343250528084
+        ],
+        [
+          -1.7548635466983926,
+          -0.829288231927538
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "odometry": 1370,
+        "lio_odometry": 1371,
+        "global_map": 1355,
+        "global_costmap": 1355,
+        "cmd_vel": 889
+      },
+      "costmap": {
+        "stamp": 1796282548.3034291,
+        "shape": [
+          295,
+          235
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "5ff7328b3fa112a729f4ba1c947b52c1cb48dd6db3e60c194012b110c6dc3367",
+        "unknown": 45174,
+        "free": 14082,
+        "occupied": 8249,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -0.7722033586989081,
+          -0.6438726044286196
+        ],
+        "robot_yaw": -2.955097846549595,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1810,
+          "unknown": 291,
+          "free": 1360,
+          "occupied": 143
+        },
+        "occupied_within_0.5m": 2,
+        "occupied_within_0.5m_behind": 2,
+        "clear_goal": [
+          -1.1999998968094587,
+          -1.5499998275190592
+        ],
+        "unknown_goal": [
+          0.20000012405216694,
+          -0.3999998103827238
+        ],
+        "occupied_goal": [
+          -0.04999987967312336,
+          0.05000019632279873
+        ]
+      },
+      "snapshot": "costmap-05.npz",
+      "passed": false,
+      "measured_ok": false,
+      "refresh": {
+        "name": "goal_1m",
+        "started_unix": 1796283539.7780454,
+        "op": "refresh_map",
+        "region": {
+          "cx": -0.7678081417429962,
+          "cy": -0.6479225642717733,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0449555975248561
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "error": "goal refused before begin: occupied cells within 0.5 m (2)",
+      "begin": {
+        "error": "goal refused before begin: occupied cells within 0.5 m (2)"
+      }
+    },
+    {
+      "name": "forward_020",
+      "case": {
+        "kind": "motion",
+        "vx": 0.2,
+        "wz": 0.0,
+        "seconds": 2.0,
+        "requires": [
+          "idle",
+          "operator_stop"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796283555.928689,
+      "begin": {
+        "op": "begin",
+        "monotonic": 2304.64225092,
+        "result": {
+          "phase": "rearming",
+          "request_id": "f3b88ae698904be9acaaf8e269f71d2a",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "settle_s": 1.5019310228526592,
+      "end": {
+        "op": "end",
+        "monotonic": 2309.477530172,
+        "result": {
+          "phase": "stopping",
+          "request_id": "f3b88ae698904be9acaaf8e269f71d2a",
+          "source_sequence": 1094,
+          "guard_ack": 2304647088215,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": 0.5796524388715625,
+      "native": {
+        "samples": 123,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 4832464817
+      },
+      "motion": {
+        "forward_m": 0.1827199087918692,
+        "lateral_m": 0.0035828037931137507,
+        "yaw_rad": -0.0044522028415245885,
+        "heading_offset_deg": 1.123321672686339
+      },
+      "command_window_s": 2.000186727847904,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    },
+    {
+      "name": "costmap_check",
+      "started_unix": 1796283597.4159484,
+      "ahead_points": [
+        [
+          -1.2057580061413289,
+          -0.7260638488907707
+        ],
+        [
+          -1.4524253748885743,
+          -0.7667481111467157
+        ],
+        [
+          -1.6990927436358194,
+          -0.8074323734026608
+        ],
+        [
+          -1.9457601123830648,
+          -0.848116635658606
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "odometry": 1944,
+        "lio_odometry": 1945,
+        "global_map": 1929,
+        "global_costmap": 1929,
+        "cmd_vel": 1463
+      },
+      "costmap": {
+        "stamp": 1796282605.8549187,
+        "shape": [
+          295,
+          235
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "1d09b6f5c204e1cf0646d51c8c8de92d8a64142760856616a7091eeb9972ab52",
+        "unknown": 44876,
+        "free": 14069,
+        "occupied": 8483,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -0.9590906373940836,
+          -0.6853795866348256
+        ],
+        "robot_yaw": -2.9781286031258523,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1808,
+          "unknown": 213,
+          "free": 1442,
+          "occupied": 135
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.9499999079853296,
+          -0.549999812617898
+        ],
+        "unknown_goal": [
+          1.210719347000122e-07,
+          -0.3999998103827238
+        ],
+        "occupied_goal": [
+          -0.44999988563358784,
+          -1.5499998275190592
+        ]
+      },
+      "snapshot": "costmap-07.npz",
+      "passed": true,
+      "measured_ok": true
+    },
+    {
+      "name": "goal_1m",
+      "started_unix": 1796283608.5995958,
+      "ahead_points": [
+        [
+          -1.2086284753922194,
+          -0.7228477786646939
+        ],
+        [
+          -1.4553163370174185,
+          -0.763407597781482
+        ],
+        [
+          -1.7020041986426175,
+          -0.8039674168982702
+        ],
+        [
+          -1.9486920602678168,
+          -0.8445272360150584
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "odometry": 2056,
+        "lio_odometry": 2057,
+        "global_map": 2041,
+        "global_costmap": 2041,
+        "cmd_vel": 1575
+      },
+      "costmap": {
+        "stamp": 1796282617.0822687,
+        "shape": [
+          295,
+          235
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "a3dcfae0ef07fde5acfc1cf12e7373e4683c232e4c806bda553fc753e76cc4b9",
+        "unknown": 44894,
+        "free": 14367,
+        "occupied": 8170,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "robot_xy": [
+          -0.9619406137670201,
+          -0.6822879595479057
+        ],
+        "robot_yaw": -2.9786330799362988,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1809,
+          "unknown": 232,
+          "free": 1459,
+          "occupied": 107
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -1.1499998960644007,
+          0.300000200048089
+        ],
+        "unknown_goal": [
+          -0.599999887868762,
+          0.25000019930303097
+        ],
+        "occupied_goal": [
+          -0.44999988563358784,
+          -1.5499998275190592
+        ]
+      },
+      "snapshot": "costmap-08.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "goal_1m",
+        "started_unix": 1796283608.5865173,
+        "op": "refresh_map",
+        "region": {
+          "cx": -0.9595397360165457,
+          "cy": -0.6840354457338689,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0365386041755111
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 2357.316540363,
+        "result": {
+          "phase": "rearming",
+          "request_id": "94a10480ce584637a763162e12ade8c3",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -1.9460759712247229,
+        -0.8495194318973887
+      ],
+      "start_xy": [
+        -0.9597927729346742,
+        -0.6844574654400828
+      ],
+      "goal": {
+        "op": "goal",
+        "monotonic": 2358.393005256,
+        "request_id": "94a10480ce584637a763162e12ade8c3",
+        "result": true
+      },
+      "reached_s": 9.675522067118436,
+      "events": {
+        "planned": 4.5269495053216815
+      },
+      "cancel": {
+        "op": "end",
+        "monotonic": 2368.113642742,
+        "result": {
+          "phase": "stopping",
+          "request_id": "94a10480ce584637a763162e12ade8c3",
+          "source_sequence": 1673,
+          "guard_ack": 2357319713247,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 1.852413767017424,
+      "handback_s": 0.006988175678998232,
+      "native": {
+        "samples": 288,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 10795983840
+      },
+      "final_error_m": 0.2007235705339313,
+      "max_cross_track_m": 0.1707309437343066,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "goal_detour",
+      "started_unix": 1796283635.9876206,
+      "ahead_points": [
+        [
+          -2.445893565632135,
+          -0.6158175778696168
+        ],
+        [
+          -2.4301064805392856,
+          -0.6632598369249267
+        ],
+        [
+          -2.4143193954464364,
+          -0.7107020959802367
+        ],
+        [
+          -2.3985323103535876,
+          -0.7581443550355467
+        ],
+        [
+          -2.3827452252607384,
+          -0.8055866140908566
+        ],
+        [
+          -2.366958140167889,
+          -0.8530288731461666
+        ],
+        [
+          -2.35117105507504,
+          -0.9004711322014766
+        ],
+        [
+          -2.3353839699821908,
+          -0.9479133912567865
+        ],
+        [
+          -2.3195968848893416,
+          -0.9953556503120965
+        ],
+        [
+          -2.3038097997964924,
+          -1.0427979093674065
+        ],
+        [
+          -2.288022714703643,
+          -1.0902401684227163
+        ],
+        [
+          -2.272235629610794,
+          -1.1376824274780264
+        ],
+        [
+          -2.256448544517945,
+          -1.1851246865333362
+        ],
+        [
+          -2.240661459425096,
+          -1.2325669455886463
+        ],
+        [
+          -2.2248743743322468,
+          -1.2800092046439562
+        ],
+        [
+          -2.4933358246874446,
+          -0.631604662962466
+        ],
+        [
+          -2.4775487395945954,
+          -0.679046922017776
+        ],
+        [
+          -2.461761654501746,
+          -0.7264891810730859
+        ],
+        [
+          -2.4459745694088975,
+          -0.7739314401283959
+        ],
+        [
+          -2.4301874843160483,
+          -0.8213736991837058
+        ],
+        [
+          -2.414400399223199,
+          -0.8688159582390158
+        ],
+        [
+          -2.39861331413035,
+          -0.9162582172943258
+        ],
+        [
+          -2.3828262290375006,
+          -0.9637004763496357
+        ],
+        [
+          -2.3670391439446514,
+          -1.0111427354049458
+        ],
+        [
+          -2.351252058851802,
+          -1.0585849944602557
+        ],
+        [
+          -2.335464973758953,
+          -1.1060272535155655
+        ],
+        [
+          -2.319677888666104,
+          -1.1534695125708756
+        ],
+        [
+          -2.303890803573255,
+          -1.2009117716261855
+        ],
+        [
+          -2.288103718480406,
+          -1.2483540306814955
+        ],
+        [
+          -2.2723166333875566,
+          -1.2957962897368054
+        ],
+        [
+          -2.5407780837427545,
+          -0.6473917480553151
+        ],
+        [
+          -2.5249909986499053,
+          -0.694834007110625
+        ],
+        [
+          -2.509203913557056,
+          -0.742276266165935
+        ],
+        [
+          -2.4934168284642073,
+          -0.789718525221245
+        ],
+        [
+          -2.477629743371358,
+          -0.8371607842765549
+        ],
+        [
+          -2.461842658278509,
+          -0.8846030433318649
+        ],
+        [
+          -2.4460555731856597,
+          -0.9320453023871749
+        ],
+        [
+          -2.4302684880928105,
+          -0.9794875614424848
+        ],
+        [
+          -2.4144814029999613,
+          -1.0269298204977948
+        ],
+        [
+          -2.398694317907112,
+          -1.0743720795531049
+        ],
+        [
+          -2.382907232814263,
+          -1.1218143386084147
+        ],
+        [
+          -2.3671201477214137,
+          -1.1692565976637246
+        ],
+        [
+          -2.351333062628565,
+          -1.2166988567190347
+        ],
+        [
+          -2.3355459775357157,
+          -1.2641411157743447
+        ],
+        [
+          -2.3197588924428665,
+          -1.3115833748296546
+        ],
+        [
+          -2.5882203427980643,
+          -0.6631788331481643
+        ],
+        [
+          -2.572433257705215,
+          -0.7106210922034742
+        ],
+        [
+          -2.556646172612366,
+          -0.7580633512587842
+        ],
+        [
+          -2.540859087519517,
+          -0.8055056103140942
+        ],
+        [
+          -2.525072002426668,
+          -0.8529478693694041
+        ],
+        [
+          -2.5092849173338188,
+          -0.9003901284247141
+        ],
+        [
+          -2.4934978322409695,
+          -0.9478323874800241
+        ],
+        [
+          -2.4777107471481203,
+          -0.995274646535334
+        ],
+        [
+          -2.461923662055271,
+          -1.042716905590644
+        ],
+        [
+          -2.446136576962422,
+          -1.090159164645954
+        ],
+        [
+          -2.4303494918695727,
+          -1.137601423701264
+        ],
+        [
+          -2.4145624067767235,
+          -1.1850436827565738
+        ],
+        [
+          -2.3987753216838748,
+          -1.2324859418118839
+        ],
+        [
+          -2.3829882365910255,
+          -1.279928200867194
+        ],
+        [
+          -2.3672011514981763,
+          -1.3273704599225038
+        ],
+        [
+          -2.6356626018533746,
+          -0.6789659182410134
+        ],
+        [
+          -2.6198755167605254,
+          -0.7264081772963233
+        ],
+        [
+          -2.6040884316676762,
+          -0.7738504363516333
+        ],
+        [
+          -2.5883013465748275,
+          -0.8212926954069433
+        ],
+        [
+          -2.5725142614819783,
+          -0.8687349544622532
+        ],
+        [
+          -2.556727176389129,
+          -0.9161772135175632
+        ],
+        [
+          -2.54094009129628,
+          -0.9636194725728732
+        ],
+        [
+          -2.5251530062034306,
+          -1.0110617316281831
+        ],
+        [
+          -2.5093659211105814,
+          -1.058503990683493
+        ],
+        [
+          -2.4935788360177322,
+          -1.105946249738803
+        ],
+        [
+          -2.477791750924883,
+          -1.1533885087941131
+        ],
+        [
+          -2.462004665832034,
+          -1.200830767849423
+        ],
+        [
+          -2.446217580739185,
+          -1.2482730269047329
+        ],
+        [
+          -2.430430495646336,
+          -1.295715285960043
+        ],
+        [
+          -2.4146434105534866,
+          -1.343157545015353
+        ],
+        [
+          -2.6831048609086845,
+          -0.6947530033338626
+        ],
+        [
+          -2.6673177758158353,
+          -0.7421952623891725
+        ],
+        [
+          -2.651530690722986,
+          -0.7896375214444825
+        ],
+        [
+          -2.6357436056301373,
+          -0.8370797804997925
+        ],
+        [
+          -2.619956520537288,
+          -0.8845220395551024
+        ],
+        [
+          -2.604169435444439,
+          -0.9319642986104124
+        ],
+        [
+          -2.5883823503515897,
+          -0.9794065576657224
+        ],
+        [
+          -2.5725952652587405,
+          -1.0268488167210323
+        ],
+        [
+          -2.5568081801658913,
+          -1.0742910757763422
+        ],
+        [
+          -2.541021095073042,
+          -1.1217333348316523
+        ],
+        [
+          -2.525234009980193,
+          -1.1691755938869623
+        ],
+        [
+          -2.5094469248873437,
+          -1.2166178529422722
+        ],
+        [
+          -2.493659839794495,
+          -1.264060111997582
+        ],
+        [
+          -2.4778727547016457,
+          -1.3115023710528921
+        ],
+        [
+          -2.4620856696087965,
+          -1.3589446301082022
+        ],
+        [
+          -2.7305471199639944,
+          -0.7105400884267118
+        ],
+        [
+          -2.714760034871145,
+          -0.7579823474820218
+        ],
+        [
+          -2.698972949778296,
+          -0.8054246065373317
+        ],
+        [
+          -2.683185864685447,
+          -0.8528668655926417
+        ],
+        [
+          -2.667398779592598,
+          -0.9003091246479517
+        ],
+        [
+          -2.6516116944997488,
+          -0.9477513837032616
+        ],
+        [
+          -2.6358246094068996,
+          -0.9951936427585716
+        ],
+        [
+          -2.6200375243140503,
+          -1.0426359018138815
+        ],
+        [
+          -2.604250439221201,
+          -1.0900781608691914
+        ],
+        [
+          -2.588463354128352,
+          -1.1375204199245015
+        ],
+        [
+          -2.5726762690355027,
+          -1.1849626789798116
+        ],
+        [
+          -2.5568891839426535,
+          -1.2324049380351214
+        ],
+        [
+          -2.5411020988498048,
+          -1.2798471970904313
+        ],
+        [
+          -2.5253150137569556,
+          -1.3272894561457413
+        ],
+        [
+          -2.5095279286641063,
+          -1.3747317152010514
+        ],
+        [
+          -2.7779893790193046,
+          -0.726327173519561
+        ],
+        [
+          -2.7622022939264554,
+          -0.773769432574871
+        ],
+        [
+          -2.7464152088336062,
+          -0.8212116916301809
+        ],
+        [
+          -2.7306281237407575,
+          -0.8686539506854909
+        ],
+        [
+          -2.7148410386479083,
+          -0.9160962097408009
+        ],
+        [
+          -2.699053953555059,
+          -0.9635384687961108
+        ],
+        [
+          -2.68326686846221,
+          -1.010980727851421
+        ],
+        [
+          -2.6674797833693606,
+          -1.0584229869067308
+        ],
+        [
+          -2.6516926982765114,
+          -1.1058652459620406
+        ],
+        [
+          -2.6359056131836622,
+          -1.1533075050173507
+        ],
+        [
+          -2.620118528090813,
+          -1.2007497640726608
+        ],
+        [
+          -2.604331442997964,
+          -1.2481920231279706
+        ],
+        [
+          -2.588544357905115,
+          -1.2956342821832805
+        ],
+        [
+          -2.572757272812266,
+          -1.3430765412385905
+        ],
+        [
+          -2.5569701877194166,
+          -1.3905188002939006
+        ],
+        [
+          -2.8254316380746145,
+          -0.74211425861241
+        ],
+        [
+          -2.8096445529817653,
+          -0.78955651766772
+        ],
+        [
+          -2.793857467888916,
+          -0.8369987767230299
+        ],
+        [
+          -2.7780703827960673,
+          -0.8844410357783399
+        ],
+        [
+          -2.762283297703218,
+          -0.9318832948336498
+        ],
+        [
+          -2.746496212610369,
+          -0.9793255538889598
+        ],
+        [
+          -2.7307091275175197,
+          -1.0267678129442697
+        ],
+        [
+          -2.7149220424246705,
+          -1.0742100719995797
+        ],
+        [
+          -2.6991349573318213,
+          -1.1216523310548898
+        ],
+        [
+          -2.683347872238972,
+          -1.1690945901101997
+        ],
+        [
+          -2.667560787146123,
+          -1.2165368491655095
+        ],
+        [
+          -2.6517737020532737,
+          -1.2639791082208196
+        ],
+        [
+          -2.635986616960425,
+          -1.3114213672761295
+        ],
+        [
+          -2.6201995318675757,
+          -1.3588636263314395
+        ],
+        [
+          -2.6044124467747265,
+          -1.4063058853867494
+        ],
+        [
+          -2.8728738971299244,
+          -0.7579013437052592
+        ],
+        [
+          -2.857086812037075,
+          -0.8053436027605692
+        ],
+        [
+          -2.841299726944226,
+          -0.8527858618158791
+        ],
+        [
+          -2.825512641851377,
+          -0.9002281208711891
+        ],
+        [
+          -2.809725556758528,
+          -0.947670379926499
+        ],
+        [
+          -2.7939384716656788,
+          -0.995112638981809
+        ],
+        [
+          -2.7781513865728296,
+          -1.0425548980371189
+        ],
+        [
+          -2.7623643014799804,
+          -1.089997157092429
+        ],
+        [
+          -2.746577216387131,
+          -1.137439416147739
+        ],
+        [
+          -2.730790131294282,
+          -1.1848816752030489
+        ],
+        [
+          -2.7150030462014327,
+          -1.2323239342583587
+        ],
+        [
+          -2.6992159611085835,
+          -1.2797661933136688
+        ],
+        [
+          -2.6834288760157348,
+          -1.3272084523689787
+        ],
+        [
+          -2.6676417909228856,
+          -1.3746507114242887
+        ],
+        [
+          -2.6518547058300364,
+          -1.4220929704795986
+        ],
+        [
+          -2.920316156185234,
+          -0.7736884287981084
+        ],
+        [
+          -2.904529071092385,
+          -0.8211306878534184
+        ],
+        [
+          -2.888741985999536,
+          -0.8685729469087283
+        ],
+        [
+          -2.872954900906687,
+          -0.9160152059640383
+        ],
+        [
+          -2.857167815813838,
+          -0.9634574650193483
+        ],
+        [
+          -2.8413807307209886,
+          -1.0108997240746582
+        ],
+        [
+          -2.8255936456281394,
+          -1.058341983129968
+        ],
+        [
+          -2.80980656053529,
+          -1.1057842421852782
+        ],
+        [
+          -2.794019475442441,
+          -1.1532265012405882
+        ],
+        [
+          -2.778232390349592,
+          -1.200668760295898
+        ],
+        [
+          -2.7624453052567426,
+          -1.248111019351208
+        ],
+        [
+          -2.7466582201638934,
+          -1.295553278406518
+        ],
+        [
+          -2.7308711350710446,
+          -1.3429955374618279
+        ],
+        [
+          -2.7150840499781954,
+          -1.390437796517138
+        ],
+        [
+          -2.699296964885346,
+          -1.4378800555724478
+        ],
+        [
+          -2.967758415240544,
+          -0.7894755138909574
+        ],
+        [
+          -2.951971330147695,
+          -0.8369177729462673
+        ],
+        [
+          -2.9361842450548457,
+          -0.8843600320015773
+        ],
+        [
+          -2.920397159961997,
+          -0.9318022910568873
+        ],
+        [
+          -2.9046100748691477,
+          -0.9792445501121972
+        ],
+        [
+          -2.8888229897762985,
+          -1.0266868091675072
+        ],
+        [
+          -2.8730359046834493,
+          -1.0741290682228173
+        ],
+        [
+          -2.8572488195906,
+          -1.1215713272781271
+        ],
+        [
+          -2.841461734497751,
+          -1.169013586333437
+        ],
+        [
+          -2.8256746494049017,
+          -1.216455845388747
+        ],
+        [
+          -2.8098875643120524,
+          -1.2638981044440571
+        ],
+        [
+          -2.7941004792192032,
+          -1.311340363499367
+        ],
+        [
+          -2.7783133941263545,
+          -1.3587826225546769
+        ],
+        [
+          -2.7625263090335053,
+          -1.406224881609987
+        ],
+        [
+          -2.746739223940656,
+          -1.453667140665297
+        ],
+        [
+          -3.0152006742958544,
+          -0.8052625989838066
+        ],
+        [
+          -2.999413589203005,
+          -0.8527048580391166
+        ],
+        [
+          -2.983626504110156,
+          -0.9001471170944265
+        ],
+        [
+          -2.967839419017307,
+          -0.9475893761497365
+        ],
+        [
+          -2.952052333924458,
+          -0.9950316352050464
+        ],
+        [
+          -2.9362652488316088,
+          -1.0424738942603564
+        ],
+        [
+          -2.9204781637387596,
+          -1.0899161533156665
+        ],
+        [
+          -2.9046910786459104,
+          -1.1373584123709763
+        ],
+        [
+          -2.888903993553061,
+          -1.1848006714262862
+        ],
+        [
+          -2.873116908460212,
+          -1.2322429304815963
+        ],
+        [
+          -2.8573298233673627,
+          -1.2796851895369064
+        ],
+        [
+          -2.8415427382745135,
+          -1.3271274485922162
+        ],
+        [
+          -2.8257556531816648,
+          -1.374569707647526
+        ],
+        [
+          -2.8099685680888156,
+          -1.4220119667028361
+        ],
+        [
+          -2.7941814829959664,
+          -1.4694542257581462
+        ],
+        [
+          -3.062642933351164,
+          -0.8210496840766558
+        ],
+        [
+          -3.046855848258315,
+          -0.8684919431319658
+        ],
+        [
+          -3.031068763165466,
+          -0.9159342021872757
+        ],
+        [
+          -3.015281678072617,
+          -0.9633764612425857
+        ],
+        [
+          -2.999494592979768,
+          -1.0108187202978955
+        ],
+        [
+          -2.9837075078869186,
+          -1.0582609793532056
+        ],
+        [
+          -2.9679204227940694,
+          -1.1057032384085157
+        ],
+        [
+          -2.95213333770122,
+          -1.1531454974638256
+        ],
+        [
+          -2.936346252608371,
+          -1.2005877565191354
+        ],
+        [
+          -2.920559167515522,
+          -1.2480300155744455
+        ],
+        [
+          -2.9047720824226726,
+          -1.2954722746297556
+        ],
+        [
+          -2.8889849973298234,
+          -1.3429145336850654
+        ],
+        [
+          -2.8731979122369746,
+          -1.3903567927403753
+        ],
+        [
+          -2.8574108271441254,
+          -1.4377990517956853
+        ],
+        [
+          -2.841623742051276,
+          -1.4852413108509954
+        ],
+        [
+          -3.1100851924064745,
+          -0.836836769169505
+        ],
+        [
+          -3.0942981073136253,
+          -0.884279028224815
+        ],
+        [
+          -3.078511022220776,
+          -0.9317212872801249
+        ],
+        [
+          -3.0627239371279273,
+          -0.9791635463354349
+        ],
+        [
+          -3.046936852035078,
+          -1.0266058053907448
+        ],
+        [
+          -3.031149766942229,
+          -1.0740480644460548
+        ],
+        [
+          -3.0153626818493797,
+          -1.121490323501365
+        ],
+        [
+          -2.9995755967565305,
+          -1.1689325825566748
+        ],
+        [
+          -2.9837885116636813,
+          -1.2163748416119846
+        ],
+        [
+          -2.968001426570832,
+          -1.2638171006672947
+        ],
+        [
+          -2.952214341477983,
+          -1.3112593597226048
+        ],
+        [
+          -2.9364272563851337,
+          -1.3587016187779146
+        ],
+        [
+          -2.920640171292285,
+          -1.4061438778332245
+        ],
+        [
+          -2.9048530861994357,
+          -1.4535861368885346
+        ],
+        [
+          -2.8890660011065865,
+          -1.5010283959438446
+        ],
+        [
+          -3.1575274514617844,
+          -0.8526238542623542
+        ],
+        [
+          -3.141740366368935,
+          -0.9000661133176642
+        ],
+        [
+          -3.125953281276086,
+          -0.9475083723729741
+        ],
+        [
+          -3.110166196183237,
+          -0.9949506314282841
+        ],
+        [
+          -3.094379111090388,
+          -1.042392890483594
+        ],
+        [
+          -3.078592025997539,
+          -1.089835149538904
+        ],
+        [
+          -3.0628049409046896,
+          -1.1372774085942141
+        ],
+        [
+          -3.0470178558118404,
+          -1.184719667649524
+        ],
+        [
+          -3.031230770718991,
+          -1.2321619267048338
+        ],
+        [
+          -3.015443685626142,
+          -1.279604185760144
+        ],
+        [
+          -2.9996566005332927,
+          -1.327046444815454
+        ],
+        [
+          -2.9838695154404435,
+          -1.3744887038707638
+        ],
+        [
+          -2.968082430347595,
+          -1.4219309629260737
+        ],
+        [
+          -2.9522953452547456,
+          -1.4693732219813838
+        ],
+        [
+          -2.9365082601618964,
+          -1.5168154810366938
+        ],
+        [
+          -3.2049697105170942,
+          -0.8684109393552032
+        ],
+        [
+          -3.189182625424245,
+          -0.9158531984105132
+        ],
+        [
+          -3.173395540331396,
+          -0.9632954574658231
+        ],
+        [
+          -3.157608455238547,
+          -1.010737716521133
+        ],
+        [
+          -3.141821370145698,
+          -1.0581799755764432
+        ],
+        [
+          -3.1260342850528486,
+          -1.105622234631753
+        ],
+        [
+          -3.1102471999599994,
+          -1.1530644936870629
+        ],
+        [
+          -3.0944601148671502,
+          -1.200506752742373
+        ],
+        [
+          -3.078673029774301,
+          -1.247949011797683
+        ],
+        [
+          -3.062885944681452,
+          -1.2953912708529929
+        ],
+        [
+          -3.0470988595886026,
+          -1.3428335299083027
+        ],
+        [
+          -3.0313117744957534,
+          -1.3902757889636128
+        ],
+        [
+          -3.0155246894029046,
+          -1.4377180480189227
+        ],
+        [
+          -2.9997376043100554,
+          -1.4851603070742327
+        ],
+        [
+          -2.983950519217206,
+          -1.5326025661295426
+        ],
+        [
+          -3.252411969572404,
+          -0.8841980244480524
+        ],
+        [
+          -3.236624884479555,
+          -0.9316402835033624
+        ],
+        [
+          -3.2208377993867057,
+          -0.9790825425586723
+        ],
+        [
+          -3.205050714293857,
+          -1.0265248016139823
+        ],
+        [
+          -3.1892636292010077,
+          -1.0739670606692924
+        ],
+        [
+          -3.1734765441081585,
+          -1.1214093197246022
+        ],
+        [
+          -3.1576894590153093,
+          -1.168851578779912
+        ],
+        [
+          -3.14190237392246,
+          -1.2162938378352222
+        ],
+        [
+          -3.126115288829611,
+          -1.2637360968905322
+        ],
+        [
+          -3.1103282037367617,
+          -1.311178355945842
+        ],
+        [
+          -3.0945411186439125,
+          -1.358620615001152
+        ],
+        [
+          -3.0787540335510633,
+          -1.406062874056462
+        ],
+        [
+          -3.0629669484582145,
+          -1.4535051331117719
+        ],
+        [
+          -3.0471798633653653,
+          -1.500947392167082
+        ],
+        [
+          -3.031392778272516,
+          -1.5483896512223918
+        ],
+        [
+          -3.299854228627714,
+          -0.8999851095409016
+        ],
+        [
+          -3.2840671435348647,
+          -0.9474273685962116
+        ],
+        [
+          -3.2682800584420155,
+          -0.9948696276515215
+        ],
+        [
+          -3.2524929733491668,
+          -1.0423118867068315
+        ],
+        [
+          -3.2367058882563176,
+          -1.0897541457621416
+        ],
+        [
+          -3.2209188031634683,
+          -1.1371964048174514
+        ],
+        [
+          -3.205131718070619,
+          -1.1846386638727613
+        ],
+        [
+          -3.18934463297777,
+          -1.2320809229280714
+        ],
+        [
+          -3.1735575478849207,
+          -1.2795231819833814
+        ],
+        [
+          -3.1577704627920715,
+          -1.3269654410386913
+        ],
+        [
+          -3.1419833776992223,
+          -1.3744077000940012
+        ],
+        [
+          -3.126196292606373,
+          -1.4218499591493112
+        ],
+        [
+          -3.1104092075135243,
+          -1.469292218204621
+        ],
+        [
+          -3.094622122420675,
+          -1.5167344772599312
+        ],
+        [
+          -3.078835037327826,
+          -1.564176736315241
+        ],
+        [
+          -3.347296487683024,
+          -0.9157721946337508
+        ],
+        [
+          -3.3315094025901746,
+          -0.9632144536890608
+        ],
+        [
+          -3.3157223174973254,
+          -1.0106567127443709
+        ],
+        [
+          -3.2999352324044766,
+          -1.0580989717996807
+        ],
+        [
+          -3.2841481473116274,
+          -1.1055412308549908
+        ],
+        [
+          -3.268361062218778,
+          -1.1529834899103006
+        ],
+        [
+          -3.252573977125929,
+          -1.2004257489656105
+        ],
+        [
+          -3.23678689203308,
+          -1.2478680080209206
+        ],
+        [
+          -3.2209998069402306,
+          -1.2953102670762306
+        ],
+        [
+          -3.2052127218473814,
+          -1.3427525261315405
+        ],
+        [
+          -3.189425636754532,
+          -1.3901947851868504
+        ],
+        [
+          -3.173638551661683,
+          -1.4376370442421604
+        ],
+        [
+          -3.157851466568834,
+          -1.4850793032974703
+        ],
+        [
+          -3.142064381475985,
+          -1.5325215623527804
+        ],
+        [
+          -3.126277296383136,
+          -1.5799638214080902
+        ],
+        [
+          -3.394738746738334,
+          -0.9315592797265998
+        ],
+        [
+          -3.378951661645485,
+          -0.9790015387819098
+        ],
+        [
+          -3.3631645765526357,
+          -1.0264437978372198
+        ],
+        [
+          -3.347377491459787,
+          -1.0738860568925297
+        ],
+        [
+          -3.3315904063669377,
+          -1.1213283159478395
+        ],
+        [
+          -3.3158033212740885,
+          -1.1687705750031496
+        ],
+        [
+          -3.3000162361812393,
+          -1.2162128340584597
+        ],
+        [
+          -3.28422915108839,
+          -1.2636550931137696
+        ],
+        [
+          -3.268442065995541,
+          -1.3110973521690794
+        ],
+        [
+          -3.2526549809026917,
+          -1.3585396112243895
+        ],
+        [
+          -3.2368678958098425,
+          -1.4059818702796996
+        ],
+        [
+          -3.2210808107169933,
+          -1.4534241293350094
+        ],
+        [
+          -3.2052937256241445,
+          -1.5008663883903193
+        ],
+        [
+          -3.1895066405312953,
+          -1.5483086474456293
+        ],
+        [
+          -3.173719555438446,
+          -1.5957509065009394
+        ],
+        [
+          -3.4421810057936435,
+          -0.947346364819449
+        ],
+        [
+          -3.4263939207007943,
+          -0.994788623874759
+        ],
+        [
+          -3.410606835607945,
+          -1.042230882930069
+        ],
+        [
+          -3.3948197505150963,
+          -1.089673141985379
+        ],
+        [
+          -3.379032665422247,
+          -1.1371154010406888
+        ],
+        [
+          -3.363245580329398,
+          -1.1845576600959988
+        ],
+        [
+          -3.3474584952365487,
+          -1.231999919151309
+        ],
+        [
+          -3.3316714101436995,
+          -1.2794421782066188
+        ],
+        [
+          -3.3158843250508503,
+          -1.3268844372619286
+        ],
+        [
+          -3.300097239958001,
+          -1.3743266963172387
+        ],
+        [
+          -3.284310154865152,
+          -1.4217689553725488
+        ],
+        [
+          -3.2685230697723027,
+          -1.4692112144278586
+        ],
+        [
+          -3.252735984679454,
+          -1.5166534734831685
+        ],
+        [
+          -3.2369488995866047,
+          -1.5640957325384786
+        ],
+        [
+          -3.2211618144937555,
+          -1.6115379915937886
+        ],
+        [
+          -3.4896232648489542,
+          -0.9631334499122982
+        ],
+        [
+          -3.473836179756105,
+          -1.0105757089676082
+        ],
+        [
+          -3.458049094663256,
+          -1.0580179680229183
+        ],
+        [
+          -3.442262009570407,
+          -1.105460227078228
+        ],
+        [
+          -3.426474924477558,
+          -1.152902486133538
+        ],
+        [
+          -3.4106878393847087,
+          -1.200344745188848
+        ],
+        [
+          -3.3949007542918594,
+          -1.2477870042441581
+        ],
+        [
+          -3.3791136691990102,
+          -1.295229263299468
+        ],
+        [
+          -3.363326584106161,
+          -1.3426715223547778
+        ],
+        [
+          -3.347539499013312,
+          -1.390113781410088
+        ],
+        [
+          -3.3317524139204626,
+          -1.437556040465398
+        ],
+        [
+          -3.3159653288276134,
+          -1.4849982995207078
+        ],
+        [
+          -3.3001782437347646,
+          -1.5324405585760177
+        ],
+        [
+          -3.2843911586419154,
+          -1.5798828176313278
+        ],
+        [
+          -3.2686040735490662,
+          -1.6273250766866378
+        ],
+        [
+          -3.537065523904264,
+          -0.9789205350051474
+        ],
+        [
+          -3.521278438811415,
+          -1.0263627940604574
+        ],
+        [
+          -3.5054913537185657,
+          -1.0738050531157675
+        ],
+        [
+          -3.489704268625717,
+          -1.1212473121710773
+        ],
+        [
+          -3.4739171835328677,
+          -1.1686895712263872
+        ],
+        [
+          -3.4581300984400185,
+          -1.2161318302816972
+        ],
+        [
+          -3.4423430133471693,
+          -1.2635740893370073
+        ],
+        [
+          -3.42655592825432,
+          -1.3110163483923172
+        ],
+        [
+          -3.410768843161471,
+          -1.358458607447627
+        ],
+        [
+          -3.3949817580686217,
+          -1.405900866502937
+        ],
+        [
+          -3.3791946729757725,
+          -1.4533431255582472
+        ],
+        [
+          -3.3634075878829233,
+          -1.500785384613557
+        ],
+        [
+          -3.3476205027900745,
+          -1.548227643668867
+        ],
+        [
+          -3.3318334176972253,
+          -1.595669902724177
+        ],
+        [
+          -3.316046332604376,
+          -1.643112161779487
+        ],
+        [
+          -3.584507782959574,
+          -0.9947076200979966
+        ],
+        [
+          -3.5687206978667247,
+          -1.0421498791533066
+        ],
+        [
+          -3.5529336127738755,
+          -1.0895921382086167
+        ],
+        [
+          -3.5371465276810268,
+          -1.1370343972639265
+        ],
+        [
+          -3.5213594425881776,
+          -1.1844766563192364
+        ],
+        [
+          -3.5055723574953284,
+          -1.2319189153745465
+        ],
+        [
+          -3.489785272402479,
+          -1.2793611744298565
+        ],
+        [
+          -3.47399818730963,
+          -1.3268034334851664
+        ],
+        [
+          -3.4582111022167807,
+          -1.3742456925404762
+        ],
+        [
+          -3.4424240171239315,
+          -1.4216879515957863
+        ],
+        [
+          -3.4266369320310823,
+          -1.4691302106510964
+        ],
+        [
+          -3.410849846938233,
+          -1.5165724697064062
+        ],
+        [
+          -3.3950627618453844,
+          -1.564014728761716
+        ],
+        [
+          -3.379275676752535,
+          -1.6114569878170262
+        ],
+        [
+          -3.363488591659686,
+          -1.6588992468723363
+        ],
+        [
+          -3.6637672235308694,
+          -1.3899517738565628
+        ]
+      ],
+      "op": "costmap",
+      "counts": {
+        "odometry": 2329,
+        "lio_odometry": 2330,
+        "global_map": 2314,
+        "global_costmap": 2314,
+        "cmd_vel": 1841,
+        "path": 3,
+        "plan": 1
+      },
+      "costmap": {
+        "stamp": 1796282644.4582076,
+        "shape": [
+          305,
+          235
+        ],
+        "resolution": 0.05000000074505806,
+        "sha256": "6bd346b37b1099366021aea7a237fad344b7a6f2096a112ec6afa41f157eaeeb",
+        "unknown": 46686,
+        "free": 14932,
+        "occupied": 8273,
+        "values": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          56,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          71,
+          76,
+          69,
+          74,
+          83,
+          100,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          69,
+          71,
+          0,
+          76,
+          74,
+          59,
+          100,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          83,
+          83,
+          0,
+          0,
+          0,
+          0,
+          72,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          83,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          76,
+          56,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          74,
+          74,
+          0,
+          0,
+          0,
+          0,
+          0,
+          53,
+          0
+        ],
+        "robot_xy": [
+          -1.7660768613184712,
+          -0.7584683701425967
+        ],
+        "robot_yaw": -2.8203544120828523,
+        "robot_cell": 0,
+        "startup_disk": {
+          "radius_m": 1.2,
+          "cells": 1811,
+          "unknown": 0,
+          "free": 1762,
+          "occupied": 45
+        },
+        "occupied_within_0.5m": 0,
+        "occupied_within_0.5m_behind": 0,
+        "clear_goal": [
+          -2.6999999191612005,
+          -0.39999989978969097
+        ],
+        "unknown_goal": [
+          -0.6999998893588781,
+          -2.949999937787652
+        ],
+        "occupied_goal": [
+          -0.8499998915940523,
+          -0.3499998990446329
+        ]
+      },
+      "snapshot": "costmap-09.npz",
+      "passed": true,
+      "measured_ok": true,
+      "refresh": {
+        "name": "goal_detour",
+        "started_unix": 1796283635.9738212,
+        "op": "refresh_map",
+        "region": {
+          "cx": -1.7612918142394336,
+          "cy": -0.7575343741781306,
+          "radius": 2.5,
+          "floor": -1.2750000953674316,
+          "z_min": -1.1550000953674315,
+          "z_max": 1.0190757049735324
+        },
+        "passed": true,
+        "measured_ok": true
+      },
+      "begin": {
+        "op": "begin",
+        "monotonic": 2384.710187633,
+        "result": {
+          "phase": "rearming",
+          "request_id": "cdcdeff078e5477a8c0f6d00e18c47b1",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "goal_xy": [
+        -3.6602982035835177,
+        -1.403174753028103
+      ],
+      "start_xy": [
+        -1.7639765524936728,
+        -0.7675929757500843
+      ],
+      "goal": {
+        "op": "goal",
+        "monotonic": 2385.779591263,
+        "request_id": "cdcdeff078e5477a8c0f6d00e18c47b1",
+        "result": true
+      },
+      "reached_s": 25.27540656318888,
+      "events": {
+        "planned": 4.523992483969778
+      },
+      "cancel": {
+        "op": "end",
+        "monotonic": 2411.130553483,
+        "result": {
+          "phase": "stopping",
+          "request_id": "cdcdeff078e5477a8c0f6d00e18c47b1",
+          "source_sequence": 2095,
+          "guard_ack": 2384717380553,
+          "cancellation_pending": true,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "settle_s": 1.40185306686908,
+      "handback_s": 0.006163054145872593,
+      "native": {
+        "samples": 633,
+        "walked": true,
+        "ended_idle": true,
+        "latched": false,
+        "feedback_gaps": 0,
+        "applied_sequence_advance": 26415253960
+      },
+      "final_error_m": 0.2039141770271028,
+      "max_cross_track_m": 0.5593945122574909,
+      "clearance_m": 0.47380223457332304,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      }
+    },
+    {
+      "name": "operator_stop",
+      "case": {
+        "kind": "operator_stop",
+        "vx": 0.0,
+        "wz": 0.0,
+        "seconds": 0.0,
+        "requires": [
+          "idle"
+        ],
+        "bearing": 0.0,
+        "distance": 1.0,
+        "event": ""
+      },
+      "started_unix": 1796283676.365861,
+      "begin": {
+        "op": "begin",
+        "monotonic": 2425.083614585,
+        "result": {
+          "phase": "rearming",
+          "request_id": "5a9dacd85ff945519207e1c09a6b11bc",
+          "source_sequence": -1,
+          "guard_ack": 0,
+          "cancellation_pending": false,
+          "fault": null,
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "begin_refused_first": null,
+      "stop_observed_s": 7.927029075101018,
+      "settle_s": 3.048218786716461e-06,
+      "end": {
+        "op": "end",
+        "monotonic": 2435.084201542,
+        "result": {
+          "phase": "fault",
+          "request_id": "5a9dacd85ff945519207e1c09a6b11bc",
+          "source_sequence": 2326,
+          "guard_ack": 2425088869225,
+          "cancellation_pending": true,
+          "fault": "feedback_lost",
+          "pose_ready": false,
+          "rejected_input": null
+        }
+      },
+      "handback_s": null,
+      "native": {
+        "samples": 369,
+        "walked": false,
+        "ended_idle": false,
+        "latched": false,
+        "feedback_gaps": 165,
+        "applied_sequence_advance": 8733379158
+      },
+      "motion": {
+        "forward_m": -0.06651611550849999,
+        "lateral_m": 0.03721725220715263,
+        "yaw_rad": -0.020630786986883365,
+        "heading_offset_deg": 150.77201243544505
+      },
+      "command_window_s": 8.927096407860518,
+      "observation": {
+        "note": "",
+        "confirmed": true
+      },
+      "measured_ok": true,
+      "passed": true
+    }
+  ],
+  "agent_attach": {
+    "op": "status",
+    "monotonic": 2155.951139577,
+    "navigation": {
+      "phase": "disarmed",
+      "request_id": null,
+      "source_sequence": -1,
+      "guard_ack": 0,
+      "cancellation_pending": false,
+      "fault": null,
+      "pose_ready": true,
+      "rejected_input": null
+    },
+    "ready": true,
+    "subscriptions_ready": true,
+    "feedback_fresh": true
+  },
+  "link_ready_after_s": 0.35073370300233364
+}

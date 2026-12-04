@@ -43,3 +43,4 @@ misc/DimSim/scenes/**/*.gltf filter=lfs diff=lfs merge=lfs -text
 # Full independent native-window audit; keep its exact machine-readable bytes.
 docs/artifacts/g1_navigation_sonic_20261013/motion-resolution/horizon/coverage-all.json filter=lfs diff=lfs merge=lfs -text
 dimos/robot/unitree/g1/deploy/sonic_navigation/pc2/inputs/pc2-native-source.tar.gz filter=lfs diff=lfs merge=lfs -text
+docs/artifacts/g1_navigation_sonic_20261013/hardware/session-20261204-2/results.json filter=lfs diff=lfs merge=lfs -text
