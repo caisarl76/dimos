@@ -20,13 +20,18 @@ Verified on 2026-12-03 on the server h100_174 (GPU 2, docker image `jihun/dimos-
 
 - Step 2, simulator verdict with `--agentic`: run `mon-agentic-01` passed all 101 cases while the monitor and the agent were attached. The agent made two `navigation_status` tool calls and replied. This is one run.
 
+Verified on 2026-12-04 on the server h100_174 (run `mon-native-02`, log `logs/monitor/h174-mon-native-02.jsonl`):
+
+- Step 2, native guard line: the two-host simulator now writes `native-sampler.jsonl` in its run directory, with the same 25 Hz rows as `walk_agent.py` on pc2. `monitor_two_host.sh` passes it as `--native-log`. The run passed all 101 cases. The line showed `IDLE` before the session, mode 1 while walking, `latched True` in the `native_watchdog` case, and `feedback_lost` after it.
+- Sampler stall: in `publisher_restart`, one sampler RPC call blocked for 120 s. No rows arrived, and the monitor showed `NATIVE_LOG_STALE` for that time. The same can happen with `walk_agent.py` on hardware.
+
 Not verified:
 
 - In the two-host sim check, the model is a scripted stub (`demo_slow_llm.py`). It is not a real LLM. The check proves the path from agent to MCP to skills to monitor.
 - On the workstation, the two-host run of 2026-12-02 ended with a failed assertion of its own (`unsupported/no resets required`). Runs without `--agentic` failed the same way that day, because the workstation was loaded. Use a quiet host for the verdict.
 - No hardware check of the monitor has been run.
 - The camera alert on hardware is pending (see Limits).
-- The native guard line has not been run on hardware.
+- The native guard line has not been run on hardware. In the simulator it has (2026-12-04).
 
 ## Step 1: simulator
 
