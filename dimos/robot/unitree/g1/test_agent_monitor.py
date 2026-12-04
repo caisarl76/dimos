@@ -40,7 +40,6 @@ from dimos.robot.unitree.g1.agent_monitor import (
     _parse_args,
     alerts,
     observe_agent,
-    observe_goal_reached,
     observe_idle,
     observe_native_row,
     observe_navigation_status,
@@ -283,25 +282,20 @@ def test_sim_goal_failures_and_reset() -> None:
     assert not has(s, "GOAL_FAILS", 7.0)
 
 
-def test_three_accepted_sonic_goals_that_each_fail_in_planning() -> None:
+def test_sonic_counts_walk_refusals_in_a_row_and_not_cancels() -> None:
     s = _s()
+    for i in range(3):  # accepted goals, each cancelled by a stop: nothing to count
+        observe_agent(s, call(SONIC_MOVE, f"w{i}"), 10.0 * i)
+        observe_agent(s, result(SONIC_MOVE, f"w{i}", WALKING), 10.0 * i + 0.1)
+        observe_agent(s, call(SONIC_STOP, f"s{i}"), 10.0 * i + 2.0)
+    assert s.walk_refusals == 0 and s.goal_failures == 0
     for i in range(3):
-        observe_agent(s, call(SONIC_MOVE, f"g{i}"), 10.0 * i)
-        observe_agent(s, result(SONIC_MOVE, f"g{i}", WALKING), 10.0 * i + 0.1)  # accepted: no reset
-        observe_goal_reached(s, False, 10.0 * i + 4.0)
-    assert "GOAL_FAILS 3" in alerts(s, B, 30.0)
-    observe_goal_reached(s, True, 40.0)
-    assert not has(s, "GOAL_FAILS", 41.0)
-
-
-def test_sonic_refusal_counts_and_stop_cancel_does_not() -> None:
-    s = _s()
-    observe_agent(s, result(SONIC_MOVE, "a", "Goal refused by the navigation stack."), 1.0)
-    assert s.goal_failures == 1
-    observe_agent(s, result(SONIC_MOVE, "b", WALKING), 2.0)
-    observe_agent(s, call(SONIC_STOP, "c"), 3.0)
-    observe_goal_reached(s, False, 3.5)  # cancel caused by the stop
-    assert s.goal_failures == 1
+        refused = "Not walking: no active navigation session (phase disarmed)."
+        observe_agent(s, result(SONIC_MOVE, f"r{i}", refused), 40.0 + i)
+    assert "WALK_REFUSALS 3" in alerts(s, B, 43.0)
+    assert not has(s, "GOAL_FAILS", 43.0)
+    observe_agent(s, result(SONIC_MOVE, "ok", WALKING), 44.0)
+    assert s.walk_refusals == 0 and not has(s, "WALK_REFUSALS", 45.0)
 
 
 # --- status text and display
@@ -633,12 +627,41 @@ def test_mcp_poll_with_a_wrong_reply_shape_returns_none(monkeypatch: pytest.Monk
     assert poll_navigation_status("http://127.0.0.1:1/mcp") is None
 
 
-def test_peer_planner_fault_is_shown_on_the_peer_line() -> None:
-    text = "Navigation phase active, fault None; planner state idle, fault control_busy."
+BUSY = "Navigation phase active, fault None; planner state idle, fault control_busy."
+
+
+def nav_alerts(s: MonitorState, now: float) -> list[str]:
+    return [a for a in alerts(s, B, now) if not a.startswith("WAITING")]
+
+
+def test_control_busy_shows_at_once_and_alerts_from_the_third_poll() -> None:
     s = MonitorState(started=0.0, mcp_configured=True)
-    observe_navigation_status(s, text, 1.0, 0.9)
+    observe_navigation_status(s, BUSY, 1.0, 0.9)
     assert "peer planner (workstation): idle, fault control_busy" in render(s, B, 1.5)
-    assert f"NAV_FAULT {text}" in alerts(s, B, 1.5)
+    assert nav_alerts(s, 1.5) == nav_alerts(s, 2.9) == []  # one reply, two screens
+    observe_navigation_status(s, BUSY, 3.0, 2.9)
+    assert not has(s, "PEER_CONTROL_BUSY", 3.5)
+    observe_navigation_status(s, BUSY, 5.0, 4.9)
+    assert nav_alerts(s, 5.5) == ["PEER_CONTROL_BUSY 3 polls"]
+    observe_navigation_status(s, ACTIVE, 7.0, 6.9)  # a normal reply clears it at once
+    assert nav_alerts(s, 7.5) == []
+
+
+def test_control_busy_streak_breaks_on_a_failed_poll_or_another_fault() -> None:
+    s = MonitorState(started=0.0, mcp_configured=True)
+    for t, text in ((1.0, BUSY), (3.0, BUSY), (5.0, None), (7.0, BUSY), (9.0, BUSY)):
+        observe_navigation_status(s, text, t, t - 0.1)
+    assert s.busy_polls == 2 and not has(s, "PEER_CONTROL_BUSY", 9.5)
+    other = "Navigation phase active, fault None; planner state idle, fault no_path."
+    observe_navigation_status(s, other, 11.0, 10.9)
+    assert s.busy_polls == 0 and nav_alerts(s, 11.5) == [f"NAV_FAULT {other}"]
+
+
+def test_session_fault_alerts_at_once_beside_control_busy() -> None:
+    s = MonitorState(started=0.0, mcp_configured=True)
+    text = "Navigation phase fault, fault feedback_lost; planner state idle, fault control_busy."
+    observe_navigation_status(s, text, 1.0, 0.9)
+    assert nav_alerts(s, 1.5) == [f"NAV_FAULT {text}"]
 
 
 def test_fresh_sampler_row_cannot_refresh_old_guard_feedback() -> None:
