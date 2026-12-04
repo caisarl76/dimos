@@ -153,6 +153,20 @@ def deterministic_tar(root: Path, names: list[str], destination: Path) -> None:
     destination.write_bytes(buffer.getvalue())
 
 
+def claim_output(output: Path) -> Path:
+    """Create the payload folder `output`; return its manifest path beside it.
+
+    Refuses when either exists: two payloads in one folder would share one manifest,
+    and the second assembly would replace the first robot's provenance record.
+    """
+    manifest = output.parent / "manifest.json"
+    for path in (output, manifest):
+        if path.exists():
+            raise SystemExit(f"Refusing to overwrite {path}")
+    output.mkdir(parents=True)
+    return manifest
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     hosts = load_hosts()
@@ -171,10 +185,8 @@ def main() -> None:
     ).returncode
     if dirty:
         raise SystemExit("DimOS source differs from HEAD; commit before assembling")
-    if args.output.exists():
-        raise SystemExit(f"Refusing to overwrite {args.output}")
     out = args.output
-    out.mkdir(parents=True)
+    manifest_path = claim_output(out)
 
     baseline = json.loads((INPUTS / "native-baseline.json").read_text())["sha256"]
     final = json.loads((INPUTS / "native-source-final.json").read_text())
@@ -237,7 +249,8 @@ def main() -> None:
         "payload_sha256": files,
         "inputs_sha256": {p.name: sha(p) for p in sorted(INPUTS.iterdir()) if p.is_file()},
     }
-    (out.parent / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    with manifest_path.open("x") as stream:  # exclusive: another assembly may have written it
+        stream.write(json.dumps(manifest, indent=2) + "\n")
     print(
         json.dumps(
             {

@@ -26,6 +26,7 @@ import pytest
 from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
     HERE,
     INPUTS,
+    claim_output,
     load_hosts,
     render_host,
 )
@@ -129,3 +130,20 @@ def test_223_render_matches_today(tmp_path: Path) -> None:
     assert rendered.pop("dex3_hands") is False
     assert rendered == today
     assert "DEX3_HANDS=disabled" in (out / "host.env").read_text().splitlines()
+
+
+def test_payloads_beside_each_other_never_share_a_manifest(tmp_path: Path) -> None:
+    # --output build/222 then --output build/223 would both write build/manifest.json.
+    manifest = claim_output(tmp_path / "build/222")
+    assert manifest == tmp_path / "build/manifest.json"
+    manifest.write_text("{}")  # the first payload's provenance
+    with pytest.raises(SystemExit, match="manifest.json"):
+        claim_output(tmp_path / "build/223")
+    assert not (tmp_path / "build/223").exists()
+    assert manifest.read_text() == "{}"
+
+
+def test_an_existing_payload_is_never_overwritten(tmp_path: Path) -> None:
+    (tmp_path / "222/payload").mkdir(parents=True)
+    with pytest.raises(SystemExit, match="payload"):
+        claim_output(tmp_path / "222/payload")
