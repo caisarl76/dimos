@@ -72,7 +72,7 @@ cd docs/artifacts/g1_navigation_sonic_20261013
 ./monitor_two_host.sh <run-name> ask "<text>"
 ```
 
-Run each `monitor_two_host.sh` line in its own terminal. The `agent` mode starts the scripted model stub and the agent. The `agent-llm` mode starts the agent with a real model: set `OPENAI_API_KEY` and `OPENAI_BASE_URL` first. The namespace has no route to the model, so this agent runs outside it and reaches the router and MCP server through Unix sockets (`demo_netns_bridge.py`). It waits until the MCP server answers. The `ask` mode sends one message to the agent. Do not use `dimos agent-send` here: it publishes on the pc2 side, and the agent listens on the peer side.
+Run each `monitor_two_host.sh` line in its own terminal. The `agent` mode starts the scripted model stub and the agent. The `agent-llm` mode starts the agent with a real model: set `OPENAI_API_KEY` and `OPENAI_BASE_URL` first. The namespace has no route to the model, so this agent runs outside it and reaches the router and MCP server through Unix sockets (`demo_netns_bridge.py`). The bridge takes two free host ports for each run, so it never uses a port that another run holds. It waits up to 3 minutes until the peer router listens inside the namespace and the MCP server answers through the bridge's own port. It stops with the reason if the simulator or a bridge side exits. The `ask` mode sends one message to the agent. Do not use `dimos agent-send` here: it publishes on the pc2 side, and the agent listens on the peer side.
 
 Start the attachment once the run manifest exists. It waits up to three minutes for that run’s peer router. The log path is relative to the repository root.
 

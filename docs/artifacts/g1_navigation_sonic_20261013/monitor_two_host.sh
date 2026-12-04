@@ -38,21 +38,37 @@ if [ "$mode" = agent-llm ]; then
     mcp_port=${mcp##*:}; mcp_port=${mcp_port%%/*}
     sock=$(mktemp -d /tmp/nsb.XXXX)  # short: Unix socket paths are limited to ~107 bytes
     trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$sock"' EXIT
-    nsenter --target "$pid" --user --net --preserve-credentials \
-        "$root/.venv/bin/python" "$here/demo_netns_bridge.py" inside "$sock" "$router" "$mcp_port" &
-    until [ -S "$sock/$router.sock" ] && [ -S "$sock/$mcp_port.sock" ]; do
+    deadline=$((SECONDS + 180)) bridges=""  # the same 3 minutes as the other modes
+    alive() {  # stop with the reason: simulator gone, a bridge side gone, or out of time
         [ -d "/proc/$pid" ] || die "simulator pid $pid is gone"
-        sleep 0.2
-    done
-    "$root/.venv/bin/python" "$here/demo_netns_bridge.py" outside "$sock" "$router" "$mcp_port" &
-    # The manifest comes before the peer graph is up. An MCP reply means its router is up too.
-    until [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$mcp")" != 000 ]; do
-        [ -d "/proc/$pid" ] || die "simulator pid $pid is gone"
+        for b in $bridges; do
+            kill -0 "$b" 2>/dev/null || die "netns bridge pid $b exited (see its error above)"
+        done
+        (( SECONDS < deadline )) || die "the selected simulator was not ready within 3 minutes"
+    }
+    bridge_up() { until [ -s "$1" ]; do alive; sleep 0.2; done; }  # its port line: all bound
+    nsenter --target "$pid" --user --net --preserve-credentials "$root/.venv/bin/python" \
+        "$here/demo_netns_bridge.py" inside "$sock" "$router" "$mcp_port" > "$sock/inside" &
+    bridges=$!
+    bridge_up "$sock/inside"
+    # Free host ports, picked per run: a port that another run holds is never used.
+    "$root/.venv/bin/python" "$here/demo_netns_bridge.py" outside "$sock" "$router" "$mcp_port" \
+        > "$sock/outside" &
+    bridges="$bridges $!"
+    bridge_up "$sock/outside"
+    read -r router_here mcp_here < "$sock/outside"
+    mcp_here="http://127.0.0.1:$mcp_here/${mcp#*://*/}"
+    # The manifest comes before the peer graph, and the harness starts MCP before the peer
+    # router. Check the router inside the namespace: the host-side port is the bridge's own.
+    until nsenter --target "$pid" --user --net --preserve-credentials \
+            /bin/bash -c "exec 3<>/dev/tcp/127.0.0.1/$router" 2>/dev/null \
+        && [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$mcp_here")" != 000 ]; do
+        alive
         sleep 1
     done
     cd "$root"
-    ZENOH_MODE=client ZENOH_CONNECT="tcp/127.0.0.1:$router" ZENOH_SCOUTING=false \
-        ZENOH_MULTICAST=false AGENT__MCP_SERVER_URL="$mcp" PYTHONPATH="$root" \
+    ZENOH_MODE=client ZENOH_CONNECT="tcp/127.0.0.1:$router_here" ZENOH_SCOUTING=false \
+        ZENOH_MULTICAST=false AGENT__MCP_SERVER_URL="$mcp_here" PYTHONPATH="$root" \
         PYTHONDONTWRITEBYTECODE=1 .venv/bin/dimos run unitree-g1-sonic-navigation-agent \
         --agent.trace-dir "logs/llm-trace/h174-$run"
     exit $?
