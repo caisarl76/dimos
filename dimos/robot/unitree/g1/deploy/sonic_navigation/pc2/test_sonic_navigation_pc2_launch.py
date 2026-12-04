@@ -199,6 +199,8 @@ def test_agentic_graph_config_is_the_pc2_graph_plus_an_explicit_mcp_server() -> 
     plain = json.loads((config_dir / "pc2-graph.json").read_text())
     agentic = json.loads((config_dir / "pc2-graph-agentic.json").read_text())
     mcp = agentic.pop("mcpserver")
+    # Only the agentic graph waits longer for the next command (an LLM turn).
+    assert agentic["sonicexecutionmodule"].pop("navigation_outage_end_seconds") == 5.0
     assert agentic == plain
     # The walk agent has no Coordinator to ask, so it calls this fixed address.
     assert (

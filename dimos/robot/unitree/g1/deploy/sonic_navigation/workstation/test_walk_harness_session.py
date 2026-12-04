@@ -228,6 +228,22 @@ def test_goal_1m_refreshes_the_map_before_the_pre_check_and_walks(tmp_path, monk
     assert ops == ["refresh_map", "costmap", "begin", "goal"]
 
 
+def test_agent_session_opens_a_session_and_sends_no_goal_of_its_own(tmp_path, monkeypatch) -> None:
+    results, world = run(
+        tmp_path,
+        monkeypatch,
+        ["agent_session", "y", "", "agent walked", "y", "quit"],
+        prior=(*CURVES, "goal_1m"),
+    )
+    (record,) = results["cases"]
+    # The pass follows the native walk record (the fake native feedback walks), not a
+    # harness goal.
+    assert record["passed"] is record["native"]["walked"] and record["held_s"] >= 0.0, record
+    # Same admission as a goal case; the goals are the agent's, and the session is ended.
+    ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal", "end")]
+    assert ops == ["refresh_map", "costmap", "begin", "end"]
+
+
 def test_goal_without_clearance_is_refused_before_begin(tmp_path, monkeypatch) -> None:
     results, world = run(tmp_path, monkeypatch, ["goal_1m", "n", "quit"], prior=CURVES)
     (record,) = results["cases"]

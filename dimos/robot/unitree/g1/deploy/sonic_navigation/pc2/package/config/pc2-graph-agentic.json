@@ -32,7 +32,8 @@
       "handback_policy": "native_planner"
     },
     "journal_dir": "/verification/journal",
-    "navigation_enabled": true
+    "navigation_enabled": true,
+    "navigation_outage_end_seconds": 5.0
   },
   "mcpserver": {
     "host": "192.168.0.223",

@@ -157,6 +157,10 @@ CASES = {
     "goal_teleop_cancel": Case(
         "goal", seconds=20.0, requires=("goal_1m",), distance=2.0, event="teleop"
     ),
+    # The operator opens a session and holds it; the LLM agent's walk_to sends the goals
+    # (its skills cannot begin one). distance is the agent's forward reach, for the
+    # clearance question only.
+    "agent_session": Case("goal", requires=("goal_1m",), distance=3.0, event="agent"),
 }
 # Base centre to the nearest box cell, about the G1 shoulder half-width (operator
 # decision 2026-10-21; session 6 passed a box at 0.247 m without contact).
@@ -706,6 +710,8 @@ def run_session(args: Any) -> None:
             "placed": f"Apart from the box, is the area {case.distance:.0f} m ahead clear?",
             "drop": f"Is the area {case.distance:.0f} m ahead clear, with a box in hand to "
             "place about 1 m ahead of the robot when prompted?",
+            "agent": f"Is the area {case.distance:.0f} m ahead and 2 m to each side clear "
+            "(the agent's reach)?",
         }.get(
             case.event,
             f"Is the area {case.distance:.0f} m ahead, {math.degrees(case.bearing):.0f} deg "
@@ -756,7 +762,27 @@ def run_session(args: Any) -> None:
         peer.call("tele_stop")
         # The peer may publish its plan before the goal's reply is back from pc2.
         sent = time.monotonic()
-        record["goal"] = agent.call("goal", x=goal[0], y=goal[1], yaw=goal_yaw)
+        if case.event == "agent":
+            # No harness goal and no teleop message (teleop cancels goals) while held.
+            record["goal"] = {}
+            done = threading.Event()
+
+            def watch() -> None:
+                # The session ends itself after a few seconds with no velocity command.
+                while not done.wait(0.5):
+                    if status()["navigation"]["phase"] != "active":
+                        record["closed_itself_s"] = time.monotonic() - sent
+                        print("\n>>> The session closed itself. Press Enter. <<<")
+                        return
+
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
+            input("Session open: send the agent's request now. Press Enter to end it. ")
+            done.set()
+            watcher.join()
+            record["held_s"] = time.monotonic() - sent
+        else:
+            record["goal"] = agent.call("goal", x=goal[0], y=goal[1], yaw=goal_yaw)
         reached, events, goal_started = None, {}, time.monotonic()
         drop_pose: list[float] = []
         while record["goal"].get("result") is True:
@@ -846,6 +872,10 @@ def run_session(args: Any) -> None:
             record["moved_after_teleop_m"] = drift
             ok = "teleop_off" in events and reached is None and drift < 0.05
             question = "Did the robot turn under teleop, then stand still (goal cancelled)?"
+        elif case.event == "agent":
+            record["moved_m"] = math.dist(end[:2], (x, y))
+            ok = record["native"]["walked"]  # an agent goal was accepted and walked
+            question = "Did the robot do only what the agent was asked, and stand at the end?"
         else:
             ok = reached is not None
             question = "Did the robot walk to the goal and stop there?"

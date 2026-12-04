@@ -189,6 +189,13 @@ Use it in place of `graph`.
 - The validator refuses an MCP server bound to all interfaces. `--check-only` checks
   that port 9990 is free.
 
+The harness case `agent_session` (after `goal_1m`) begins a request with the same
+clearance check as a goal case, sends no goal of its own, and holds the request until
+the operator presses Enter. On the agentic graph a request ends 5 s after the last
+velocity command (2 s on the plain graph), so send the agent its task before you
+choose the case. Today one request carries one goal: the planner stops publishing
+after arrival.
+
 Once the walk harness has begun a request, start the agent on the workstation:
 
 ```bash

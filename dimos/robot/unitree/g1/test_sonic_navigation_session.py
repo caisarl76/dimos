@@ -487,6 +487,19 @@ def test_two_seconds_of_source_outage_closes_navigation() -> None:
     assert packets[-1].startswith(b"command")
 
 
+def test_a_longer_outage_end_keeps_the_session_open_but_idle() -> None:
+    packets: list[bytes] = []
+    session = SonicNavigationSession(send=packets.append, outage_end=5.0)
+    arm(session, packets)
+    session.receive(sample(2), now=10)
+    for now in (10.35, 12.35, 14.35, 15.30):
+        session.receive(NavigationInput(sample(2).twist, 2, 10.35, now + 0.35, True, None), now=now)
+        session.tick(state(now), subscriptions_ready=True, now=now)
+        assert session.status.phase == NavigationPhase.ACTIVE
+    session.tick(state(15.40), subscriptions_ready=True, now=15.40)
+    assert session.status.phase == NavigationPhase.STOPPING
+
+
 def test_heartbeats_hold_motion_despite_measured_yaw_noise() -> None:
     packets: list[bytes] = []
     session = SonicNavigationSession(send=packets.append)

@@ -80,6 +80,9 @@ class SonicExecutionConfig(ModuleConfig):
     journal_dir: Path
     navigation_enabled: bool = False
     navigation_rpc_timeout_seconds: float = Field(default=0.5, gt=0, le=0.5, allow_inf_nan=False)
+    # How long a session survives with no velocity command (the robot already stands
+    # after 0.35 s). An LLM agent needs longer than a planner between commands.
+    navigation_outage_end_seconds: float = Field(default=2.0, ge=2.0, le=5.0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def bounded_shutdown(self) -> SonicExecutionConfig:
@@ -118,7 +121,6 @@ class SonicExecutionModule(Module):
         self._reference_endpoint = ""
         self._invalid_packets = 0
         self._published_status: SessionStatus | None = None
-        self._navigation = SonicNavigationSession(send=self._send)
         self._navigation_input: NavigationInput | None = None
         self._pending_navigation: NavigationInput | None = None
         self._navigation_workers: ThreadPoolExecutor | None = None
@@ -130,6 +132,9 @@ class SonicExecutionModule(Module):
         self._peer_cancel_confirmed = False
         self._peer_retry_after = 0.0
         super().__init__(**kwargs)
+        self._navigation = SonicNavigationSession(
+            send=self._send, outage_end=self.config.navigation_outage_end_seconds
+        )
         self._buffer = FeedbackBuffer(stale_after=self.config.profile.feedback_timeout)
         self._cache()
 
