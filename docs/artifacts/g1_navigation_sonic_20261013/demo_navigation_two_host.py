@@ -55,6 +55,7 @@ from dimos.agents.mcp.constants import mcp_url
 from dimos.agents.mcp.mcp_server import DEFAULT_MCP_PORT, McpServer
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.rpc_client import RPCClient
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -368,6 +369,20 @@ def observe_peer(
 
 
 MCP_HOST = "127.0.0.1"  # the graph validator refuses all interfaces
+# Per call. The default is 120 s: one call into a frozen or killed owner held the sampler that long.
+SAMPLER_RPC_TIMEOUTS = {"get_feedback": 0.5, "get_navigation_status": 0.5}
+
+
+def sampler_client(execution: RPCClient, **backend: Any) -> RPCClient:
+    """The native sampler's own client on execution's router, with SAMPLER_RPC_TIMEOUTS.
+
+    execution keeps its timeouts, so harness commands and verdicts do not change.
+    """
+    rpc = type(execution.rpc)(
+        rpc_timeouts=SAMPLER_RPC_TIMEOUTS, **execution.rpc.config.model_dump(), **backend
+    )
+    rpc.start()
+    return RPCClient.remote(SonicExecutionModule, execution.remote_name, rpc=rpc)
 
 
 def build_pc2(output: Path, agentic: bool = False) -> ModuleCoordinator:
@@ -564,6 +579,7 @@ def run_two_host(args: Any) -> None:
     peer: PeerHost | None = None
     pc2: ModuleCoordinator | None = None
     execution: Any = None
+    sampler: RPCClient | None = None  # the native sampler's own client; None while pc2 is away
     inputs_seen: list[dict[str, Any]] = []
     unsubscribe: list[Any] = []
     stopped: list[int] = []
@@ -595,13 +611,19 @@ def run_two_host(args: Any) -> None:
 
     def sample_native() -> None:
         # The same 25 Hz rows walk_agent.py writes on pc2, for the monitor's --native-log.
-        # Error rows (no execution while pc2 restarts) are skipped by the monitor.
+        # Error rows (no pc2, or a call past SAMPLER_RPC_TIMEOUTS) are skipped by the monitor.
         with (args.output / "native-sampler.jsonl").open("a", buffering=1) as log:
             while not sampling.wait(SAMPLE_PERIOD_S):
+                client = sampler
                 try:
-                    row = NativeSampler(execution).sample()
+                    if client is None:
+                        raise RuntimeError("no pc2 graph attached")
+                    row = NativeSampler(client).sample()
                 except Exception as error:
-                    row = {"monotonic": time.monotonic(), "error": f"{type(error).__name__}"}
+                    row = {
+                        "monotonic": time.monotonic(),
+                        "error": f"{type(error).__name__}: {error}",
+                    }
                 log.write(json.dumps(row) + "\n")
 
     threading.Thread(target=sample_native, daemon=True).start()
@@ -764,15 +786,23 @@ def run_two_host(args: Any) -> None:
         inputs_log.write(json.dumps(row) + "\n")
 
     def attach_pc2() -> None:
-        nonlocal pc2, execution
+        nonlocal pc2, execution, sampler
         pc2 = build_pc2(args.output, args.agentic)
         execution = pc2.get_instance(SonicExecutionModule)
+        sampler = sampler_client(execution)
         unsubscribe.append(
             pc2.transports[("navigation_input", NavigationInput)].subscribe(record_input)
         )
 
+    def drop_sampler() -> None:
+        nonlocal sampler
+        client, sampler = sampler, None
+        if client is not None:
+            client.rpc.stop()
+
     def detach_pc2() -> None:
         nonlocal pc2, execution
+        drop_sampler()
         for undo in unsubscribe:
             undo()
         unsubscribe.clear()
@@ -1481,11 +1511,13 @@ def run_two_host(args: Any) -> None:
             tele(0.2, 0.0)
             pump(0.5)
             owner = worker_pid(pc2, "SonicExecutionModule")
-            stalled, execution = execution, None  # no RPCs into the frozen owner
+            # No RPCs into the frozen or killed owner, from the harness or the sampler,
+            # until attach_pc2 builds the new one. detach_pc2 cleans up through pc2.
+            execution = None
+            drop_sampler()
             stop_pid(owner)
             proof.settled_start = None
             pump(0.6)  # the native watchdog must act with no publisher at all
-            execution = stalled
             os.kill(owner, signal.SIGKILL)
             stopped.remove(owner)
             detach_pc2()
