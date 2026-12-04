@@ -38,7 +38,6 @@ from dimos.agents.mcp.mcp_adapter import McpAdapter
 from dimos.core.global_config import global_config
 from dimos.core.transport_factory import apply_transport_arg, make_transport
 from dimos.msgs.helpers import resolve_msg_type
-from dimos.msgs.std_msgs.Bool import Bool
 from dimos.protocol.pubsub.impl.lcmpubsub import LCMPubSubBase
 from dimos.protocol.pubsub.impl.zenohpubsub import Topic, ZenohPubSubBase
 
@@ -57,13 +56,15 @@ _STATUS_RE = re.compile(
 @dataclass(frozen=True)
 class Profile:
     watch: dict[str, float]  # topic name -> max age, seconds
-    goal_topic: str | None  # Bool topic with terminal goal outcomes
 
 
 PROFILES: dict[str, Profile] = {
-    "sim": Profile({"odom": 1.0, "color_image": 2.0}, None),
-    "sonic": Profile({"odometry": 1.0, "lidar_raw": 1.0, "imu_raw": 1.0}, "goal_reached"),
+    "sim": Profile({"odom": 1.0, "color_image": 2.0}),
+    "sonic": Profile({"odometry": 1.0, "lidar_raw": 1.0, "imu_raw": 1.0}),
 }
+# control_busy = the peer's control slot was in use for that one request (a resend is
+# safe). One reply can show on two screens, so count polls, not screens.
+BUSY_POLLS = 3
 
 
 @dataclass
@@ -104,8 +105,9 @@ class MonitorState:
     stop_awaiting_disarm: tuple[float, float] | None = None  # (call time, result time)
     stop_note: str = ""  # "session already disarmed" after such a result
     stop_failed: bool = False
-    stop_since_goal: bool = False
-    goal_failures: int = 0
+    goal_failures: int = 0  # sim: move_to results without arrival, in a row
+    walk_refusals: int = 0  # SONIC: walk_to refusals in a row
+    busy_polls: int = 0  # status polls in a row whose peer fault is control_busy
     last_tool: str = ""
     nav: NavStatus | None = None
     nav_raw: str | None = None
@@ -153,13 +155,6 @@ def observe_idle(state: MonitorState, idle: bool, now: float) -> None:
         state.waiting_llm_since = None
 
 
-def observe_goal_reached(state: MonitorState, arrived: bool, now: float) -> None:
-    if arrived:
-        state.goal_failures = 0
-    elif not state.stop_since_goal:
-        state.goal_failures += 1
-
-
 def _observe_result(state: MonitorState, msg: ToolMessage, now: float) -> None:
     text = _tool_text(msg.content)
     # A failed turn stores a result with no tool name; recover it from the call.
@@ -189,8 +184,10 @@ def _observe_result(state: MonitorState, msg: ToolMessage, now: float) -> None:
             state.goal_failures = 0
         elif outcome != "superseded":
             state.goal_failures += 1
-    elif name == SONIC_MOVE and not text.startswith("Walking to"):
-        state.goal_failures += 1
+    elif name == SONIC_MOVE:
+        # Only acceptance is visible: goal_reached=False is also every cancel, and the
+        # MCP status has no per-goal end reason.
+        state.walk_refusals = 0 if text.startswith("Walking to") else state.walk_refusals + 1
 
 
 def observe_agent(state: MonitorState, msg: BaseMessage, now: float) -> None:
@@ -209,10 +206,8 @@ def observe_agent(state: MonitorState, msg: BaseMessage, now: float) -> None:
             state.last_tool = name
             if name in (SIM_STOP, SONIC_STOP):
                 state.stop_called[str(tc.get("id"))] = (name, now)
-                state.stop_since_goal = True
                 state.native_idle_confirmed_at = None
             elif name in (SIM_MOVE, SONIC_MOVE):
-                state.stop_since_goal = False
                 state.native_idle_confirmed_at = None
                 state.stop_note = ""
 
@@ -224,12 +219,15 @@ def observe_navigation_status(
     if text is None:
         state.mcp_ok = False
         state.native_idle_confirmed_at = None
+        state.busy_polls = 0
         return
     started = now if started is None else started
     state.mcp_ok = True
     state.nav_raw = text
     state.nav = nav = parse_navigation_status(text)
     state.nav_polled_at = now
+    busy = nav is not None and nav.peer_fault == "control_busy"
+    state.busy_polls = state.busy_polls + 1 if busy else 0
     if nav is None:
         state.native_idle_confirmed_at = None
         return
@@ -283,6 +281,8 @@ def alerts(state: MonitorState, budgets: Budgets, now: float) -> list[str]:
             out.append(f"NATIVE_LOG_STALE {now - ref:.1f}s")
     if state.goal_failures >= budgets.goal_fail_limit:
         out.append(f"GOAL_FAILS {state.goal_failures}")
+    if state.walk_refusals >= budgets.goal_fail_limit:
+        out.append(f"WALK_REFUSALS {state.walk_refusals}")
     if state.nav_raw is not None:
         nav = state.nav
         if nav is None:
@@ -291,9 +291,11 @@ def alerts(state: MonitorState, budgets: Budgets, now: float) -> list[str]:
             nav.phase == "fault"
             or nav.session_fault != "None"
             or nav.peer_state is None
-            or nav.peer_fault
+            or (nav.peer_fault and nav.peer_fault != "control_busy")
         ):
             out.append(f"NAV_FAULT {nav.raw}")
+    if state.busy_polls >= BUSY_POLLS:
+        out.append(f"PEER_CONTROL_BUSY {state.busy_polls} polls")
     if state.mcp_configured and not state.mcp_ok:
         out.append("MCP_UNREACHABLE")
     return out
@@ -536,7 +538,6 @@ def main() -> None:
     apply_transport_arg(sys.argv)
     args = _parse_args(argv)
     global_config.update(zenoh_domain=args.domain)
-    profile = PROFILES[args.profile]
     budgets = Budgets(
         watch=args.watch,
         grace_s=args.grace,
@@ -571,8 +572,6 @@ def main() -> None:
             return
         with lock:
             observe_topic(state, name, time.monotonic())
-            if name == profile.goal_topic:
-                observe_goal_reached(state, bool(Bool.lcm_decode(data).data), time.monotonic())
 
     @guarded
     def on_agent(msg: Any) -> None:
