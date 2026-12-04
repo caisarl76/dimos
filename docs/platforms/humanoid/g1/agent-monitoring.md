@@ -31,9 +31,15 @@ Verified on 2026-12-04 on the server h100_174 (alerts while walking; runs `mon-n
 - The same log replayed through the new rules: 0 `NAV_FAULT` screens for `control_busy` and no `PEER_CONTROL_BUSY`.
 - New rules, `mon-native-03` (all 101 cases passed): no alert in the normal walking cases (`forward` to `right_turn`, `teleop_preempts_goal`, `agent_skills`). `control_busy` showed on 8 screens without an alert. No `GOAL_FAILS` or `WALK_REFUSALS`. The fault cases still raised `STALE`, `NAV_FAULT` and `MCP_UNREACHABLE`.
 
+Verified on 2026-12-04 on the server h100_174 (real model; run `mon-llm-02`, log `logs/monitor/h174-mon-llm-02.jsonl`, trace `logs/llm-trace/h174-mon-llm-02`):
+
+- Step 2, real model: the agent ran outside the simulator namespace with `agent-llm` (model `gpt-6.2-astra`) and reached the router and MCP server through `demo_netns_bridge.py`. The run passed all 101 cases.
+- Three questions "What is the navigation status? Only report it". Each time, the agent called only `navigation_status` and reported its result: active and idle, then faulted `readiness_expired` (an outage case was running), then active and `following_path`. The longest wait for the model on the monitor was 6.5 s. No `LLM_SLOW`.
+- The sampler stall came back in `publisher_restart`: `NATIVE_LOG_STALE` on 118 screens.
+
 Not verified:
 
-- In the two-host sim check, the model is a scripted stub (`demo_slow_llm.py`). It is not a real LLM. The check proves the path from agent to MCP to skills to monitor.
+- In the two-host `agent` mode the model is a scripted stub (`demo_slow_llm.py`). The `agent-llm` mode uses the real model (run `mon-llm-02` above).
 - On the workstation, the two-host run of 2026-12-02 ended with a failed assertion of its own (`unsupported/no resets required`). Runs without `--agentic` failed the same way that day, because the workstation was loaded. Use a quiet host for the verdict.
 - No hardware check of the monitor has been run.
 - The camera alert on hardware is pending (see Limits).
@@ -61,11 +67,11 @@ The two-host simulator is started with `run_two_host.sh <run-name> --agentic`. T
 cd docs/artifacts/g1_navigation_sonic_20261013
 ./run_two_host.sh <run-name> --agentic
 ./monitor_two_host.sh <run-name> monitor logs/monitor/$(date +%Y%m%d-%H%M%S).jsonl
-./monitor_two_host.sh <run-name> agent
+./monitor_two_host.sh <run-name> agent        # or: agent-llm (real model)
 ./monitor_two_host.sh <run-name> ask "<text>"
 ```
 
-Run each `monitor_two_host.sh` line in its own terminal. The `agent` mode starts the scripted model stub and the agent. The `ask` mode sends one message to the agent. Do not use `dimos agent-send` here: it publishes on the pc2 side, and the agent listens on the peer side.
+Run each `monitor_two_host.sh` line in its own terminal. The `agent` mode starts the scripted model stub and the agent. The `agent-llm` mode starts the agent with a real model: set `OPENAI_API_KEY` and `OPENAI_BASE_URL` first. The namespace has no route to the model, so this agent runs outside it and reaches the router and MCP server through Unix sockets (`demo_netns_bridge.py`). It waits until the MCP server answers. The `ask` mode sends one message to the agent. Do not use `dimos agent-send` here: it publishes on the pc2 side, and the agent listens on the peer side.
 
 Start the attachment once the run manifest exists. It waits up to three minutes for that run’s peer router. The log path is relative to the repository root.
 
@@ -80,7 +86,10 @@ ssh h100_174
 cd /mnt/data01/jhkim/dimos_a2
 ./run_monitoring.sh <run-name> &       # run_two_host.sh <run-name> --agentic in a container
 ./attach_monitoring.sh <run-name>      # monitor, agent, and three questions
+./attach_llm.sh <run-name>             # the same with agent-llm; reads the model key from stdin
 ```
+
+`attach_llm.sh` keeps the key only in process environments. Read the key in the foreground shell before you start it in the background: a background job gets an empty stdin.
 
 The outputs are `mon-<run-name>/monitor.out`, `mon-<run-name>/agent.out`, and the monitor log `logs/monitor/h174-<run-name>.jsonl` under the code copy. The verdict is `status` in `two-host-sim/<run-name>/results.json`.
 

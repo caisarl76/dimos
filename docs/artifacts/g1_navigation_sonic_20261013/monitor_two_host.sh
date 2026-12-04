@@ -2,6 +2,7 @@
 # Attach a monitor or the agent to a running `run_two_host.sh <run-name> --agentic` simulator.
 # Usage: monitor_two_host.sh <run-name> monitor <log path>
 #        monitor_two_host.sh <run-name> agent
+#        monitor_two_host.sh <run-name> agent-llm   (real model: OPENAI_API_KEY, OPENAI_BASE_URL set)
 #        monitor_two_host.sh <run-name> ask "<text>"
 # Joins the simulator's private user + network namespace with nsenter; the pid, netns and ports
 # come from two-host-sim/<run-name>/manifest.json. No process-name search: the launcher's own
@@ -10,7 +11,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
 die() { echo "monitor_two_host: $*" >&2; exit 1; }
-[ $# -ge 2 ] || die "usage: $0 <run-name> monitor <log path> | agent | ask \"<text>\""
+[ $# -ge 2 ] || die "usage: $0 <run-name> monitor <log path> | agent | agent-llm | ask \"<text>\""
 run=$1 mode=$2 arg=${3:-}
 manifest="$here/two-host-sim/$run/manifest.json"
 [ -f "$manifest" ] || die "no manifest at $manifest"
@@ -27,8 +28,35 @@ case $mode in
     monitor) [ -n "$arg" ] || die "monitor needs a log path" ;;
     ask) [ -n "$arg" ] || die "ask needs a message" ;;
     agent) ;;
-    *) die "mode must be monitor, agent or ask" ;;
+    agent-llm) [ -n "${OPENAI_API_KEY:-}" ] && [ -n "${OPENAI_BASE_URL:-}" ] \
+        || die "agent-llm needs OPENAI_API_KEY and OPENAI_BASE_URL in the environment" ;;
+    *) die "mode must be monitor, agent, agent-llm or ask" ;;
 esac
+if [ "$mode" = agent-llm ]; then
+    # The namespace has no route to the model, so the agent runs here, outside it, and
+    # reaches the router and MCP server inside through Unix sockets (demo_netns_bridge.py).
+    mcp_port=${mcp##*:}; mcp_port=${mcp_port%%/*}
+    sock=$(mktemp -d /tmp/nsb.XXXX)  # short: Unix socket paths are limited to ~107 bytes
+    trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$sock"' EXIT
+    nsenter --target "$pid" --user --net --preserve-credentials \
+        "$root/.venv/bin/python" "$here/demo_netns_bridge.py" inside "$sock" "$router" "$mcp_port" &
+    until [ -S "$sock/$router.sock" ] && [ -S "$sock/$mcp_port.sock" ]; do
+        [ -d "/proc/$pid" ] || die "simulator pid $pid is gone"
+        sleep 0.2
+    done
+    "$root/.venv/bin/python" "$here/demo_netns_bridge.py" outside "$sock" "$router" "$mcp_port" &
+    # The manifest comes before the peer graph is up. An MCP reply means its router is up too.
+    until [ "$(curl -s -m 2 -o /dev/null -w '%{http_code}' "$mcp")" != 000 ]; do
+        [ -d "/proc/$pid" ] || die "simulator pid $pid is gone"
+        sleep 1
+    done
+    cd "$root"
+    ZENOH_MODE=client ZENOH_CONNECT="tcp/127.0.0.1:$router" ZENOH_SCOUTING=false \
+        ZENOH_MULTICAST=false AGENT__MCP_SERVER_URL="$mcp" PYTHONPATH="$root" \
+        PYTHONDONTWRITEBYTECODE=1 .venv/bin/dimos run unitree-g1-sonic-navigation-agent \
+        --agent.trace-dir "logs/llm-trace/h174-$run"
+    exit $?
+fi
 # The simulator writes walk_agent-style native rows here (the native guard line).
 NATIVE_LOG="$here/two-host-sim/$run/native-sampler.jsonl"
 export MODE="$mode" ARG="$arg" ROOT="$root" ROUTER="$router" MCP="$mcp" SIM_PID="$pid" NATIVE_LOG
