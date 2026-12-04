@@ -31,7 +31,7 @@ and the operator's own observation.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import date
 import hashlib
@@ -278,14 +278,23 @@ def goal_admissible(
     return None
 
 
+def jsonl_rows(path: Path) -> Iterator[dict[str, Any]]:
+    """Complete rows of a JSON-lines file another process is still appending to.
+
+    The peer writes peer-telemetry.jsonl while the harness reads it; a last line
+    without its newline is half written and is skipped (it was a JSONDecodeError).
+    """
+    with path.open() as stream:
+        for line in stream:
+            if line.endswith("\n"):
+                yield json.loads(line)
+
+
 def planned_since(telemetry: Path, since: float) -> bool:
     """Whether the peer published a non-empty path after `since` (peer monotonic)."""
-    with telemetry.open() as stream:
-        for line in stream:
-            row = json.loads(line)
-            if row.get("path_poses") and row["peer_monotonic"] > since:
-                return True
-    return False
+    return any(
+        row.get("path_poses") and row["peer_monotonic"] > since for row in jsonl_rows(telemetry)
+    )
 
 
 def unknown_by_bearing(
@@ -631,21 +640,17 @@ def run_session(args: Any) -> None:
         )
 
     def odometry(since: float) -> list[dict[str, Any]]:
-        rows = []
-        with (out / "peer-telemetry.jsonl").open() as stream:
-            for line in stream:
-                row = json.loads(line)
-                if "odom" in row and row["peer_monotonic"] > since:
-                    rows.append(row)
-        return rows
+        rows = jsonl_rows(out / "peer-telemetry.jsonl")
+        return [row for row in rows if "odom" in row and row["peer_monotonic"] > since]
 
     def latest_odom() -> list[float]:
         """Newest odometry row, read from the end of the telemetry file."""
         with (out / "peer-telemetry.jsonl").open("rb") as stream:
             stream.seek(0, os.SEEK_END)
             stream.seek(max(0, stream.tell() - 65536))
-            lines = stream.read().decode(errors="replace").splitlines()
-        for line in reversed(lines[1:]):
+            lines = stream.read().decode(errors="replace").split("\n")
+        # The first piece can start mid-row (the seek); the last is "" or still being written.
+        for line in reversed(lines[1:-1]):
             row = json.loads(line)
             if "odom" in row:
                 return row["odom"]  # type: ignore[no-any-return]

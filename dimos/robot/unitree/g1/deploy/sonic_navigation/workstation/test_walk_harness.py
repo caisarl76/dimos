@@ -492,3 +492,13 @@ def test_prior_session_from_other_pc2_refused(tmp_path: Path) -> None:
     (old / "results.json").write_text(json.dumps({"operator_ready": token, "cases": []}))
     with pytest.raises(SystemExit, match="pc2"):
         walk.prior_passed([old], token, "223")
+
+
+def test_telemetry_readers_skip_a_half_written_last_line(tmp_path) -> None:
+    # The peer appends while the harness reads; a JSONDecodeError here broke a goal case.
+    telemetry = tmp_path / "peer-telemetry.jsonl"
+    row = {"peer_monotonic": 10.0, "path_poses": 3, "odom": [1.0, 2.0, 0.0, 0.0]}
+    telemetry.write_text(json.dumps(row) + "\n" + '{"peer_monotonic": 11.0, "path_po')
+    assert [r["peer_monotonic"] for r in walk.jsonl_rows(telemetry)] == [10.0]
+    assert walk.planned_since(telemetry, 9.9) is True
+    assert walk.planned_since(telemetry, 10.0) is False
