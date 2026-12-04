@@ -29,7 +29,9 @@ case $mode in
     agent) ;;
     *) die "mode must be monitor, agent or ask" ;;
 esac
-export MODE="$mode" ARG="$arg" ROOT="$root" ROUTER="$router" MCP="$mcp" SIM_PID="$pid"
+# The simulator writes walk_agent-style native rows here (the native guard line).
+NATIVE_LOG="$here/two-host-sim/$run/native-sampler.jsonl"
+export MODE="$mode" ARG="$arg" ROOT="$root" ROUTER="$router" MCP="$mcp" SIM_PID="$pid" NATIVE_LOG
 exec nsenter --target "$pid" --user --net --preserve-credentials /bin/bash -c '
     set -euo pipefail
     cd "$ROOT"
@@ -50,7 +52,8 @@ exec nsenter --target "$pid" --user --net --preserve-credentials /bin/bash -c '
     case $MODE in
     monitor)
         exec .venv/bin/python -m dimos.robot.unitree.g1.agent_monitor --profile sonic \
-            --router "tcp/127.0.0.1:$ROUTER" --mcp-url "$MCP" --log "$ARG" ;;
+            --router "tcp/127.0.0.1:$ROUTER" --mcp-url "$MCP" --native-log "$NATIVE_LOG" \
+            --log "$ARG" ;;
     ask)
         # Not `dimos agent-send`: that goes through the pc2 McpServer, which publishes on the
         # pc2 router. The agent listens on the peer router, so publish there directly.

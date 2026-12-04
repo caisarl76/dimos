@@ -64,6 +64,10 @@ from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic import (
     unitree_g1_sonic_navigation_pc2_agentic,
 )
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools.walk_agent import (
+    SAMPLE_PERIOD_S,
+    Agent as NativeSampler,
+)
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
 from dimos.robot.unitree.g1.sonic_navigation_link import SonicNavigationLink
@@ -586,6 +590,21 @@ def run_two_host(args: Any) -> None:
 
     def feedback() -> Any:
         return execution.get_feedback()
+
+    sampling = threading.Event()
+
+    def sample_native() -> None:
+        # The same 25 Hz rows walk_agent.py writes on pc2, for the monitor's --native-log.
+        # Error rows (no execution while pc2 restarts) are skipped by the monitor.
+        with (args.output / "native-sampler.jsonl").open("a", buffering=1) as log:
+            while not sampling.wait(SAMPLE_PERIOD_S):
+                try:
+                    row = NativeSampler(execution).sample()
+                except Exception as error:
+                    row = {"monotonic": time.monotonic(), "error": f"{type(error).__name__}"}
+                log.write(json.dumps(row) + "\n")
+
+    threading.Thread(target=sample_native, daemon=True).start()
 
     last_telemetry = [0.0]
 
@@ -1777,6 +1796,7 @@ def run_two_host(args: Any) -> None:
             proxy.close()
         for router in routers:
             router.close()
+        sampling.set()
         (args.output / "sim-stop").touch()
         for process in reversed(processes):
             if process.poll() is None:
