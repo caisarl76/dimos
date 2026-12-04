@@ -27,6 +27,7 @@ import requests
 
 from dimos.agents.agent import Agent
 from dimos.agents.mcp.constants import DEFAULT_MCP_URL
+from dimos.agents.mcp.mcp_server import _jsonrpc_tool_error
 from dimos.robot.unitree.g1.agent_monitor import (
     PROFILES,
     SIM_MOVE,
@@ -37,6 +38,7 @@ from dimos.robot.unitree.g1.agent_monitor import (
     LogFollower,
     MonitorState,
     NavStatus,
+    _alert_keys,
     _parse_args,
     alerts,
     observe_agent,
@@ -52,6 +54,7 @@ from dimos.robot.unitree.g1.agent_monitor import (
     snapshot,
 )
 from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools import walk_agent
+from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
 
 B = Budgets(watch={"odom": 1.0, "color_image": 2.0})
 
@@ -296,6 +299,39 @@ def test_sonic_counts_walk_refusals_in_a_row_and_not_cancels() -> None:
     assert not has(s, "GOAL_FAILS", 43.0)
     observe_agent(s, result(SONIC_MOVE, "ok", WALKING), 44.0)
     assert s.walk_refusals == 0 and not has(s, "WALK_REFUSALS", 45.0)
+
+
+def test_walk_to_tool_errors_are_unknown_not_refusals() -> None:
+    s = _s(mcp_configured=True)
+    # The text the agent's MCP wrapper puts in the ToolMessage when the tool raises.
+    error = _jsonrpc_tool_error(1, "Error running tool 'walk_to': TimeoutError: no reply")
+    text = error["result"]["content"][0]["text"]
+    for i in range(3):
+        observe_agent(s, result(SONIC_MOVE, f"e{i}", text), 10.0 + i)
+    assert s.walk_refusals == 0 and not has(s, "WALK_REFUSALS", 13.0)
+    assert "walk_to: result unknown: Error running tool 'walk_to'" in render(s, B, 13.0)
+    observe_agent(s, result(SONIC_MOVE, "r", "Goal refused by the navigation stack."), 14.0)
+    assert s.walk_refusals == 1 and s.walk_note == ""
+
+
+def test_walk_to_goal_timeout_is_unknown_not_a_refusal() -> None:
+    def lost_reply(request_id: str, goal: Any) -> bool:
+        raise TimeoutError("RPC call to 'set_navigation_goal' timed out after 120.0 seconds")
+
+    skills = SonicNavigationSkills()
+    skills._execution = SimpleNamespace(
+        get_navigation_status=lambda: {"phase": "active", "request_id": "req-1"},
+        set_navigation_goal=lost_reply,
+    )
+    try:
+        text = skills.walk_to(1.0)  # the goal may have been taken; only the reply was lost
+    finally:
+        skills.stop()
+    s = _s(mcp_configured=True)
+    for i in range(3):
+        observe_agent(s, result(SONIC_MOVE, f"t{i}", text), 10.0 + i)
+    assert text.startswith("Goal refused: ") and s.walk_refusals == 0
+    assert not has(s, "WALK_REFUSALS", 13.0) and s.walk_note.startswith("result unknown")
 
 
 # --- status text and display
@@ -645,6 +681,18 @@ def test_control_busy_shows_at_once_and_alerts_from_the_third_poll() -> None:
     assert nav_alerts(s, 5.5) == ["PEER_CONTROL_BUSY 3 polls"]
     observe_navigation_status(s, ACTIVE, 7.0, 6.9)  # a normal reply clears it at once
     assert nav_alerts(s, 7.5) == []
+
+
+def test_bell_rings_once_when_a_count_alert_starts_not_as_it_grows() -> None:
+    def rings(before: list[str], after: list[str]) -> bool:
+        return bool(_alert_keys(after) - _alert_keys(before))
+
+    busy = [f"PEER_CONTROL_BUSY {n} polls" for n in (3, 4)]
+    assert rings([], busy[:1]) and not rings(busy[:1], busy[1:])
+    assert rings([], busy[:1])  # cleared, then the third poll again
+    assert not rings(["WALK_REFUSALS 3"], ["WALK_REFUSALS 4"])
+    assert not rings(["STALE odom 1.2s"], ["STALE odom 2.2s"])
+    assert rings(["STALE odom 1.2s"], ["STALE odom 2.2s", "STALE color_image 2.1s"])
 
 
 def test_control_busy_streak_breaks_on_a_failed_poll_or_another_fault() -> None:
