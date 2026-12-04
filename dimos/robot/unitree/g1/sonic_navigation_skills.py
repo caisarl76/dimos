@@ -24,6 +24,7 @@ into odom. An LLM agent on the workstation reaches them through McpServer.
 from __future__ import annotations
 
 import math
+import time
 from typing import Any, Protocol
 
 from dimos.agents.annotation import skill
@@ -37,6 +38,11 @@ from dimos.spec.utils import Spec
 MAX_FORWARD_M = 3.0
 MAX_LEFT_M = 2.0
 MIN_DISTANCE_M = 0.3
+# The peer serves one control request at a time and answers a status call that
+# arrives meanwhile with fault "control_busy" (not a planner fault). On 222 an LLM
+# read it as a fault and stopped the robot (session 2026-12-04-4), so ask again.
+BUSY_RETRIES = 3
+BUSY_RETRY_SECONDS = 0.1
 
 
 class SonicNavigationExecutionSpec(Spec, Protocol):
@@ -105,8 +111,16 @@ class SonicNavigationSkills(Module):
         """Report the navigation session and the planner's progress toward the goal."""
         status = self._execution.get_navigation_status()
         try:
-            peer = self._peer.get_navigation_peer_status()
-            planner = f"planner state {peer.get('state')}, fault {peer.get('fault')}"
+            for attempt in range(BUSY_RETRIES):
+                if attempt:
+                    time.sleep(BUSY_RETRY_SECONDS)
+                peer = self._peer.get_navigation_peer_status()
+                if peer.get("fault") != "control_busy":
+                    break
+            if peer.get("fault") == "control_busy":
+                planner = "planner busy answering another request (not a fault); ask again"
+            else:
+                planner = f"planner state {peer.get('state')}, fault {peer.get('fault')}"
         except Exception as exc:
             planner = f"peer status unavailable ({type(exc).__name__})"
         return f"Navigation phase {status.get('phase')}, fault {status.get('fault')}; {planner}."
