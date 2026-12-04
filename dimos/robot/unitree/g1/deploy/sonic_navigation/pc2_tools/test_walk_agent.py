@@ -15,7 +15,11 @@
 """pc2 walk agent: explicit begin/end only, sampled native state, errors as replies."""
 
 import math
+import threading
+import time
 from types import SimpleNamespace
+
+import pytest
 
 from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools import walk_agent as agent
 
@@ -120,3 +124,47 @@ def test_goal_is_bound_to_the_current_request_and_refusals_are_replies() -> None
     assert request_id == "req-1" and goal.frame_id == "odom"
     assert (goal.position.x, goal.position.y) == (1.0, 2.0)
     assert abs(goal.orientation.euler[2] - 0.5) < 1e-6
+
+
+@pytest.mark.parametrize("silent", ["get_feedback", "get_navigation_status"])
+def test_sampler_gives_up_on_a_silent_owner_within_its_own_timeout(silent) -> None:
+    from dimos.core.rpc_client import RPCClient
+    from dimos.protocol.rpc.zenohrpc import ZenohRPC
+    from dimos.protocol.service.zenohservice import ZenohSessionPool
+    from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
+
+    name = "test-walk-agent/SonicExecutionModule"
+    release = threading.Event()
+    replies = {
+        "get_feedback": lambda: None,
+        "get_navigation_status": lambda: {"phase": "idle", "fault": None, "pose_ready": True},
+    }
+    pool = ZenohSessionPool()
+    server, harness = ZenohRPC(session_pool=pool), ZenohRPC(session_pool=pool)
+    server.start()
+    harness.start()
+    for method, reply in replies.items():
+
+        def serve(reply=reply, method=method):  # type: ignore[no-untyped-def]
+            if method == silent and not release.is_set():
+                release.wait(10.0)
+            return reply()
+
+        server.serve_rpc(serve, f"{name}/{method}")
+    execution = RPCClient.remote(SonicExecutionModule, name, rpc=harness)
+    sampling = agent.sampler_client(execution, session_pool=pool)
+    try:
+        walk = agent.Agent(execution, sampler=sampling)
+        start = time.monotonic()
+        with pytest.raises(TimeoutError, match=f"{silent}' timed out after 0.5"):
+            walk.sample()
+        assert time.monotonic() - start < 1.5
+        assert silent not in harness.rpc_timeouts  # harness commands keep their timeouts
+        release.set()
+        row = walk.sample()
+        assert row["feedback"] is False and row["phase"] == "idle"
+    finally:
+        release.set()
+        sampling.rpc.stop()
+        harness.stop()
+        server.stop()
