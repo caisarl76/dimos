@@ -191,12 +191,12 @@ Use it in place of `graph`.
 
 The harness case `agent_session` (after `goal_1m`) begins a request with the same
 clearance check as a goal case, sends no goal of its own, and holds the request until
-the operator presses Enter. On the agentic graph a request ends 5 s after the last
-velocity command (2 s on the plain graph). Type the agent's task beforehand and send
-it as soon as the harness prints `Session open`: a task sent earlier is refused (no
-active session), and on 222 a task typed after `Session open` arrived too late in 3
-of 4 tries (session 2026-12-04-4). Today one request carries one goal: the planner
-stops publishing after arrival. Issue #38 tracks a longer hold.
+the operator presses Enter. On the agentic graph a request stays open, the robot
+standing, for 60 s after the last velocity command (`navigation_idle_end_seconds`;
+2 s on the plain graph), so there is time to type the agent's task after the harness
+prints `Session open`, and to give it more goals in the same request. A task sent
+before `Session open` is refused (no active session). A readiness lapse still ends the
+request after 2 s.
 
 Once the walk harness has begun a request, start the agent on the workstation:
 

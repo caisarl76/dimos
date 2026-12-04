@@ -487,17 +487,41 @@ def test_two_seconds_of_source_outage_closes_navigation() -> None:
     assert packets[-1].startswith(b"command")
 
 
-def test_a_longer_outage_end_keeps_the_session_open_but_idle() -> None:
+def frozen(now: float, ready: bool = True) -> NavigationInput:
+    """Readiness proof from the peer with the velocity source still frozen at sample 2."""
+    return NavigationInput(sample(2).twist, 2, 10.35, now + 0.35 if ready else now, ready, None)
+
+
+def test_a_long_idle_end_keeps_the_request_open_and_standing() -> None:
     packets: list[bytes] = []
-    session = SonicNavigationSession(send=packets.append, outage_end=5.0)
+    session = SonicNavigationSession(send=packets.append, idle_end=60.0)
     arm(session, packets)
     session.receive(sample(2), now=10)
-    for now in (10.35, 12.35, 14.35, 15.30):
-        session.receive(NavigationInput(sample(2).twist, 2, 10.35, now + 0.35, True, None), now=now)
+    for now in (10.35, 20.35, 40.35, 70.30):
+        session.receive(frozen(now), now=now)
         session.tick(state(now), subscriptions_ready=True, now=now)
         assert session.status.phase == NavigationPhase.ACTIVE
-    session.tick(state(15.40), subscriptions_ready=True, now=15.40)
+        assert motion(packets[-1])[1:4] == (0.0, 0.0, 0.0)  # standing, not walking
+    session.receive(frozen(70.40), now=70.40)
+    session.tick(state(70.40), subscriptions_ready=True, now=70.40)
     assert session.status.phase == NavigationPhase.STOPPING
+    assert session.status.fault is None  # an idle end, not a fault
+
+
+def test_a_readiness_lapse_during_a_long_idle_still_fails_after_two_seconds() -> None:
+    packets: list[bytes] = []
+    session = SonicNavigationSession(send=packets.append, idle_end=60.0)
+    arm(session, packets)
+    session.receive(sample(2), now=10)
+    for now in (10.35, 20.0, 30.0):
+        session.receive(frozen(now), now=now)
+        session.tick(state(now), subscriptions_ready=True, now=now)
+    # Readiness proof stops at 30.35; the request survives a short gap ...
+    session.tick(state(32.30), subscriptions_ready=True, now=32.30)
+    assert session.status.phase == NavigationPhase.ACTIVE
+    # ... and fails 2 s after the lapse, however long the idle end is.
+    session.tick(state(32.40), subscriptions_ready=True, now=32.40)
+    assert session.status.fault == "readiness_expired"
 
 
 def test_heartbeats_hold_motion_despite_measured_yaw_noise() -> None:

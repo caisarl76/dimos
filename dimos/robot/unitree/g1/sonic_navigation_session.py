@@ -70,9 +70,11 @@ class SonicNavigationSession:
     TIMING_UNREADY = ("stale:", "upstream_lag:", "upstream_unready:", "missing:")
     SETTLE_SECONDS = 0.500
 
-    def __init__(self, *, send: Callable[[bytes], None], outage_end: float = OUTAGE_END) -> None:
+    def __init__(self, *, send: Callable[[bytes], None], idle_end: float = OUTAGE_END) -> None:
         self._send = send
-        self._outage_end = outage_end
+        # How long the request stays open, standing, with no velocity command while
+        # readiness stays fresh. A readiness lapse still ends it after OUTAGE_END.
+        self._idle_end = max(idle_end, self.OUTAGE_END)
         self._status = NavigationStatus()
         self._tracker = PlannerIntentTracker(NavigationLimits())
         self._sequence = 0
@@ -377,7 +379,10 @@ class SonicNavigationSession:
                             if d <= now
                         ]
                         self._outage_since = min(lapsed)
-                    if now >= self._outage_since + self._outage_end:
+                    if readiness_lapsed and now >= self._readiness_deadline + self.OUTAGE_END:
+                        self.fail("readiness_expired", now=now)
+                        return
+                    if now >= self._outage_since + self._idle_end:
                         if readiness_lapsed:
                             self.fail("readiness_expired", now=now)
                         else:
