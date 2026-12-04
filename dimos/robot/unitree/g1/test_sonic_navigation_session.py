@@ -538,3 +538,32 @@ def test_heartbeats_hold_motion_despite_measured_yaw_noise() -> None:
         )
         session.tick(feedback, subscriptions_ready=True, now=now)
         assert packets[-1][1287:1323] == held
+
+
+def test_readiness_loss_with_fresh_velocity_fails_in_two_seconds_on_a_long_idle_end() -> None:
+    # Review of PR #36: with a long allowance the agentic graph stayed active through a
+    # readiness loss and walked again when readiness returned, without a new begin.
+    packets: list[bytes] = []
+    session = SonicNavigationSession(send=packets.append, idle_end=60.0)
+    arm(session, packets)
+    session.receive(sample(2), now=10)
+    session.tick(state(10), subscriptions_ready=True, now=10)
+    lapsed_at = 0  # packets from here on are sent after readiness lapsed at 10.35
+    seq, now = 3, 10.1
+    while now < 12.45:  # fresh velocity commands, readiness unproven (a stale input)
+        session.receive(
+            NavigationInput(sample(seq).twist, seq, now + 0.35, now, False, "stale:lidar"),
+            now=now,
+        )
+        if now >= 10.35 and not lapsed_at:
+            lapsed_at = len(packets)
+        session.tick(state(now), subscriptions_ready=True, now=now)
+        if now < 12.30:
+            assert session.status.phase == NavigationPhase.ACTIVE
+        seq, now = seq + 1, round(now + 0.1, 2)
+    assert session.status.fault == "readiness_expired"  # 2 s after readiness lapsed at 10.35
+    session.receive(sample(seq, now=now), now=now)  # readiness and velocity return
+    session.tick(state(now), subscriptions_ready=True, now=now)
+    assert session.status.phase != NavigationPhase.ACTIVE
+    walking = [p for p in packets[lapsed_at:] if p.startswith(b"planner") and any(motion(p)[1:4])]
+    assert walking == [], "no walking command after the readiness lapse"
