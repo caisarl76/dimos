@@ -1,8 +1,8 @@
 # pc2 SONIC navigation graph image: read-only sensor sender, relay and execution owner.
-# Base: the existing task image (verified by ID in provision.sh) already holds an ARM64
-# CycloneDDS 0.10.5 build, uv and its managed Python. A separate virtual environment
-# is created from this branch's lockfile; no host path or existing venv is used.
-ARG BASE_IMAGE=dimos-g1-navigation-verify:20261012-pointlio
+# Base: the small Dockerfile.base image (CycloneDDS 0.10.5, uv, user nav), built by
+# provision.sh when missing. A separate virtual environment is created from this
+# branch's lockfile; no host path or existing venv is used.
+ARG BASE_IMAGE=dimos-g1-sonic-navigation-base:20261201
 FROM ${BASE_IMAGE}
 
 USER root

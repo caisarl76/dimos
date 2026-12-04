@@ -100,7 +100,9 @@ class ModuleCoordinator(Resource):
         self._serve_coordinator_rpc = g.serve_coordinator_rpc
         manager_types: list[type[WorkerManager]] = [WorkerManagerPython]
         self._managers = {
-            cls.deployment_identifier: cls(g=g, module_rpc_namespace=module_rpc_namespace)
+            cls.deployment_identifier: cls(
+                g=g, module_rpc_namespace=module_rpc_namespace or g.module_rpc_namespace or None
+            )
             for cls in manager_types
         }
         self._deployed_modules = {}

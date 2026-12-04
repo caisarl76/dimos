@@ -14,7 +14,10 @@
 
 """Static Mid-360 mount check on synthetic scenes built from a known robot pose."""
 
+from pathlib import Path
+
 import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -82,3 +85,12 @@ def test_missing_floor_or_motion_fails() -> None:
     assert not check.evaluate(mid360, pelvis, waist, no_floor, torso_to_mid360())["passed"]
     moving = check.evaluate(mid360, pelvis, waist, cloud, torso_to_mid360(), pelvis_gyro_rms=0.2)
     assert not moving["static"] and not moving["passed"]
+
+
+def test_a_result_is_never_overwritten(tmp_path: Path) -> None:
+    # Two captures started with the same N both pass the launcher's early check.
+    out = tmp_path / "extrinsic-1.json"
+    check.write_result(out, {"capture": "first"})
+    with pytest.raises(FileExistsError):
+        check.write_result(out, {"capture": "second"})
+    assert '"first"' in out.read_text()

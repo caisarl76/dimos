@@ -9,6 +9,7 @@
     "zenoh_scouting": false,
     "zenoh_gossip": true,
     "serve_coordinator_rpc": false,
+    "module_rpc_namespace": "pc2-graph/modules",
     "robot_ip": null,
     "robot_ips": null
   },
@@ -31,7 +32,8 @@
       "handback_policy": "native_planner"
     },
     "journal_dir": "/verification/journal",
-    "navigation_enabled": true
+    "navigation_enabled": true,
+    "navigation_idle_end_seconds": 60.0
   },
   "mcpserver": {
     "host": "192.168.0.223",

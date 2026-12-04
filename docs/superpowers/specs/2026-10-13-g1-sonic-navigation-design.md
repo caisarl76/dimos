@@ -384,7 +384,7 @@ clears a fault latch that was already set.
 | Condition | Immediate behavior | Resume behavior |
 | --- | --- | --- |
 | Original source velocity age reaches 350 ms | Publish IDLE with stopped facing; keep the goal/session active | A newer valid source command resumes automatically; no latch/rearm |
-| Original source velocity remains expired for 2 s | End navigation and cancel the goal, report input outage | A new explicit begin/goal request is required because the session ended |
+| Original source velocity remains expired for 2 s (60 s on the agentic graph, readiness fresh) | End navigation and cancel the goal, report input outage | A new explicit begin/goal request is required because the session ended |
 | Native motion deadline expires while heartbeats are alive | Native forces nonlatched stopped IDLE | A newer valid source command resumes; no implicit renewal of the expired motion |
 | Native publisher-liveness lease expires (250 ms since accepted fresh receipt) | Native forces IDLE and latches planner admission off | Explicit begin/rearm with a higher sequence barrier and IDLE acknowledgment |
 | Controller feedback age reaches 200 ms or required subscription disappears | Close gate, request IDLE when possible, latch admission and cancel goal | Explicit begin/rearm after fresh readiness |
@@ -452,7 +452,11 @@ network hop without assuming synchronized host clocks. Each moving native
 heartbeat's deadline is no later than both that original-source deadline and
 `now + 250 ms`. Expired upstream data yields IDLE heartbeats instead. Losing the
 peer briefly follows nonlatched source expiry; an unresolved cancellation or
-two-second outage terminates the session.
+two-second outage terminates the session. The agentic graph sets
+`navigation_idle_end_seconds` to 60 s (allowed 2-120 s): with readiness fresh and no
+velocity command the session stays open and the robot stands (after 350 ms), so a
+person and an LLM turn fit between `walk_to` calls. A readiness lapse still fails the
+session 2 s after it starts, whatever the idle end.
 
 The peer and execution module communicate over explicitly configured private
 unicast endpoints; no global multicast/firewall/daemon setting is changed.
@@ -573,7 +577,7 @@ build or an attestation of the installed binary's compiled source.
 3. Native guard tests: planner applies with guard enabled; expired pending,
    stale sequence and pre-rearm packets are rejected before installation;
    duplicate sequence cannot renew liveness. Verify nonlatched motion expiry
-   between healthy heartbeats, 350 ms recoverable source pause, two-second outage,
+   between healthy heartbeats, 350 ms recoverable source pause, two-second outage (sixty seconds of idle on the agentic graph),
    250 ms publisher loss and 200 ms feedback loss. Delayed rearm cannot clear a
    latch. Preserve existing pose/reference tests.
 4. Isolated MuJoCo with on-host Twist: stable IDLE, forward/backward, turns,

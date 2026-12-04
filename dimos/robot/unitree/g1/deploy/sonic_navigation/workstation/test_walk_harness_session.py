@@ -164,11 +164,14 @@ def run(
     plans: bool = True,
     waypoints: list[tuple[float, float]] | None = None,
     box: bool = False,
+    hold_s: float = 0.0,
 ) -> tuple[dict[str, Any], World]:
     earlier = tmp_path / "earlier"
     earlier.mkdir()
     cases = [{"name": n, "passed": True} for n in prior]
-    (earlier / "results.json").write_text(json.dumps({"operator_ready": TOKEN, "cases": cases}))
+    (earlier / "results.json").write_text(
+        json.dumps({"operator_ready": TOKEN, "pc2": "223", "cases": cases})
+    )
     out = tmp_path / "session"
     worlds: list[World] = []
 
@@ -182,17 +185,19 @@ def run(
             return FakePeer(world)
         return FakeAgent(worlds[0])
 
-    def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any]) -> None:
+    def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any], pc2: str) -> None:
         while not stop.wait(0.05):
             latest.update(ready=True, monotonic=time.monotonic(), settled_for_s=1.0)
 
     script = iter(answers)
 
     def scripted(prompt: str = "") -> str:
+        if prompt.startswith("Session open"):
+            time.sleep(hold_s)  # the operator holds the agent request open
         return next(script)  # StopIteration: the harness asked more than the script holds
 
-    monkeypatch.setattr(walk, "peer_command", lambda out: ["peer", str(out)])
-    monkeypatch.setattr(walk, "agent_command", lambda out: ["agent"])
+    monkeypatch.setattr(walk, "peer_command", lambda out, pc2: ["peer", str(out)])
+    monkeypatch.setattr(walk, "agent_command", lambda out, pc2: ["agent"])
     monkeypatch.setattr(walk, "JsonLines", child)
     monkeypatch.setattr(walk, "observe_link", observe_link)
     monkeypatch.setattr(walk, "REFRESH_SETTLE_S", 0.0)
@@ -201,7 +206,8 @@ def run(
     walk.run_session(
         SimpleNamespace(
             operator_ready=TOKEN,
-            extrinsic_acceptance=walk.HERE / "extrinsic-acceptance.json",
+            pc2="223",
+            extrinsic_acceptance=walk.HERE / "extrinsic-acceptance-223.json",
             output=out,
             prior_session=[earlier],
             ignore_rear_occupancy=False,
@@ -223,6 +229,52 @@ def test_goal_1m_refreshes_the_map_before_the_pre_check_and_walks(tmp_path, monk
     # Refresh, then the pre-check costmap, then begin and the goal.
     ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal")]
     assert ops == ["refresh_map", "costmap", "begin", "goal"]
+
+
+def test_agent_session_opens_a_session_and_sends_no_goal_of_its_own(tmp_path, monkeypatch) -> None:
+    results, world = run(
+        tmp_path,
+        monkeypatch,
+        ["agent_session", "y", "", "agent walked", "y", "quit"],
+        prior=(*CURVES, "goal_1m"),
+    )
+    (record,) = results["cases"]
+    # The pass follows the native walk record (the fake native feedback walks), not a
+    # harness goal.
+    assert record["passed"] is record["native"]["walked"] and record["held_s"] >= 0.0, record
+    # Same admission as a goal case; the goals are the agent's, and the session is ended.
+    ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal", "end")]
+    assert ops == ["refresh_map", "costmap", "begin", "end"]
+    # Once the request is held (after tele_stop) nothing goes on the one-command-at-a-time
+    # channel before the operator's end.
+    assert world.ops[world.ops.index("end") - 1] == "tele_stop", world.ops
+    # The harness never knew the agent's goals: no metrics against a goal it did not send.
+    assert "goal_xy" not in record and "final_error_m" not in record, record
+    assert "max_cross_track_m" not in record and record["closed_itself_s"] is None
+
+
+def test_agent_session_end_does_not_wait_behind_a_stalled_status(tmp_path, monkeypatch) -> None:
+    stalled = threading.Event()
+    original = FakeAgent.call
+
+    def call(self, op, timeout=10.0, **fields):  # type: ignore[no-untyped-def]
+        ops = self.world.ops
+        if op == "status" and "tele_stop" in ops and "end" not in ops:  # while held only
+            stalled.set()
+            time.sleep(timeout)  # a status RPC that hangs until the channel's read timeout
+        return original(self, op, timeout, **fields)
+
+    monkeypatch.setattr(FakeAgent, "call", call)
+    results, world = run(
+        tmp_path,
+        monkeypatch,
+        ["agent_session", "y", "", "agent walked", "y", "quit"],
+        prior=(*CURVES, "goal_1m"),
+        hold_s=1.2,
+    )
+    (record,) = results["cases"]
+    # Enter after 1.2 s; the end follows at once, not after a 10 s status read.
+    assert not stalled.is_set() and record["held_s"] < 2.0, record
 
 
 def test_goal_without_clearance_is_refused_before_begin(tmp_path, monkeypatch) -> None:

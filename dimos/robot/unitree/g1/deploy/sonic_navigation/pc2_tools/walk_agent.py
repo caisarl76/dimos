@@ -40,19 +40,47 @@ from dimos.robot.unitree.g1.sonic_navigation import _yaw
 
 SAMPLE_PERIOD_S = 0.04
 ROUTER = "tcp/127.0.0.1:17111"
+# The graph config pins this prefix; without it each run gets a random one.
+EXECUTION_RPC = "pc2-graph/modules/SonicExecutionModule"
+# Per call, for the sampler only. The default is 120 s: a frozen or dead execution owner
+# held the sampler that long and the log went silent (simulator, publisher_restart).
+SAMPLER_RPC_TIMEOUTS = {"get_feedback": 0.5, "get_navigation_status": 0.5}
+
+
+def sampler_client(execution: Any, **backend: Any) -> Any:
+    """The sampler's own client on execution's router, with SAMPLER_RPC_TIMEOUTS.
+
+    execution keeps its timeouts, so harness commands (status, goal) do not change.
+    Zenoh uses the same timeout as the query deadline and drops the pending call.
+    """
+    from dimos.core.rpc_client import RPCClient
+    from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
+
+    rpc = type(execution.rpc)(
+        rpc_timeouts=SAMPLER_RPC_TIMEOUTS, **execution.rpc.config.model_dump(), **backend
+    )
+    rpc.start()
+    return RPCClient.remote(SonicExecutionModule, execution.remote_name, rpc=rpc)
 
 
 class Agent:
-    def __init__(self, execution: Any, *, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        execution: Any,
+        *,
+        sampler: Any = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._execution = execution
+        self._sampler = execution if sampler is None else sampler
         self._clock = clock
         self._rows: deque[dict[str, Any]] = deque(maxlen=int(900 / SAMPLE_PERIOD_S))
         self._lock = threading.Lock()
 
     def sample(self) -> dict[str, Any]:
-        feedback = self._execution.get_feedback()
+        feedback = self._sampler.get_feedback()
         guard = None if feedback is None else feedback.planner_guard
-        nav = self._execution.get_navigation_status()
+        nav = self._sampler.get_navigation_status()
         row = {
             "monotonic": self._clock(),
             "feedback": feedback is not None,
@@ -126,19 +154,23 @@ def main() -> None:
         zenoh_gossip=True,
         serve_coordinator_rpc=False,
     )
-    execution = RPCClient.remote(SonicExecutionModule)
-    agent = Agent(execution)
+    execution = RPCClient.remote(SonicExecutionModule, remote_name=EXECUTION_RPC)
+    sampling = sampler_client(execution)
+    agent = Agent(execution, sampler=sampling)
     stop = threading.Event()
 
     def sampler() -> None:
-        with args.log.open("a") as log:
+        # Line-buffered: error rows show at once under tail -F.
+        with args.log.open("a", buffering=1) as log:
             while not stop.wait(SAMPLE_PERIOD_S):
                 try:
-                    log.write(json.dumps(agent.sample()) + "\n")
-                except Exception as error:
-                    log.write(
-                        json.dumps({"monotonic": time.monotonic(), "error": str(error)}) + "\n"
-                    )
+                    row = agent.sample()
+                except Exception as error:  # TimeoutError names the method and the limit
+                    row = {
+                        "monotonic": time.monotonic(),
+                        "error": f"{type(error).__name__}: {error}",
+                    }
+                log.write(json.dumps(row) + "\n")
 
     threading.Thread(target=sampler, daemon=True).start()
     print(json.dumps(agent.handle({"op": "status"})), flush=True)
@@ -151,6 +183,7 @@ def main() -> None:
     finally:
         stop.set()
         execution.stop_rpc_client()
+        sampling.rpc.stop()
 
 
 if __name__ == "__main__":

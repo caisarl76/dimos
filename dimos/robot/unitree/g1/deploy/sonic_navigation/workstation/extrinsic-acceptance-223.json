@@ -1,5 +1,6 @@
 {
   "accepted": true,
+  "host": "223",
   "date": "2026-10-15",
   "decided_by": "operator (user decision in session, 2026-10-15)",
   "mount": "g1_tf_publisher.torso_to_mid360",

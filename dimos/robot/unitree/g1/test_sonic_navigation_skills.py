@@ -97,3 +97,19 @@ def test_navigation_status_includes_the_peer_planner(skills) -> None:
     assert "active" in status and "following_path" in status
     module._peer = SimpleNamespace(get_navigation_peer_status=lambda: 1 / 0)
     assert "peer status unavailable" in module.navigation_status()
+
+
+def test_navigation_status_asks_again_while_the_peer_is_busy(skills, monkeypatch) -> None:
+    module, _ = skills
+    monkeypatch.setattr("dimos.robot.unitree.g1.sonic_navigation_skills.BUSY_RETRY_SECONDS", 0.0)
+    replies = iter(
+        [{"state": None, "fault": "control_busy"}, {"state": "following_path", "fault": None}]
+    )
+    module._peer = SimpleNamespace(get_navigation_peer_status=lambda: next(replies))
+    status = module.navigation_status()
+    assert "following_path" in status and "control_busy" not in status
+    busy = {"state": None, "fault": "control_busy"}
+    module._peer = SimpleNamespace(get_navigation_peer_status=lambda: busy)
+    status = module.navigation_status()
+    # The busy reply must not read as a planner fault: an LLM stops the robot on it.
+    assert "planner busy" in status and "control_busy" not in status, status

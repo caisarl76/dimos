@@ -487,6 +487,43 @@ def test_two_seconds_of_source_outage_closes_navigation() -> None:
     assert packets[-1].startswith(b"command")
 
 
+def frozen(now: float, ready: bool = True) -> NavigationInput:
+    """Readiness proof from the peer with the velocity source still frozen at sample 2."""
+    return NavigationInput(sample(2).twist, 2, 10.35, now + 0.35 if ready else now, ready, None)
+
+
+def test_a_long_idle_end_keeps_the_request_open_and_standing() -> None:
+    packets: list[bytes] = []
+    session = SonicNavigationSession(send=packets.append, idle_end=60.0)
+    arm(session, packets)
+    session.receive(sample(2), now=10)
+    for now in (10.35, 20.35, 40.35, 70.30):
+        session.receive(frozen(now), now=now)
+        session.tick(state(now), subscriptions_ready=True, now=now)
+        assert session.status.phase == NavigationPhase.ACTIVE
+        assert motion(packets[-1])[1:4] == (0.0, 0.0, 0.0)  # standing, not walking
+    session.receive(frozen(70.40), now=70.40)
+    session.tick(state(70.40), subscriptions_ready=True, now=70.40)
+    assert session.status.phase == NavigationPhase.STOPPING
+    assert session.status.fault is None  # an idle end, not a fault
+
+
+def test_a_readiness_lapse_during_a_long_idle_still_fails_after_two_seconds() -> None:
+    packets: list[bytes] = []
+    session = SonicNavigationSession(send=packets.append, idle_end=60.0)
+    arm(session, packets)
+    session.receive(sample(2), now=10)
+    for now in (10.35, 20.0, 30.0):
+        session.receive(frozen(now), now=now)
+        session.tick(state(now), subscriptions_ready=True, now=now)
+    # Readiness proof stops at 30.35; the request survives a short gap ...
+    session.tick(state(32.30), subscriptions_ready=True, now=32.30)
+    assert session.status.phase == NavigationPhase.ACTIVE
+    # ... and fails 2 s after the lapse, however long the idle end is.
+    session.tick(state(32.40), subscriptions_ready=True, now=32.40)
+    assert session.status.fault == "readiness_expired"
+
+
 def test_heartbeats_hold_motion_despite_measured_yaw_noise() -> None:
     packets: list[bytes] = []
     session = SonicNavigationSession(send=packets.append)
@@ -501,3 +538,32 @@ def test_heartbeats_hold_motion_despite_measured_yaw_noise() -> None:
         )
         session.tick(feedback, subscriptions_ready=True, now=now)
         assert packets[-1][1287:1323] == held
+
+
+def test_readiness_loss_with_fresh_velocity_fails_in_two_seconds_on_a_long_idle_end() -> None:
+    # Review of PR #36: with a long allowance the agentic graph stayed active through a
+    # readiness loss and walked again when readiness returned, without a new begin.
+    packets: list[bytes] = []
+    session = SonicNavigationSession(send=packets.append, idle_end=60.0)
+    arm(session, packets)
+    session.receive(sample(2), now=10)
+    session.tick(state(10), subscriptions_ready=True, now=10)
+    lapsed_at = 0  # packets from here on are sent after readiness lapsed at 10.35
+    seq, now = 3, 10.1
+    while now < 12.45:  # fresh velocity commands, readiness unproven (a stale input)
+        session.receive(
+            NavigationInput(sample(seq).twist, seq, now + 0.35, now, False, "stale:lidar"),
+            now=now,
+        )
+        if now >= 10.35 and not lapsed_at:
+            lapsed_at = len(packets)
+        session.tick(state(now), subscriptions_ready=True, now=now)
+        if now < 12.30:
+            assert session.status.phase == NavigationPhase.ACTIVE
+        seq, now = seq + 1, round(now + 0.1, 2)
+    assert session.status.fault == "readiness_expired"  # 2 s after readiness lapsed at 10.35
+    session.receive(sample(seq, now=now), now=now)  # readiness and velocity return
+    session.tick(state(now), subscriptions_ready=True, now=now)
+    assert session.status.phase != NavigationPhase.ACTIVE
+    walking = [p for p in packets[lapsed_at:] if p.startswith(b"planner") and any(motion(p)[1:4])]
+    assert walking == [], "no walking command after the readiness lapse"

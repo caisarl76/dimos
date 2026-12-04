@@ -32,16 +32,26 @@ import tarfile
 import tempfile
 from typing import Any
 
+from dimos.robot.unitree.g1.g1_tf_publisher import torso_to_mid360
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[6]
 INPUTS = HERE / "inputs"
 PORT_DIR = "gear_sonic_deploy/src/g1/g1_deploy_onnx_ref"
-SHARED_CONTROLLERS = {
-    "/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/target/release/g1_deploy_onnx_ref": "bc0b17c45d06e458b847c217ec62c9e1bbb8d7db66f6688750beceb5c773a3b5",
-    "/home/unitree/dimos-sonic-guard-pc2-223-20261014/gear_sonic_deploy/target/release/g1_deploy_onnx_ref": "9c6ee5fbde7fc62121a35d62450919dc87125e727ec243afd179415d4b73cdfa",
-}
+ENGINES = (
+    "policy/sonic_v1_1/encoder_model_encoder.trt",
+    "policy/sonic_v1_1/policy_model_decoder.trt",
+)
+BASE_IMAGE = "dimos-g1-sonic-navigation-base:20261201"
 DIMOS_PATHS = ["pyproject.toml", "uv.lock", "README.md", "LICENSE", "dimos"]
-PACKAGE_FILES = ["Dockerfile", "provision.sh", "launch.sh", "stop.sh"]
+PACKAGE_FILES = [
+    "Dockerfile",
+    "Dockerfile.base",
+    "provision.sh",
+    "launch.sh",
+    "stop.sh",
+    "snapshot_environments.py",
+]
 
 
 def sha(path: Path) -> str:
@@ -70,6 +80,68 @@ def sums(rows: dict[str, str]) -> str:
     return "".join(f"{digest}  {name}\n" for name, digest in sorted(rows.items()))
 
 
+def load_hosts() -> dict[str, dict[str, Any]]:
+    hosts: dict[str, dict[str, Any]] = json.loads((HERE / "hosts.json").read_text())
+    return {key: {**profile, "id": key} for key, profile in hosts.items()}
+
+
+def nominal_mount() -> list[float]:
+    """The torso-to-MID360 transform the workstation peer always uses, as xyz + xyzw."""
+    mount = torso_to_mid360()
+    t, q = mount.translation, mount.rotation
+    return [t.x, t.y, t.z, q.x, q.y, q.z, q.w]
+
+
+def is_nominal_mount(given: Any) -> bool:
+    """Seven finite numbers, each within 1e-9 of the nominal mount (NaN compares false)."""
+    nominal = nominal_mount()
+    return (
+        isinstance(given, list)
+        and len(given) == len(nominal)
+        and all(
+            isinstance(a, int | float) and abs(a - b) <= 1e-9
+            for a, b in zip(given, nominal, strict=True)
+        )
+    )
+
+
+def render_host(profile: dict[str, Any], out: Path) -> None:
+    """Write the host-specific files into `out`; `out/package/config` must exist."""
+    given = profile["torso_to_sensor"]
+    if given is not None and not is_nominal_mount(given):
+        raise ValueError(f"torso_to_sensor {given} is not the nominal mount {nominal_mount()}")
+    overrides: dict[str, str] = profile["model_overrides"]
+    if not set(overrides) <= set(ENGINES):
+        raise ValueError(
+            f"model_overrides outside ENGINES: {sorted(set(overrides) - set(ENGINES))}"
+        )
+
+    ip = profile["ip"]
+    hands = "enabled" if profile["dex3_hands"] else "disabled"
+    (out / "host.env").write_text(
+        f"PC2_HOST_ID={profile['id']}\nPC2_HOST_IP={ip}\nGUARD_STAGE={profile['guard_stage']}\n"
+        f"DEX3_HANDS={hands}\nBASE_IMAGE={BASE_IMAGE}\n"
+    )
+    (out / "shared-controllers.sha256").write_text(sums(profile["shared_controllers"]))
+    baseline = json.loads((HERE / profile["native_baseline"]).read_text())["sha256"]
+    (out / "native-baseline.sha256").write_text(sums(baseline))
+    assets = json.loads((INPUTS / "assets-manifest.json").read_text())
+    models = {k: v["sha256"] for k, v in assets.items()} | overrides
+    (out / "models.sha256").write_text(sums(models))
+
+    config = out / "package/config"
+    for name in ("pc2-graph.json", "pc2-graph-agentic.json"):
+        text = (config / name).read_text()
+        text = text.replace("192.168.0.223", ip)
+        text = text.replace("tcp://192.168.0.62:17103", profile["peer_endpoint"])
+        text = text.replace("pc2-223", f"pc2-{profile['id']}")
+        (config / name).write_text(text)
+    probe = json.loads((config / "probe.json").read_text())
+    probe["torso_to_sensor"] = given
+    probe["dex3_hands"] = profile["dex3_hands"]
+    (config / "probe.json").write_text(json.dumps(probe, indent=2) + "\n")
+
+
 def deterministic_tar(root: Path, names: list[str], destination: Path) -> None:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.PAX_FORMAT) as archive:
@@ -81,23 +153,40 @@ def deterministic_tar(root: Path, names: list[str], destination: Path) -> None:
     destination.write_bytes(buffer.getvalue())
 
 
+def claim_output(output: Path) -> Path:
+    """Create the payload folder `output`; return its manifest path beside it.
+
+    Refuses when either exists: two payloads in one folder would share one manifest,
+    and the second assembly would replace the first robot's provenance record.
+    """
+    manifest = output.parent / "manifest.json"
+    for path in (output, manifest):
+        if path.exists():
+            raise SystemExit(f"Refusing to overwrite {path}")
+    output.mkdir(parents=True)
+    return manifest
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=ROOT / "build/sonic-navigation-pc2/payload")
+    hosts = load_hosts()
+    parser.add_argument("--host", required=True, choices=sorted(hosts))
+    parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--compare-tree", type=Path, default=ROOT / "build/sonic-navigation-pc2/navigation"
     )
     args = parser.parse_args()
+    profile = hosts[args.host]
+    if args.output is None:
+        args.output = ROOT / f"build/sonic-navigation-pc2/{args.host}/payload"
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.run(
         ["git", "diff", "--quiet", "HEAD", "--", *DIMOS_PATHS], cwd=ROOT
     ).returncode
     if dirty:
         raise SystemExit("DimOS source differs from HEAD; commit before assembling")
-    if args.output.exists():
-        raise SystemExit(f"Refusing to overwrite {args.output}")
     out = args.output
-    (out / "package/config").mkdir(parents=True)
+    manifest_path = claim_output(out)
 
     baseline = json.loads((INPUTS / "native-baseline.json").read_text())["sha256"]
     final = json.loads((INPUTS / "native-source-final.json").read_text())
@@ -122,10 +211,7 @@ def main() -> None:
         deterministic_tar(tree, list(native), out / "native-source.tar")
 
     (out / "native-source.sha256").write_text(sums(native))
-    (out / "native-baseline.sha256").write_text(sums(baseline))
     assets = json.loads((INPUTS / "assets-manifest.json").read_text())
-    (out / "models.sha256").write_text(sums({k: v["sha256"] for k, v in assets.items()}))
-    (out / "shared-controllers.sha256").write_text(sums(SHARED_CONTROLLERS))
     shutil.copy(ROOT / "dimos/robot/unitree/g1/test_data/sonic_planner_lease_cases.json", out)
     with (out / "dimos-source.tar").open("wb") as stream:
         subprocess.run(
@@ -138,13 +224,15 @@ def main() -> None:
             target = out / "package" / path.relative_to(HERE / "package")
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, target)
-    for name in ("readiness_probe.py", "walk_agent.py", "operator_start.py"):
+    render_host(profile, out)
+    for name in ("readiness_probe.py", "walk_agent.py", "operator_start.py", "extrinsic_check.py"):
         shutil.copy2(HERE.parent / "pc2_tools" / name, out / "package")
 
     files = {str(p.relative_to(out)): sha(p) for p in sorted(out.rglob("*")) if p.is_file()}
     (out / "manifest.sha256").write_text(sums(files))
     manifest: dict[str, Any] = {
-        "target": "pc2 unitree@192.168.0.223, /home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013",
+        "host": args.host,
+        "target": f"pc2 unitree@{profile['ip']}, /home/unitree/dimos-navigation-verify-20261009/sonic-navigation-20261013",
         "dimos_source_commit": commit,
         "native": {
             "baseline": "pc2 /home/unitree/GR00T-WholeBodyControl a9d20b2 + local changes (71 files)",
@@ -155,16 +243,14 @@ def main() -> None:
             "expected_tests": "all pass except FK.TestFKAndGlobalVelocities (fixture absent)",
         },
         "models": {"files": len(assets), "source": "pc2's own original install, hash-verified"},
-        "shared_controllers_unchanged": SHARED_CONTROLLERS,
-        "base_image": {
-            "tag": "dimos-g1-navigation-verify:20261012-pointlio",
-            "id": "sha256:01980cefa285106c334c71d9dafb8db6b8ff24ded4d6539f6d91baaab56178b0",
-        },
+        "shared_controllers_unchanged": profile["shared_controllers"],
+        "base_image": {"tag": BASE_IMAGE, "id": "recorded on pc2 in provision/base-image.id"},
         "image": "dimos-g1-sonic-navigation:20261013",
         "payload_sha256": files,
         "inputs_sha256": {p.name: sha(p) for p in sorted(INPUTS.iterdir()) if p.is_file()},
     }
-    (HERE / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    with manifest_path.open("x") as stream:  # exclusive: another assembly may have written it
+        stream.write(json.dumps(manifest, indent=2) + "\n")
     print(
         json.dumps(
             {

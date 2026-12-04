@@ -77,6 +77,9 @@ class GlobalConfig(BaseSettings):
     zenoh_connect_timeout: float = Field(default=1.0, ge=0, le=86400)
     # Off: share a zenoh bus with a stack that already owns the Coordinator name.
     serve_coordinator_rpc: bool = True
+    # Fixed module RPC prefix for a private bus with one run, so an outside client can
+    # address modules without the Coordinator. Empty: a fresh prefix per run.
+    module_rpc_namespace: str = ""
     # Isolates this run's zenoh streams under dimos-domains/<name>/; a hosted run pins its run id.
     zenoh_domain: str = Field(default="", pattern=r"^[A-Za-z0-9_.-]*$")
     viewer: ViewerBackend = "rerun"

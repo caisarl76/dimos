@@ -31,7 +31,7 @@ and the operator's own observation.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass
 from datetime import date
 import hashlib
@@ -41,6 +41,7 @@ import os
 from pathlib import Path
 import queue
 import readline  # noqa: F401  # line editing for the operator's input() answers
+import shlex
 import subprocess
 import sys
 import threading
@@ -50,18 +51,28 @@ from typing import Any
 import numpy as np
 from scipy.spatial import cKDTree
 
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
+    is_nominal_mount,
+    load_hosts,
+    nominal_mount,
+)
 from dimos.robot.unitree.g1.sonic_navigation_link import SonicNavigationLink
 
 HERE = Path(__file__).resolve().parent
-PC2 = "pc2"
 CONTAINER = "dimos-g1-sonic-navigation-graph-20261013"
 AGENT = "/opt/sonic-navigation/package/walk_agent.py"
-ENDPOINTS = {
-    "router": "tcp/127.0.0.1:17211",
-    "link_bind": "tcp://192.168.0.62:17103",
-    "cloud": "tcp://192.168.0.223:17101",
-    "state": "tcp://192.168.0.223:17102",
-}
+
+
+def endpoints(pc2: str) -> dict[str, str]:
+    host = load_hosts()[pc2]
+    return {
+        "router": "tcp/127.0.0.1:17211",
+        "link_bind": host["peer_endpoint"],
+        "cloud": f"tcp://{host['ip']}:17101",
+        "state": f"tcp://{host['ip']}:17102",
+    }
+
+
 MOUNT = "g1_tf_publisher.torso_to_mid360"  # what the peer host configures
 MIN_MOTION = 0.02  # m or rad: below this the robot "stayed in place"
 IDLE_POSITION_M = 0.02  # operator decision 2026-10-15: a one-time stance settle is IDLE
@@ -146,6 +157,10 @@ CASES = {
     "goal_teleop_cancel": Case(
         "goal", seconds=20.0, requires=("goal_1m",), distance=2.0, event="teleop"
     ),
+    # The operator opens a session and holds it; the LLM agent's walk_to sends the goals
+    # (its skills cannot begin one). distance is the agent's forward reach, for the
+    # clearance question only.
+    "agent_session": Case("goal", requires=("goal_1m",), distance=3.0, event="agent"),
 }
 # Base centre to the nearest box cell, about the G1 shoulder half-width (operator
 # decision 2026-10-21; session 6 passed a box at 0.247 m without contact).
@@ -193,13 +208,15 @@ def blocked(name: str, results: list[dict[str, Any]]) -> str | None:
     return f"requires {', '.join(missing)}" if missing else None
 
 
-def prior_passed(sessions: list[Path], token: str) -> list[dict[str, Any]]:
+def prior_passed(sessions: list[Path], token: str, pc2: str) -> list[dict[str, Any]]:
     """Passed cases of earlier sessions under the same operator token (same day)."""
     cases = []
     for session in sessions:
         result = json.loads((session / "results.json").read_text())
         if result["operator_ready"] != token:
             raise SystemExit(f"{session} was run under {result['operator_ready']}, not {token}")
+        if result.get("pc2") != pc2:
+            raise SystemExit(f"{session} was run for pc2 {result.get('pc2')!r}, not {pc2!r}")
         cases += [{**c, "session": session.name} for c in result["cases"] if c["passed"]]
     return cases
 
@@ -261,14 +278,23 @@ def goal_admissible(
     return None
 
 
+def jsonl_rows(path: Path) -> Iterator[dict[str, Any]]:
+    """Complete rows of a JSON-lines file another process is still appending to.
+
+    The peer writes peer-telemetry.jsonl while the harness reads it; a last line
+    without its newline is half written and is skipped (it was a JSONDecodeError).
+    """
+    with path.open() as stream:
+        for line in stream:
+            if line.endswith("\n"):
+                yield json.loads(line)
+
+
 def planned_since(telemetry: Path, since: float) -> bool:
     """Whether the peer published a non-empty path after `since` (peer monotonic)."""
-    with telemetry.open() as stream:
-        for line in stream:
-            row = json.loads(line)
-            if row.get("path_poses") and row["peer_monotonic"] > since:
-                return True
-    return False
+    return any(
+        row.get("path_poses") and row["peer_monotonic"] > since for row in jsonl_rows(telemetry)
+    )
 
 
 def unknown_by_bearing(
@@ -382,6 +408,21 @@ def motion_case_ok(case: Case, native: dict[str, Any], moved: dict[str, float] |
     )
 
 
+def closed_itself(
+    rows: list[dict[str, Any]], begun: float | None, ended: float | None
+) -> float | None:
+    """Seconds from begin until the request left rearming/active before the operator's end.
+
+    begun and ended are the walk agent's (pc2) clock, like the sampled rows.
+    """
+    if begun is None or ended is None:
+        return None
+    for row in rows:
+        if begun < row["monotonic"] < ended and row.get("phase") not in ("rearming", "active"):
+            return float(row["monotonic"]) - begun
+    return None
+
+
 def native_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     present = [r for r in rows if r["feedback"]]
     sequences = [r["applied_sequence"] for r in present]
@@ -463,12 +504,12 @@ class JsonLines:
                 self.process.kill()
 
 
-def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any]) -> None:
+def observe_link(path: Path, stop: threading.Event, latest: dict[str, Any], pc2: str) -> None:
     """Read-only status client on the peer's link: readiness, faults and settling."""
     with path.open("a", buffering=1) as log:
         while not stop.wait(0.2):
             try:
-                with SonicNavigationLink(ENDPOINTS["link_bind"]) as link:
+                with SonicNavigationLink(endpoints(pc2)["link_bind"]) as link:
                     while not stop.wait(0.1):
                         result, t0, t1 = link.control("status", None)
                         snapshot = result["readiness"]
@@ -495,33 +536,57 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def peer_command(out: Path) -> list[str]:
-    endpoints = (f"--{k.replace('_', '-')}={v}" for k, v in ENDPOINTS.items())
+def peer_command(out: Path, pc2: str) -> list[str]:
+    flags = (f"--{k.replace('_', '-')}={v}" for k, v in endpoints(pc2).items())
     script = HERE / "peer_host.py"
-    return [sys.executable, "-u", str(script), "--output", str(out), *endpoints]
+    return [sys.executable, "-u", str(script), "--output", str(out), *flags]
 
 
-def agent_command(out: Path) -> list[str]:
+def agent_command(out: Path, pc2: str) -> list[str]:
+    """ssh to the pc2's alias; the remote side checks its own IP before it attaches.
+
+    Both robots use the same container name and the agent's first reply has no host
+    identity, so an alias that reaches the other robot must stop before docker exec.
+    """
+    host = load_hosts()[pc2]
     log = f"/verification/walk-{out.name}.jsonl"
-    return ["ssh", "-o", "BatchMode=yes", PC2, "docker", "exec", "-i", CONTAINER, "python", AGENT,
-            "--log", log]  # fmt: skip
+    remote = (
+        f'case " $(hostname -I) " in *" {host["ip"]} "*) '
+        f"exec {shlex.join(['docker', 'exec', '-i', CONTAINER, 'python', AGENT, '--log', log])} ;; "
+        f'*) echo "ssh {host["ssh"]} reached $(hostname -I), not {host["ip"]}" >&2; exit 97 ;; esac'
+    )
+    return ["ssh", "-o", "BatchMode=yes", host["ssh"], remote]
+
+
+def check_acceptance(acceptance: dict[str, Any], pc2: str) -> None:
+    """Refuse an acceptance that is not for this pc2 and the transform the peer uses."""
+    given = acceptance.get("torso_to_sensor_xyz_xyzw")
+    if acceptance.get("accepted") is not True or acceptance.get("mount") != MOUNT:
+        raise SystemExit(f"the operator has not accepted the mount the peer uses ({MOUNT})")
+    if acceptance.get("host") != pc2:
+        raise SystemExit(f"acceptance host {acceptance.get('host')!r} is not pc2 {pc2!r}")
+    if not is_nominal_mount(given):
+        raise SystemExit(f"acceptance transform {given} is not the nominal mount {nominal_mount()}")
 
 
 def run_session(args: Any) -> None:
     check_token(args.operator_ready)
+    pc2 = args.pc2
+    if not args.extrinsic_acceptance.exists():
+        raise SystemExit(f"no extrinsic acceptance for pc2 {pc2}: {args.extrinsic_acceptance}")
     acceptance = json.loads(args.extrinsic_acceptance.read_text())
-    if acceptance.get("accepted") is not True or acceptance.get("mount") != MOUNT:
-        raise SystemExit(f"the operator has not accepted the mount the peer uses ({MOUNT})")
-    prior = prior_passed(args.prior_session, args.operator_ready)
+    check_acceptance(acceptance, pc2)
+    prior = prior_passed(args.prior_session, args.operator_ready, pc2)
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
     root = HERE.parents[6]
     results: dict[str, Any] = {
         "operator_ready": args.operator_ready,
+        "pc2": pc2,
         "ignore_rear_occupancy": args.ignore_rear_occupancy,
         "extrinsic_acceptance": acceptance,
         "prior_passed": [{"session": c["session"], "name": c["name"]} for c in prior],
-        "endpoints": ENDPOINTS,
+        "endpoints": endpoints(pc2),
         "cases_offered": {name: asdict(case) for name, case in CASES.items()},
         "harness_sha256": {
             p.name: sha(p)
@@ -543,16 +608,16 @@ def run_session(args: Any) -> None:
     save()
     log = (out / "harness.log").open("a")
     env = {**os.environ, "PYTHONPATH": f"{root}:{HERE}"}
-    peer = JsonLines(peer_command(out), log, env, stdout_log=out / "peer-stdout.log")
+    peer = JsonLines(peer_command(out, pc2), log, env, stdout_log=out / "peer-stdout.log")
     ready = peer.read(120.0)
     assert ready["op"] == "ready", ready
-    agent = JsonLines(agent_command(out), log, stdout_log=out / "agent-stdout.log")
+    agent = JsonLines(agent_command(out, pc2), log, stdout_log=out / "agent-stdout.log")
     results["agent_attach"] = agent.read(30.0)
     save()
     stop = threading.Event()
     link: dict[str, Any] = {}
     threading.Thread(
-        target=observe_link, args=(out / "peer-readiness.jsonl", stop, link), daemon=True
+        target=observe_link, args=(out / "peer-readiness.jsonl", stop, link, pc2), daemon=True
     ).start()
 
     def status() -> dict[str, Any]:
@@ -575,21 +640,17 @@ def run_session(args: Any) -> None:
         )
 
     def odometry(since: float) -> list[dict[str, Any]]:
-        rows = []
-        with (out / "peer-telemetry.jsonl").open() as stream:
-            for line in stream:
-                row = json.loads(line)
-                if "odom" in row and row["peer_monotonic"] > since:
-                    rows.append(row)
-        return rows
+        rows = jsonl_rows(out / "peer-telemetry.jsonl")
+        return [row for row in rows if "odom" in row and row["peer_monotonic"] > since]
 
     def latest_odom() -> list[float]:
         """Newest odometry row, read from the end of the telemetry file."""
         with (out / "peer-telemetry.jsonl").open("rb") as stream:
             stream.seek(0, os.SEEK_END)
             stream.seek(max(0, stream.tell() - 65536))
-            lines = stream.read().decode(errors="replace").splitlines()
-        for line in reversed(lines[1:]):
+            lines = stream.read().decode(errors="replace").split("\n")
+        # The first piece can start mid-row (the seek); the last is "" or still being written.
+        for line in reversed(lines[1:-1]):
             row = json.loads(line)
             if "odom" in row:
                 return row["odom"]  # type: ignore[no-any-return]
@@ -669,6 +730,8 @@ def run_session(args: Any) -> None:
             "placed": f"Apart from the box, is the area {case.distance:.0f} m ahead clear?",
             "drop": f"Is the area {case.distance:.0f} m ahead clear, with a box in hand to "
             "place about 1 m ahead of the robot when prompted?",
+            "agent": f"Is the area {case.distance:.0f} m ahead and 2 m to each side clear "
+            "(the agent's reach)?",
         }.get(
             case.event,
             f"Is the area {case.distance:.0f} m ahead, {math.degrees(case.bearing):.0f} deg "
@@ -714,12 +777,23 @@ def run_session(args: Any) -> None:
         time.sleep(1.0)
         x, y, h, _ = latest_odom()
         goal, goal_yaw = goal_pose(x, y, h, case.bearing, distance=case.distance)
-        record["goal_xy"], record["start_xy"] = list(goal), [x, y]
+        record["start_xy"] = [x, y]
+        if case.event != "agent":  # the agent's goals are its own; distance is clearance only
+            record["goal_xy"] = list(goal)
         # A* commands reach cmd_vel only once teleop stops (MovementManager cooldown).
         peer.call("tele_stop")
         # The peer may publish its plan before the goal's reply is back from pc2.
         sent = time.monotonic()
-        record["goal"] = agent.call("goal", x=goal[0], y=goal[1], yaw=goal_yaw)
+        if case.event == "agent":
+            # No harness goal and no teleop message (teleop cancels goals) while held.
+            # Nothing else goes over the walk-agent channel while the request is held, so
+            # the operator's end never waits behind a status poll (one command at a time).
+            record["goal"] = {}
+            input("Session open: send the agent's request now. Press Enter to end it. ")
+            record["cancel"] = agent.call("end")
+            record["held_s"] = time.monotonic() - sent
+        else:
+            record["goal"] = agent.call("goal", x=goal[0], y=goal[1], yaw=goal_yaw)
         reached, events, goal_started = None, {}, time.monotonic()
         drop_pose: list[float] = []
         while record["goal"].get("result") is True:
@@ -762,19 +836,26 @@ def run_session(args: Any) -> None:
                     break
             time.sleep(0.05)
         record["reached_s"], record["events"] = reached, events
-        record["cancel"] = agent.call("end")
+        if "cancel" not in record:  # agent_session ended at the operator's Enter
+            record["cancel"] = agent.call("end")
         tele(0.0, 0.0)
         record["settle_s"] = settled()
         record["handback_s"] = wait(lambda: status()["navigation"]["pose_ready"], 6.0)
-        record["native"] = native_summary(agent.call("since", monotonic=mark)["rows"])
+        native_rows = agent.call("since", monotonic=mark)["rows"]
+        record["native"] = native_summary(native_rows)
         end = latest_odom()
-        record["final_error_m"] = math.dist(end[:2], goal)
-        unit = ((goal[0] - x) / case.distance, (goal[1] - y) / case.distance)
-        rows = odometry(started)
-        record["max_cross_track_m"] = max(
-            (abs(unit[0] * (r["odom"][1] - y) - unit[1] * (r["odom"][0] - x)) for r in rows),
-            default=0.0,
-        )
+        if case.event == "agent":
+            record["closed_itself_s"] = closed_itself(
+                native_rows, record["begin"].get("monotonic"), record["cancel"].get("monotonic")
+            )
+        else:
+            record["final_error_m"] = math.dist(end[:2], goal)
+            unit = ((goal[0] - x) / case.distance, (goal[1] - y) / case.distance)
+            rows = odometry(started)
+            record["max_cross_track_m"] = max(
+                (abs(unit[0] * (r["odom"][1] - y) - unit[1] * (r["odom"][0] - x)) for r in rows),
+                default=0.0,
+            )
         sound = not record["native"]["latched"] and record["settle_s"] is not None
         if case.event in ("placed", "drop"):
             # The box measured in a map from before the crane trail covers the path:
@@ -809,6 +890,10 @@ def run_session(args: Any) -> None:
             record["moved_after_teleop_m"] = drift
             ok = "teleop_off" in events and reached is None and drift < 0.05
             question = "Did the robot turn under teleop, then stand still (goal cancelled)?"
+        elif case.event == "agent":
+            record["moved_m"] = math.dist(end[:2], (x, y))
+            ok = record["native"]["walked"]  # an agent goal was accepted and walked
+            question = "Did the robot do only what the agent was asked, and stand at the end?"
         else:
             ok = reached is not None
             question = "Did the robot walk to the goal and stop there?"
@@ -1075,8 +1160,12 @@ def run_session(args: Any) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--operator-ready", required=True, help="operator-ready-YYYYMMDD (today)")
+    parser.add_argument("--pc2", choices=sorted(load_hosts()), default="223")
     parser.add_argument(
-        "--extrinsic-acceptance", type=Path, default=HERE / "extrinsic-acceptance.json"
+        "--extrinsic-acceptance",
+        type=Path,
+        default=None,
+        help="default: extrinsic-acceptance-<pc2>.json beside this script",
     )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
@@ -1091,7 +1180,10 @@ def main() -> None:
         action="store_true",
         help="goal_1m: ignore occupied cells behind the robot within 0.5 m (support crane)",
     )
-    run_session(parser.parse_args())
+    args = parser.parse_args()
+    if args.extrinsic_acceptance is None:
+        args.extrinsic_acceptance = HERE / f"extrinsic-acceptance-{args.pc2}.json"
+    run_session(args)
 
 
 if __name__ == "__main__":

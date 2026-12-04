@@ -24,7 +24,7 @@ always written; the exit status is nonzero when any blocking check fails.
 from __future__ import annotations
 
 import argparse
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 import json
 import math
@@ -38,6 +38,23 @@ from dimos.robot.unitree.g1.sonic_navigation_sensor_module import WAIST_RELAY_PE
 BUDGETS = {"lidar_raw": 0.350, "imu_raw": 0.200, "lowstate": 0.200}
 SONIC_PROCESS = "g1_deploy_onnx_ref"
 GPU_DEVFREQ = "class/devfreq/17000000.gpu"
+READER_TOPICS = {
+    "lidar_raw": "rt/utlidar/cloud_livox_mid360",
+    "imu_raw": "rt/utlidar/imu_livox_mid360",
+    "lowstate": "rt/lowstate",
+    "lowcmd": "rt/lowcmd",
+}
+HAND_TOPICS = {
+    "hand_cmd_left": "rt/dex3/left/cmd",
+    "hand_cmd_right": "rt/dex3/right/cmd",
+    "hand_state_left": "rt/dex3/left/state",
+    "hand_state_right": "rt/dex3/right/state",
+}
+
+
+def probe_topics(config: dict[str, Any]) -> list[str]:
+    """Every DDS topic the probe reads; observe_dds builds its readers from the same tables."""
+    return [*READER_TOPICS.values(), *(HAND_TOPICS.values() if config.get("dex3_hands") else ())]
 
 
 def source_stall(rows: list[tuple[float, float]]) -> float:
@@ -172,6 +189,17 @@ def verdict(report: dict[str, Any]) -> list[str]:
         issues.append("lowstate_unready")
     if report["lowcmd_traffic_samples"]:
         issues.append("active_motor_commands")
+    if report.get("dex3_hands"):
+        if "hand_cmd_traffic_samples" not in report or "hand_state" not in report:
+            issues.append("hand_evidence_missing")
+        else:
+            if report["hand_cmd_traffic_samples"]:
+                issues.append("active_hand_commands")
+            issues += [
+                f"hand_state_unready:{side}"
+                for side in ("left", "right")
+                if not report["hand_state"].get(side)
+            ]
     if report["conversion_errors"]:
         issues.append("sensor_conversion_errors")
     if not report["extrinsic_commissioned"]:
@@ -199,9 +227,11 @@ class DdsObservation:
     lowcmd_traffic_samples: int
     command_writers: list[dict[str, Any]]
     conversion_errors: int
+    hand_cmd_traffic_samples: int = 0
+    hand_state: dict[str, int] = field(default_factory=lambda: {"left": 0, "right": 0})
 
 
-def observe_dds(interface: str, domain: int, seconds: float) -> DdsObservation:
+def observe_dds(interface: str, domain: int, seconds: float, hands: bool = False) -> DdsObservation:
     """Readers only. Lazy imports: these packages exist in the pc2 task image."""
     from cyclonedds.builtin import (  # type: ignore[import-not-found]
         BuiltinDataReader,
@@ -218,6 +248,8 @@ def observe_dds(interface: str, domain: int, seconds: float) -> DdsObservation:
         PointCloud2_,  # type: ignore[import-not-found]
     )
     from unitree_sdk2py.idl.unitree_hg.msg.dds_ import (  # type: ignore[import-not-found]
+        HandCmd_,
+        HandState_,
         LowCmd_,
         LowState_,
     )
@@ -236,15 +268,32 @@ def observe_dds(interface: str, domain: int, seconds: float) -> DdsObservation:
     qos = Qos(
         Policy.Reliability.BestEffort, Policy.Durability.Volatile, Policy.History.KeepLast(256)
     )
-    readers = {
-        name: DataReader(participant, Topic(participant, topic, kind), qos=qos)
-        for name, topic, kind in (
-            ("lidar_raw", "rt/utlidar/cloud_livox_mid360", PointCloud2_),
-            ("imu_raw", "rt/utlidar/imu_livox_mid360", Imu_),
-            ("lowstate", "rt/lowstate", LowState_),
-            ("lowcmd", "rt/lowcmd", LowCmd_),
-        )
+    kinds = {
+        "lidar_raw": PointCloud2_,
+        "imu_raw": Imu_,
+        "lowstate": LowState_,
+        "lowcmd": LowCmd_,
+        "hand_cmd_left": HandCmd_,
+        "hand_cmd_right": HandCmd_,
+        "hand_state_left": HandState_,
+        "hand_state_right": HandState_,
     }
+    topics = {**READER_TOPICS, **(HAND_TOPICS if hands else {})}
+    # Only the three measured streams need every sample. The command and hand topics need
+    # "any sample at all", and Python deserialization of ~800 Hz hand state starved the loop
+    # on 222 (0.3 s passes), so those readers keep and take one sample per pass.
+    latest = Qos(
+        Policy.Reliability.BestEffort, Policy.Durability.Volatile, Policy.History.KeepLast(1)
+    )
+    readers = {
+        name: DataReader(
+            participant,
+            Topic(participant, topic, kinds[name]),
+            qos=qos if name in BUDGETS else latest,
+        )
+        for name, topic in topics.items()
+    }
+    writer_topics = {"rt/lowcmd", "rt/arm_sdk"} | {t for n, t in topics.items() if "_cmd_" in n}
     publications = BuiltinDataReader(participant, BuiltinTopicDcpsPublication)
     observed = DdsObservation({n: [] for n in BUDGETS}, [], 0, [], 0)
     writers: dict[str, dict[str, Any]] = {}
@@ -252,18 +301,24 @@ def observe_dds(interface: str, domain: int, seconds: float) -> DdsObservation:
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         for sample in publications.take(256):
-            if sample.sample_info.valid_data and sample.topic_name in ("rt/lowcmd", "rt/arm_sdk"):
+            if sample.sample_info.valid_data and sample.topic_name in writer_topics:
                 writers[str(sample.key)] = {
                     "topic": sample.topic_name,
                     "participant": str(sample.participant_key),
                 }
         for name, reader in readers.items():
-            for sample in reader.take(256):
+            for sample in reader.take(256 if name in BUDGETS else 1):
                 if not sample.sample_info.valid_data:
                     continue
                 now = time.monotonic()
                 if name == "lowcmd":
                     observed.lowcmd_traffic_samples += 1
+                    continue
+                if name.startswith("hand_cmd_"):
+                    observed.hand_cmd_traffic_samples += 1
+                    continue
+                if name.startswith("hand_state_"):
+                    observed.hand_state[name.removeprefix("hand_state_")] += 1
                     continue
                 try:
                     if name == "lowstate":
@@ -304,7 +359,12 @@ def main() -> None:
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
     started = time.time()
-    dds = observe_dds(config["interface"], config["dds_domain"], args.seconds)
+    dds = observe_dds(
+        config["interface"],
+        config["dds_domain"],
+        args.seconds,
+        hands=bool(config.get("dex3_hands")),
+    )
     ports = set(config["local_ports"].values())
     report: dict[str, Any] = {
         "started_unix": started,
@@ -323,7 +383,11 @@ def main() -> None:
         "conversion_errors": dds.conversion_errors,
         "extrinsic_commissioned": config.get("torso_to_sensor") is not None,
         "host_load": host_load(args.proc, args.sysfs),
+        "dex3_hands": bool(config.get("dex3_hands", False)),
     }
+    if report["dex3_hands"]:
+        report["hand_cmd_traffic_samples"] = dds.hand_cmd_traffic_samples
+        report["hand_state"] = dds.hand_state
     report["blocking"] = verdict(report)
     report["ready"] = not report["blocking"]
     args.output.write_text(json.dumps(report, indent=2) + "\n")

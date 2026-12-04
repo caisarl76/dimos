@@ -14,6 +14,11 @@
 #       graph-agentic - the same graph plus the agent navigation skills, served by an MCP
 #                 server on pc2's LAN address (config/pc2-graph-agentic.json) for a
 #                 workstation agent. The skills act only inside a request begun here.
+#       graph and graph-agentic refuse an install whose mount is not accepted
+#       (torso_to_sensor null in package/config/probe.json).
+#   launch.sh --mount-check <robot id> <N>
+#       Passive mount capture N for the named robot (222 or 223), usually with SONIC
+#       standing in planner IDLE. Refuses when the install or this host is another robot.
 set -euo pipefail
 
 verify_root=/home/unitree/dimos-navigation-verify-20261009
@@ -22,8 +27,18 @@ sysfs_root="${SONIC_SYSFS_ROOT:-/sys}"  # overrides exist only for the offline l
 proc_root="${SONIC_PROC_ROOT:-/proc}"
 package="$task/package"
 source_dir="$task/native/gear_sonic_deploy"
-image=dimos-g1-sonic-navigation:20261013
 container=dimos-g1-sonic-navigation-graph-20261013
+source "$package/host.env"
+[[ " $(hostname -I) " == *" $PC2_HOST_IP "* ]] \
+    || { echo "payload is for $PC2_HOST_IP, not this host ($(hostname -I))" >&2; exit 1; }
+[[ "$DEX3_HANDS" == enabled || "$DEX3_HANDS" == disabled ]] \
+    || { echo "host.env: DEX3_HANDS must be enabled or disabled, not '$DEX3_HANDS'" >&2; exit 1; }
+# Run only the image this task provisioned, by ID. The tag dimos-g1-sonic-navigation:20261013
+# is shared by both hosts and every attempt, so it can point at another payload's image.
+image_record="$task/provision/image-inspect.json"
+image=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[0]["Id"])' "$image_record" 2> /dev/null) \
+    || { echo "No provisioned image record: $image_record" >&2; exit 1; }
+[[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Bad image ID in $image_record: $image" >&2; exit 1; }
 
 foreign_controllers() {  # SONIC controllers on this host that are not this task's binary
     local pid ours
@@ -87,12 +102,28 @@ case "${1:-}" in
         check_only ""
         echo 'Passive check complete; nothing was started.'
         ;;
+    --mount-check)
+        (($# == 3)) && [[ "$3" =~ ^[1-9][0-9]*$ ]] \
+            || { echo 'Usage: launch.sh --mount-check <robot id> <N>' >&2; exit 2; }
+        [[ "$2" == "$PC2_HOST_ID" ]] \
+            || { echo "Mount check for robot $2, but this install and host are robot $PC2_HOST_ID ($PC2_HOST_IP)" >&2; exit 1; }
+        verify_package
+        out="$task/checks/extrinsic"
+        [[ ! -e "$out/extrinsic-$3.json" ]] || { echo "Capture $3 exists: $out/extrinsic-$3.json" >&2; exit 1; }
+        mkdir -p "$out"
+        exec docker run --rm --init --network host --user 1000:1000 --cap-drop ALL \
+            --security-opt no-new-privileges --cpus 2 --memory 2g \
+            --mount "type=bind,source=$out,target=/verification" \
+            --env XDG_STATE_HOME=/verification/state --env XDG_CACHE_HOME=/tmp/cache \
+            "$image" python /opt/sonic-navigation/package/extrinsic_check.py \
+            --output "/verification/extrinsic-$3.json" --robot "$PC2_HOST_ID" --image-id "$image"
+        ;;
     --commission)
         (($# == 3)) || { echo 'Usage: launch.sh --commission operator-ready-YYYYMMDD native|start|graph|graph-agentic' >&2; exit 2; }
         [[ "$2" == "operator-ready-$(date +%Y%m%d)" ]] \
             || { echo "Commissioning needs today's token: operator-ready-$(date +%Y%m%d)" >&2; exit 2; }
         ;;
-    *) echo 'Usage: launch.sh --check-only | --commission operator-ready-YYYYMMDD native|start|graph|graph-agentic' >&2; exit 2 ;;
+    *) echo 'Usage: launch.sh --check-only | --mount-check <robot id> <N> | --commission operator-ready-YYYYMMDD native|start|graph|graph-agentic' >&2; exit 2 ;;
 esac
 [[ "$1" == --commission ]] || exit 0
 
@@ -118,9 +149,9 @@ case "$3" in
             --input-type zmq_manager --output-type all
             --zmq-host 127.0.0.1 --zmq-port 5556
             --reference-timeout-ms 200 --guarded-planner
-            --disable-dex3-hands
-            --enable-csv-logs --logs-dir "$logs_dir"
         )
+        [[ "$DEX3_HANDS" == disabled ]] && command+=(--disable-dex3-hands)
+        command+=(--enable-csv-logs --logs-dir "$logs_dir")
         mkdir -p "$logs_dir"
         printf '%q ' "${command[@]}" > "$logs_dir/command.txt"
         echo "Starting real SONIC motor control. Native logs: $logs_dir"
@@ -146,6 +177,13 @@ case "$3" in
         ;;
     graph | graph-agentic)
         verify_package
+        # Navigation commands go through this graph: never from an install whose mount the
+        # operator has not accepted. Only the installed mount; no full readiness probe here,
+        # since the running SONIC controller would block it.
+        # The manifest-checked file is package/config/probe.json inside the payload.
+        python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).get("torso_to_sensor") is None)' \
+            "$package/package/config/probe.json" 2> /dev/null \
+            || { echo 'Refusing: this install has no accepted mount (package/config/probe.json torso_to_sensor). Install the payload assembled after mount acceptance.' >&2; exit 1; }
         # Other controllers subscribe to 127.0.0.1:5556 by default, which the execution
         # owner binds: never start the graph beside a controller this task does not own.
         foreign=$(foreign_controllers)

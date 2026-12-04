@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Provision the SONIC navigation package on pc2 (.223). Run from <task>/package after
+# Provision the SONIC navigation package on pc2 (host-specific payload). Run from <task>/package after
 # copying the assembled payload there. It writes only under the task directory and
 # creates one new image. It starts no controller, container service, DDS writer or
 # robot command, and installs nothing on the host.
@@ -9,13 +9,13 @@ verify_root=/home/unitree/dimos-navigation-verify-20261009
 task="${SONIC_NAV_TASK_ROOT:-$verify_root/sonic-navigation-20261013}"
 package="$task/package"
 original=/home/unitree/GR00T-WholeBodyControl
-other_stage=/home/unitree/dimos-sonic-guard-pc2-223-20261014
 image=dimos-g1-sonic-navigation:20261013
-base_image=dimos-g1-navigation-verify:20261012-pointlio
-base_image_id=sha256:01980cefa285106c334c71d9dafb8db6b8ff24ded4d6539f6d91baaab56178b0
 log="$task/provision"
 
 cd "$package"
+source ./host.env
+[[ " $(hostname -I) " == *" $PC2_HOST_IP "* ]] \
+    || { echo "payload is for $PC2_HOST_IP, not this host ($(hostname -I))" >&2; exit 1; }
 sha256sum --check --quiet manifest.sha256  # every payload file, from assemble.py
 [[ -e "$task/native" || -e "$log" ]] && { echo "Task already provisioned: $task" >&2; exit 1; }
 mkdir -p "$log"
@@ -26,6 +26,13 @@ snapshot() {  # $1: before|after. Fingerprints and shared controllers must not c
     sha256sum --check --quiet "$package/shared-controllers.sha256" > "$log/shared-controllers-$1.log" 2>&1
     ps -eo pid,user,comm,args --sort=pid > "$log/processes-$1.txt"
 }
+if [[ ! -e "$verify_root/environment-before.sha256" ]]; then
+    mkdir -p "$verify_root"
+    # Write to a temporary file and rename only after a complete snapshot: an interrupted
+    # first run must not leave a partial manifest that later checks would accept.
+    python3 snapshot_environments.py > "$verify_root/environment-before.sha256.tmp"
+    mv "$verify_root/environment-before.sha256.tmp" "$verify_root/environment-before.sha256"
+fi
 snapshot before
 
 # Native: the ported source tree, built with pc2's own JetPack toolchain and SDK libraries.
@@ -58,13 +65,21 @@ while read -r digest relative; do
 done < models.sha256
 (cd "$source_dir" && sha256sum --check --quiet "$package/models.sha256")
 
-# Python graph image, on the verified existing base image; build-only host networking.
-[[ "$(docker image inspect --format '{{.Id}}' "$base_image")" == "$base_image_id" ]] \
-    || { echo "Base image $base_image is not $base_image_id" >&2; exit 1; }
+# Python graph image on the small base image (built here when missing); build-only host networking.
+# The base carries the hash of the Dockerfile.base it was built from; a cached base must match.
+base_label=sonic-navigation.dockerfile-base-sha256
+base_sha=$(sha256sum Dockerfile.base | cut -d' ' -f1)
+if ! docker image inspect "$BASE_IMAGE" > /dev/null 2>&1; then
+    docker build --network host --label "$base_label=$base_sha" --tag "$BASE_IMAGE" \
+        --file Dockerfile.base . > "$log/base-build.log" 2>&1
+fi
+[[ "$(docker image inspect --format "{{index .Config.Labels \"$base_label\"}}" "$BASE_IMAGE")" == "$base_sha" ]] \
+    || { echo "$BASE_IMAGE was not built from this Dockerfile.base ($base_sha)" >&2; exit 1; }
+docker image inspect --format '{{.Id}}' "$BASE_IMAGE" > "$log/base-image.id"
 if docker image inspect "$image" > /dev/null 2>&1; then
     echo "Refusing to replace existing image: $image" >&2; exit 1
 fi
-docker build --network host --build-arg "BASE_IMAGE=$base_image" --tag "$image" \
+docker build --network host --build-arg "BASE_IMAGE=$BASE_IMAGE" --tag "$image" \
     --file Dockerfile . > "$log/image-build.log" 2>&1
 docker run --rm --network none --cpus 2 --memory 4g --user 1000:1000 --cap-drop ALL \
     --security-opt no-new-privileges "$image" > "$log/smoke.json"

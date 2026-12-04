@@ -1,0 +1,53 @@
+{
+  "static": true,
+  "pelvis_gyro_rms": 0.018014987990911686,
+  "gravity": {
+    "angle_deg": 0.8824263607670545,
+    "roll_deg": 0.8876205747954915,
+    "pitch_deg": -0.0414741910588392,
+    "pelvis_up_torso": [
+      -0.1181131285189636,
+      0.02429117388127204,
+      0.9927029906990976
+    ],
+    "mid360_up_torso": [
+      -0.11886203361291688,
+      0.008909215305073121,
+      0.9928708087400141
+    ],
+    "samples": {
+      "mid360": 999,
+      "pelvis": 5207
+    }
+  },
+  "floor": {
+    "points": 52864,
+    "found": true,
+    "tilt_deg": 1.581736892380688,
+    "torso_height_m": 0.8297164075273274,
+    "normal_torso": [
+      -0.10417900506631303,
+      0.0005326186492178744,
+      0.994558420215106
+    ],
+    "roll_deg": 1.3710487471836597,
+    "pitch_deg": 0.8053614486851531
+  },
+  "floor_vs_mid360_deg": 0.9733770069163505,
+  "max_tilt_deg": 1.0,
+  "passed": false,
+  "robot": "222",
+  "image_id": "sha256:d1f85e060ae6f5e086615f6dc9d3d20da9bf6d744da39a857c868a41a94f1ee9",
+  "started_unix": 1796278356.3820372,
+  "observation_seconds": 5.0,
+  "mount": "g1_tf_publisher.torso_to_mid360 (URDF mount pitch + upside-down roll)",
+  "clouds": 50,
+  "cloud_points": 1002336,
+  "mid360_accel_norm_g": 1.0035208549575703,
+  "pelvis_accel_norm": 9.80579563407805,
+  "waist_mean_rad": [
+    -0.010605123773680806,
+    0.014492673947133692,
+    0.1425503169463467
+  ]
+}
