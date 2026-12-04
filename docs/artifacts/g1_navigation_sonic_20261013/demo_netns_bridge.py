@@ -20,10 +20,14 @@ namespace (with a route to a real LLM) can reach its router and MCP server.
     inside  (under nsenter --net): demo_netns_bridge.py inside  <dir> <port>...
         <dir>/<port>.sock -> 127.0.0.1:<port> in the namespace
     outside:                       demo_netns_bridge.py outside <dir> <port>...
-        127.0.0.1:<port> here -> <dir>/<port>.sock
+        127.0.0.1:<free port> here -> <dir>/<port>.sock
+
+Every listener is bound before the one stdout line: the bound ports in argument order
+(outside: free ports the OS picked, never a port another run holds). A bind error exits.
 """
 
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 import socket
 import sys
@@ -34,9 +38,8 @@ def pump(src: socket.socket, dst: socket.socket) -> None:
     try:
         while data := src.recv(65536):
             dst.sendall(data)
+        dst.shutdown(socket.SHUT_WR)  # EOF one way; the other way still carries the reply
     except OSError:
-        pass
-    finally:
         for s in (src, dst):
             try:
                 s.shutdown(socket.SHUT_RDWR)
@@ -56,34 +59,31 @@ def serve(listener: socket.socket, connect: Callable[[], socket.socket]) -> None
             threading.Thread(target=pump, args=(a, b), daemon=True).start()
 
 
-def unix_to_tcp(path: Path, port: int) -> None:
-    path.unlink(missing_ok=True)
-    listener = socket.socket(socket.AF_UNIX)
-    listener.bind(str(path))
-    listener.listen(64)
-    serve(listener, lambda: socket.create_connection(("127.0.0.1", port)))
-
-
-def tcp_to_unix(port: int, path: Path) -> None:
-    listener = socket.create_server(("127.0.0.1", port))
-
-    def connect() -> socket.socket:
-        s = socket.socket(socket.AF_UNIX)
-        s.connect(str(path))
-        return s
-
-    serve(listener, connect)
+def unix_connect(path: Path) -> socket.socket:
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(str(path))
+    return s
 
 
 def main() -> None:
     side, directory, *ports = sys.argv[1:]
     assert side in ("inside", "outside") and ports, __doc__
+    bound = []
     for port in map(int, ports):
         path = Path(directory) / f"{port}.sock"
-        args = (path, port) if side == "inside" else (port, path)
-        target = unix_to_tcp if side == "inside" else tcp_to_unix
-        threading.Thread(target=target, args=args, daemon=True).start()
-    print(f"bridge {side} ready: {' '.join(ports)}", flush=True)
+        if side == "inside":
+            path.unlink(missing_ok=True)
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(str(path))
+            listener.listen(64)
+            connect = partial(socket.create_connection, ("127.0.0.1", port))
+            bound.append(port)
+        else:
+            listener = socket.create_server(("127.0.0.1", 0))
+            connect = partial(unix_connect, path)
+            bound.append(listener.getsockname()[1])
+        threading.Thread(target=serve, args=(listener, connect), daemon=True).start()
+    print(*bound, flush=True)
     threading.Event().wait()
 
 
