@@ -43,6 +43,14 @@ from dimos.protocol.pubsub.impl.zenohpubsub import Topic, ZenohPubSubBase
 
 SIM_STOP, SONIC_STOP = "stop_moving", "stop_walking"
 SIM_MOVE, SONIC_MOVE = "move_to", "walk_to"
+# walk_to's refusal replies (sonic_navigation_skills.py). Its exception replies ("Goal refused:
+# <exc>", "Not walking: could not begin ...") may follow a lost reply to an accepted call, so
+# they are unknown, not refusals.
+WALK_REFUSED = (
+    "Refused:",
+    "Not walking: no active navigation session",
+    "Goal refused by the navigation stack",
+)
 
 # Native planner modes the deploy code accepts (sonic_feedback: "IDLE/SLOW_WALK").
 _NATIVE_MODES: dict[Any, str] = {0: "IDLE", 1: "SLOW_WALK"}
@@ -107,6 +115,7 @@ class MonitorState:
     stop_failed: bool = False
     goal_failures: int = 0  # sim: move_to results without arrival, in a row
     walk_refusals: int = 0  # SONIC: walk_to refusals in a row
+    walk_note: str = ""  # SONIC: newest walk_to result that is neither acceptance nor refusal
     busy_polls: int = 0  # status polls in a row whose peer fault is control_busy
     last_tool: str = ""
     nav: NavStatus | None = None
@@ -186,8 +195,15 @@ def _observe_result(state: MonitorState, msg: ToolMessage, now: float) -> None:
             state.goal_failures += 1
     elif name == SONIC_MOVE:
         # Only acceptance is visible: goal_reached=False is also every cancel, and the
-        # MCP status has no per-goal end reason.
-        state.walk_refusals = 0 if text.startswith("Walking to") else state.walk_refusals + 1
+        # MCP status has no per-goal end reason. A tool error ("Error running tool ...")
+        # says nothing about acceptance: shown as unknown, not counted.
+        state.walk_note = ""
+        if text.startswith("Walking to"):
+            state.walk_refusals = 0
+        elif text.startswith(WALK_REFUSED):
+            state.walk_refusals += 1
+        else:
+            state.walk_note = f"result unknown: {text[:120]}"
 
 
 def observe_agent(state: MonitorState, msg: BaseMessage, now: float) -> None:
@@ -378,6 +394,8 @@ def render(state: MonitorState, budgets: Budgets, now: float) -> str:
         ]
         if state.stop_note:
             lines.append(f"stop: {state.stop_note}")
+        if state.walk_note:
+            lines.append(f"walk_to: {state.walk_note}")
     if state.native_log_configured:
         lines.append(_native_guard_line(state, budgets, now))
     if state.callback_errors:
@@ -421,6 +439,7 @@ def snapshot(state: MonitorState, budgets: Budgets, now: float) -> dict[str, Any
         if state.native_row is None
         else {**state.native_row, "row_age_s": _age(state.native_row_at, now)},
         "stop_note": state.stop_note,
+        "walk_note": state.walk_note,
         "mcp_ok": state.mcp_ok,
         "callback_errors": state.callback_errors,
         "last_callback_error": state.last_callback_error,
@@ -505,8 +524,8 @@ class LogFollower:
 
 
 def _alert_keys(items: list[str]) -> set[str]:
-    """Alerts without their changing age, so a growing age is not a new alert."""
-    return {re.sub(r" [\d.]+s$", "", a) for a in items}
+    """Alerts without their changing age or count, so a growing one is not a new alert."""
+    return {re.sub(r" [\d.]+(s| polls)?$", "", a) for a in items}
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
