@@ -23,7 +23,8 @@ Verified on 2026-12-03 on the server h100_174 (GPU 2, docker image `jihun/dimos-
 Verified on 2026-12-04 on the server h100_174 (run `mon-native-02`, log `logs/monitor/h174-mon-native-02.jsonl`):
 
 - Step 2, native guard line: the two-host simulator now writes `native-sampler.jsonl` in its run directory, with the same 25 Hz rows as `walk_agent.py` on pc2. `monitor_two_host.sh` passes it as `--native-log`. The run passed all 101 cases. The line showed `IDLE` before the session, mode 1 while walking, `latched True` in the `native_watchdog` case, and `feedback_lost` after it.
-- Sampler stall: in `publisher_restart`, one sampler RPC call blocked for 120 s. No rows arrived, and the monitor showed `NATIVE_LOG_STALE` for that time. The same can happen with `walk_agent.py` on hardware.
+- Sampler stall: in `publisher_restart`, one sampler RPC call blocked for 120 s (the default RPC timeout). No rows arrived, and the monitor showed `NATIVE_LOG_STALE` for that time. The same can happen with `walk_agent.py` on hardware.
+- Sampler stall fixed in the simulator (run `mon-native-05`, all 101 cases passed): the sampler has its own RPC client with 0.5 s per call for `get_feedback` and `get_navigation_status`. The harness client keeps its timeouts. The sampler is dropped before the owner is frozen and comes back with the new owner. Result: the longest gap between rows was 0.1 s. In `publisher_restart`, error rows (`no pc2 graph attached`) for 4.7 s, then valid rows again. `NATIVE_LOG_STALE` on 1 screen (118 before). A silent `get_feedback` or `get_navigation_status` fails the sample in 0.5 s (unit test `test_native_sampler_gives_up_on_a_silent_owner_within_its_own_timeout`).
 
 Verified on 2026-12-04 on the server h100_174 (alerts while walking; runs `mon-native-02` and `mon-native-03`):
 
@@ -35,7 +36,7 @@ Verified on 2026-12-04 on the server h100_174 (real model; run `mon-llm-02`, log
 
 - Step 2, real model: the agent ran outside the simulator namespace with `agent-llm` (model `gpt-6.2-astra`) and reached the router and MCP server through `demo_netns_bridge.py`. The run passed all 101 cases.
 - Three questions "What is the navigation status? Only report it". Each time, the agent called only `navigation_status` and reported its result: active and idle, then faulted `readiness_expired` (an outage case was running), then active and `following_path`. The longest wait for the model on the monitor was 6.5 s. No `LLM_SLOW`.
-- The sampler stall came back in `publisher_restart`: `NATIVE_LOG_STALE` on 118 screens.
+- The sampler stall came back in `publisher_restart`: `NATIVE_LOG_STALE` on 118 screens. This run was before the sampler fix.
 
 Not verified:
 
@@ -171,7 +172,7 @@ Defaults are calibration knobs. On the real robot, the first action for every al
 
 - **pc2 load limits are initial values.** They are: load average above the CPU count, or a `tegrastats` temperature within 10 °C of its trip point (`/sys/class/thermal/thermal_zone*/trip_point_0_temp`). To confirm on the first hardware run.
 - **Camera alert on hardware: pending.** The `sonic` profile has no camera row until the head-camera stream is ported (decision B1). After that, run with `--watch color_image=2.0`.
-- **Native guard line.** It reads the walk-harness sampler log, so it works only while the harness runs. `<pc2 run directory>` is the host directory that `launch.sh` mounts at `/verification`. `<session>` is the harness output directory name. Rows arrive in bursts, because the file is buffered. `unknown (samples stopped …)` for more than a few seconds means the sampler or the ssh tail stopped. Not yet run on hardware. Guard fields that the sampler does not record stay open until a pc2 re-provision.
+- **Native guard line.** It reads the walk-harness sampler log, so it works only while the harness runs. `<pc2 run directory>` is the host directory that `launch.sh` mounts at `/verification`. `<session>` is the harness output directory name. Rows arrive in bursts, because the file is buffered. Until `walk_agent.py` gets the simulator's sampler fix, one call into a frozen or dead execution worker stops its rows for 120 s. `unknown (samples stopped …)` for more than a few seconds means the sampler or the ssh tail stopped. Not yet run on hardware. Guard fields that the sampler does not record stay open until a pc2 re-provision.
 - **`WALK_REFUSALS`** sees only refusals. A goal that `walk_to` accepted and the planner then could not reach (for example no path) is not seen by the monitor.
 - **Stops.** The monitor sees only stops that the agent makes. An operator's native stop or a direct MCP call does not appear on `/agent`.
 - **Topic age** is receipt age on the workstation. Source-stamp checks stay in the readiness probe and `NavigationReadiness`.
