@@ -164,6 +164,7 @@ def run(
     plans: bool = True,
     waypoints: list[tuple[float, float]] | None = None,
     box: bool = False,
+    hold_s: float = 0.0,
 ) -> tuple[dict[str, Any], World]:
     earlier = tmp_path / "earlier"
     earlier.mkdir()
@@ -191,6 +192,8 @@ def run(
     script = iter(answers)
 
     def scripted(prompt: str = "") -> str:
+        if prompt.startswith("Session open"):
+            time.sleep(hold_s)  # the operator holds the agent request open
         return next(script)  # StopIteration: the harness asked more than the script holds
 
     monkeypatch.setattr(walk, "peer_command", lambda out, pc2: ["peer", str(out)])
@@ -242,6 +245,36 @@ def test_agent_session_opens_a_session_and_sends_no_goal_of_its_own(tmp_path, mo
     # Same admission as a goal case; the goals are the agent's, and the session is ended.
     ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal", "end")]
     assert ops == ["refresh_map", "costmap", "begin", "end"]
+    # Once the request is held (after tele_stop) nothing goes on the one-command-at-a-time
+    # channel before the operator's end.
+    assert world.ops[world.ops.index("end") - 1] == "tele_stop", world.ops
+    # The harness never knew the agent's goals: no metrics against a goal it did not send.
+    assert "goal_xy" not in record and "final_error_m" not in record, record
+    assert "max_cross_track_m" not in record and record["closed_itself_s"] is None
+
+
+def test_agent_session_end_does_not_wait_behind_a_stalled_status(tmp_path, monkeypatch) -> None:
+    stalled = threading.Event()
+    original = FakeAgent.call
+
+    def call(self, op, timeout=10.0, **fields):  # type: ignore[no-untyped-def]
+        ops = self.world.ops
+        if op == "status" and "tele_stop" in ops and "end" not in ops:  # while held only
+            stalled.set()
+            time.sleep(timeout)  # a status RPC that hangs until the channel's read timeout
+        return original(self, op, timeout, **fields)
+
+    monkeypatch.setattr(FakeAgent, "call", call)
+    results, world = run(
+        tmp_path,
+        monkeypatch,
+        ["agent_session", "y", "", "agent walked", "y", "quit"],
+        prior=(*CURVES, "goal_1m"),
+        hold_s=1.2,
+    )
+    (record,) = results["cases"]
+    # Enter after 1.2 s; the end follows at once, not after a 10 s status read.
+    assert not stalled.is_set() and record["held_s"] < 2.0, record
 
 
 def test_goal_without_clearance_is_refused_before_begin(tmp_path, monkeypatch) -> None:

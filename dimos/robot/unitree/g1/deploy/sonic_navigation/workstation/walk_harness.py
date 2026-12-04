@@ -399,6 +399,21 @@ def motion_case_ok(case: Case, native: dict[str, Any], moved: dict[str, float] |
     )
 
 
+def closed_itself(
+    rows: list[dict[str, Any]], begun: float | None, ended: float | None
+) -> float | None:
+    """Seconds from begin until the request left rearming/active before the operator's end.
+
+    begun and ended are the walk agent's (pc2) clock, like the sampled rows.
+    """
+    if begun is None or ended is None:
+        return None
+    for row in rows:
+        if begun < row["monotonic"] < ended and row.get("phase") not in ("rearming", "active"):
+            return float(row["monotonic"]) - begun
+    return None
+
+
 def native_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
     present = [r for r in rows if r["feedback"]]
     sequences = [r["applied_sequence"] for r in present]
@@ -757,29 +772,20 @@ def run_session(args: Any) -> None:
         time.sleep(1.0)
         x, y, h, _ = latest_odom()
         goal, goal_yaw = goal_pose(x, y, h, case.bearing, distance=case.distance)
-        record["goal_xy"], record["start_xy"] = list(goal), [x, y]
+        record["start_xy"] = [x, y]
+        if case.event != "agent":  # the agent's goals are its own; distance is clearance only
+            record["goal_xy"] = list(goal)
         # A* commands reach cmd_vel only once teleop stops (MovementManager cooldown).
         peer.call("tele_stop")
         # The peer may publish its plan before the goal's reply is back from pc2.
         sent = time.monotonic()
         if case.event == "agent":
             # No harness goal and no teleop message (teleop cancels goals) while held.
+            # Nothing else goes over the walk-agent channel while the request is held, so
+            # the operator's end never waits behind a status poll (one command at a time).
             record["goal"] = {}
-            done = threading.Event()
-
-            def watch() -> None:
-                # The session ends itself after a few seconds with no velocity command.
-                while not done.wait(0.5):
-                    if status()["navigation"]["phase"] != "active":
-                        record["closed_itself_s"] = time.monotonic() - sent
-                        print("\n>>> The session closed itself. Press Enter. <<<")
-                        return
-
-            watcher = threading.Thread(target=watch, daemon=True)
-            watcher.start()
             input("Session open: send the agent's request now. Press Enter to end it. ")
-            done.set()
-            watcher.join()
+            record["cancel"] = agent.call("end")
             record["held_s"] = time.monotonic() - sent
         else:
             record["goal"] = agent.call("goal", x=goal[0], y=goal[1], yaw=goal_yaw)
@@ -825,19 +831,26 @@ def run_session(args: Any) -> None:
                     break
             time.sleep(0.05)
         record["reached_s"], record["events"] = reached, events
-        record["cancel"] = agent.call("end")
+        if "cancel" not in record:  # agent_session ended at the operator's Enter
+            record["cancel"] = agent.call("end")
         tele(0.0, 0.0)
         record["settle_s"] = settled()
         record["handback_s"] = wait(lambda: status()["navigation"]["pose_ready"], 6.0)
-        record["native"] = native_summary(agent.call("since", monotonic=mark)["rows"])
+        native_rows = agent.call("since", monotonic=mark)["rows"]
+        record["native"] = native_summary(native_rows)
         end = latest_odom()
-        record["final_error_m"] = math.dist(end[:2], goal)
-        unit = ((goal[0] - x) / case.distance, (goal[1] - y) / case.distance)
-        rows = odometry(started)
-        record["max_cross_track_m"] = max(
-            (abs(unit[0] * (r["odom"][1] - y) - unit[1] * (r["odom"][0] - x)) for r in rows),
-            default=0.0,
-        )
+        if case.event == "agent":
+            record["closed_itself_s"] = closed_itself(
+                native_rows, record["begin"].get("monotonic"), record["cancel"].get("monotonic")
+            )
+        else:
+            record["final_error_m"] = math.dist(end[:2], goal)
+            unit = ((goal[0] - x) / case.distance, (goal[1] - y) / case.distance)
+            rows = odometry(started)
+            record["max_cross_track_m"] = max(
+                (abs(unit[0] * (r["odom"][1] - y) - unit[1] * (r["odom"][0] - x)) for r in rows),
+                default=0.0,
+            )
         sound = not record["native"]["latched"] and record["settle_s"] is not None
         if case.event in ("placed", "drop"):
             # The box measured in a map from before the crane trail covers the path:
