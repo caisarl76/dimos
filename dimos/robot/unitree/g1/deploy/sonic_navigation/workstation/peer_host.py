@@ -56,10 +56,10 @@ from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_peer import (
     unitree_g1_sonic_navigation_peer,
 )
-from dimos.robot.unitree.g1.g1_tf_publisher import (
-    _WAIST_PITCH_IDX,
-    _WAIST_ROLL_IDX,
-    _WAIST_YAW_IDX,
+from dimos.robot.unitree.g1.sonic_navigation_mount import (
+    WAIST_PITCH_IDX,
+    WAIST_ROLL_IDX,
+    WAIST_YAW_IDX,
     base_to_torso,
     torso_to_mid360,
 )
@@ -138,7 +138,7 @@ def truth_sensor_pose(row: dict[str, Any], mount: Transform) -> Transform:
         frame_id="odom",
         child_frame_id="base_link",
     )
-    waist = base_to_torso(joints[_WAIST_YAW_IDX], joints[_WAIST_ROLL_IDX], joints[_WAIST_PITCH_IDX])
+    waist = base_to_torso(joints[WAIST_YAW_IDX], joints[WAIST_ROLL_IDX], joints[WAIST_PITCH_IDX])
     return pelvis + waist + mount
 
 
@@ -327,6 +327,7 @@ def main() -> None:
                 "zenoh_mode": "client",
                 "zenoh_connect": args.router,
                 "zenoh_multicast": False,
+                "zenoh_shm": False,  # a short memlock limit drops large messages silently
                 "zenoh_scouting": False,
                 "zenoh_gossip": True,
                 "serve_coordinator_rpc": False,

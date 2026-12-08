@@ -1,8 +1,8 @@
 # pc2 SONIC navigation graph image: read-only sensor sender, relay and execution owner.
-# Base: the small Dockerfile.base image (CycloneDDS 0.10.5, uv, user nav), built by
+# Base: the small Dockerfile.base image (CycloneDDS 11.1.0, uv, user nav), built by
 # provision.sh when missing. A separate virtual environment is created from this
 # branch's lockfile; no host path or existing venv is used.
-ARG BASE_IMAGE=dimos-g1-sonic-navigation-base:20261201
+ARG BASE_IMAGE=dimos-g1-sonic-navigation-base:20261208-cdds11
 FROM ${BASE_IMAGE}
 
 USER root

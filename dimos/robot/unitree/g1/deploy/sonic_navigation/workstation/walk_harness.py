@@ -73,7 +73,7 @@ def endpoints(pc2: str) -> dict[str, str]:
     }
 
 
-MOUNT = "g1_tf_publisher.torso_to_mid360"  # what the peer host configures
+MOUNT = "sonic_navigation_mount.torso_to_mid360"  # what the peer host configures
 MIN_MOTION = 0.02  # m or rad: below this the robot "stayed in place"
 IDLE_POSITION_M = 0.02  # operator decision 2026-10-15: a one-time stance settle is IDLE
 IDLE_YAW_RAD = math.radians(3.0)

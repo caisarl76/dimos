@@ -32,6 +32,12 @@ HERE = Path(__file__).resolve().parent
 REPLAY = HERE / "stamp-replay/dds-inputs.npz"
 
 
+def forget_dds() -> None:
+    """Drop real CycloneDDS modules other tests imported (the tests group installs it)."""
+    for name in [n for n in sys.modules if n.split(".")[0] in ("cyclonedds", "unitree_sdk2py")]:
+        del sys.modules[name]
+
+
 @pytest.fixture
 def shim(tmp_path, monkeypatch):
     monkeypatch.setenv("SONIC_TWO_HOST_OUTPUT", str(tmp_path))
@@ -130,11 +136,17 @@ def test_dds_shim_is_served_only_to_the_sensor_sender(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
     monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     with patch.dict(sys.modules):
+        forget_dds()
         import demo_navigation_dds_finder
 
         demo_navigation_dds_finder.install()
-        with pytest.raises(ImportError):
-            importlib.import_module("cyclonedds")
+        try:  # outside the sender: the real package if installed, never the shim
+            real = importlib.import_module("cyclonedds")
+        except ImportError:
+            pass
+        else:
+            assert demo_navigation_dds_finder.SHIM not in Path(real.__file__).parents
+            forget_dds()
         from dimos.robot.unitree.g1.sonic_navigation_sensor_module import (
             SonicNavigationSensorSender,
         )
@@ -166,6 +178,7 @@ def test_sender_idl_types_resolve_like_cyclonedds(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(HERE))
     monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))
     with patch.dict(sys.modules):
+        forget_dds()
         import demo_navigation_dds_finder
 
         demo_navigation_dds_finder.install()
@@ -285,7 +298,7 @@ def test_truth_pose_composes_back_to_the_simulated_pelvis(mocker):
     from dimos.msgs.geometry_msgs.Quaternion import Quaternion
     from dimos.msgs.geometry_msgs.Vector3 import Vector3
     from dimos.msgs.nav_msgs.Odometry import Odometry
-    from dimos.robot.unitree.g1.g1_tf_publisher import torso_to_mid360
+    from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
     from dimos.robot.unitree.g1.sonic_navigation_sensor_module import (
         SonicNavigationSensorReceiver,
         encode_waist,

@@ -32,7 +32,7 @@ import tarfile
 import tempfile
 from typing import Any
 
-from dimos.robot.unitree.g1.g1_tf_publisher import torso_to_mid360
+from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[6]
@@ -42,7 +42,7 @@ ENGINES = (
     "policy/sonic_v1_1/encoder_model_encoder.trt",
     "policy/sonic_v1_1/policy_model_decoder.trt",
 )
-BASE_IMAGE = "dimos-g1-sonic-navigation-base:20261201"
+BASE_IMAGE = "dimos-g1-sonic-navigation-base:20261208-cdds11"
 DIMOS_PATHS = ["pyproject.toml", "uv.lock", "README.md", "LICENSE", "dimos"]
 PACKAGE_FILES = [
     "Dockerfile",

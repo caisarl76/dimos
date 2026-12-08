@@ -6,6 +6,7 @@
     "zenoh_mode": "client",
     "zenoh_connect": "tcp/127.0.0.1:17111",
     "zenoh_multicast": false,
+    "zenoh_shm": false,
     "zenoh_scouting": false,
     "zenoh_gossip": true,
     "serve_coordinator_rpc": false,

@@ -21,7 +21,7 @@ Needs the model's API key (e.g. OPENAI_API_KEY) in the environment or .env. Talk
 from dimos.agents.agent import Agent
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_arm import unitree_g1_sonic_arm
-from dimos.robot.unitree.g1.system_prompt import G1_SONIC_ARM_SYSTEM_PROMPT
+from dimos.robot.unitree.g1.sonic_arm_prompts import G1_SONIC_ARM_SYSTEM_PROMPT
 
 unitree_g1_sonic_arm_agentic = autoconnect(
     unitree_g1_sonic_arm,

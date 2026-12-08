@@ -33,7 +33,7 @@ import math
 import struct
 import threading
 from time import monotonic
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from dimos_lcm.sensor_msgs import Imu as LCMImu, PointCloud2 as LCMPointCloud2, PointField
 import numpy as np
@@ -53,10 +53,10 @@ from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
-from dimos.robot.unitree.g1.g1_tf_publisher import (
-    _WAIST_PITCH_IDX,
-    _WAIST_ROLL_IDX,
-    _WAIST_YAW_IDX,
+from dimos.robot.unitree.g1.sonic_navigation_mount import (
+    WAIST_PITCH_IDX,
+    WAIST_ROLL_IDX,
+    WAIST_YAW_IDX,
     base_to_torso,
 )
 
@@ -163,9 +163,9 @@ def encode_cloud(sample: Any) -> bytes:
 def encode_waist(sample: Any) -> bytes:
     """torso_link -> base_link from lowstate, stamped by its own millisecond tick."""
     edge = -base_to_torso(
-        float(sample.motor_state[_WAIST_YAW_IDX].q),
-        float(sample.motor_state[_WAIST_ROLL_IDX].q),
-        float(sample.motor_state[_WAIST_PITCH_IDX].q),
+        float(sample.motor_state[WAIST_YAW_IDX].q),
+        float(sample.motor_state[WAIST_ROLL_IDX].q),
+        float(sample.motor_state[WAIST_PITCH_IDX].q),
     )
     edge.ts = int(sample.tick) * 1e-3
     return TFMessage(edge).lcm_encode()
@@ -212,7 +212,7 @@ def livox_imu_type() -> type:
     )
     from unitree_sdk2py.idl.std_msgs.msg.dds_ import Header_  # type: ignore[import-not-found]
 
-    covariance = array[float64, 9]
+    covariance = cast("Any", array)[float64, 9]
     fields = {
         "header": Header_,
         "orientation": Quaternion_,
@@ -223,7 +223,9 @@ def livox_imu_type() -> type:
         "linear_acceleration_covariance": covariance,
     }
     namespace = {"__annotations__": fields, "__module__": __name__, "__qualname__": "Imu_"}
-    imu = type(IdlStruct)("Imu_", (IdlStruct,), namespace, typename="sensor_msgs.msg.dds_.Imu_")
+    imu = cast("Any", type(IdlStruct))(
+        "Imu_", (IdlStruct,), namespace, typename="sensor_msgs.msg.dds_.Imu_"
+    )
     return dataclass(final(autoid("sequential")(imu)))  # type: ignore[no-any-return]
 
 

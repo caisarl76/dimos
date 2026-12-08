@@ -36,7 +36,7 @@ from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation
 
 from dimos.msgs.geometry_msgs.Transform import Transform
-from dimos.robot.unitree.g1.g1_tf_publisher import base_to_torso, torso_to_mid360
+from dimos.robot.unitree.g1.sonic_navigation_mount import base_to_torso, torso_to_mid360
 
 MAX_TILT_DEG = 1.0
 MAX_GYRO_RMS = 0.05  # rad/s on the pelvis IMU
@@ -241,7 +241,7 @@ def main() -> None:
         image_id=args.image_id,
         started_unix=started,
         observation_seconds=args.seconds,
-        mount="g1_tf_publisher.torso_to_mid360 (URDF mount pitch + upside-down roll)",
+        mount="sonic_navigation_mount.torso_to_mid360 (URDF mount pitch + upside-down roll)",
         clouds=len(seen["cloud"]),
         cloud_points=len(cloud),
         mid360_accel_norm_g=float(np.linalg.norm(mid360.mean(axis=0))),

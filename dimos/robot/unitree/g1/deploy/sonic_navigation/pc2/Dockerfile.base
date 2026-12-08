@@ -1,4 +1,4 @@
-# Small base image for the pc2 SONIC navigation graph image: CycloneDDS 0.10.5, uv, user nav.
+# Small base image for the pc2 SONIC navigation graph image: CycloneDDS 11.1.0, uv, user nav.
 # No nix, Rust, FAST-LIO or DimOS source; Dockerfile adds the lockfile environment on top.
 FROM ubuntu:24.04
 
@@ -22,13 +22,13 @@ RUN curl --fail --location https://astral.sh/uv/0.13.10/install.sh -o /tmp/insta
     sh /tmp/install-uv && rm /tmp/install-uv
 # ARM64 needs a source build of the Python binding. Use its matching C library
 # in a conventional prefix, rather than Ubuntu's multiarch 0.10.4 layout.
-RUN curl --fail --location https://github.com/eclipse-cyclonedds/cyclonedds/archive/refs/tags/0.10.5.tar.gz \
+RUN curl --fail --location https://github.com/eclipse-cyclonedds/cyclonedds/archive/refs/tags/11.1.0.tar.gz \
       -o /tmp/cyclonedds.tar.gz && \
-    echo "ec3ec898c52b02f939a969cd1a276e219420e5e8419b21cea276db35b4821848  /tmp/cyclonedds.tar.gz" | sha256sum --check && \
+    echo "ac1a07cfd58da678d9ba2dc215863c6e3bc2afdd30295b241f5ed99818188182  /tmp/cyclonedds.tar.gz" | sha256sum --check && \
     mkdir /tmp/cyclonedds-src && tar -xf /tmp/cyclonedds.tar.gz --strip-components=1 -C /tmp/cyclonedds-src && \
     cmake -S /tmp/cyclonedds-src -B /tmp/cyclonedds-build \
       -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/cyclonedds -DCMAKE_INSTALL_LIBDIR=lib \
-      -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DENABLE_TYPELIB=ON && \
+      -DBUILD_TESTING=OFF -DBUILD_EXAMPLES=OFF -DENABLE_TYPELIB=ON -DENABLE_SSL=OFF -DENABLE_SECURITY=OFF && \
     cmake --build /tmp/cyclonedds-build --parallel 2 && cmake --install /tmp/cyclonedds-build && \
     rm -rf /tmp/cyclonedds.tar.gz /tmp/cyclonedds-src /tmp/cyclonedds-build
 ENV CYCLONEDDS_HOME=/opt/cyclonedds LD_LIBRARY_PATH=/opt/cyclonedds/lib

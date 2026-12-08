@@ -43,7 +43,7 @@ import numpy as np
 
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
-from dimos.robot.unitree.g1.g1_tf_publisher import base_to_torso, torso_to_mid360
+from dimos.robot.unitree.g1.sonic_navigation_mount import base_to_torso, torso_to_mid360
 
 PELVIS_Z = 0.80  # standing G1, floor at z = 0
 ROOM = (-3.0, 6.0, -3.0, 3.0, 2.8)  # x_min, x_max, y_min, y_max, ceiling

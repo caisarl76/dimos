@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from dimos.robot.unitree.g1.g1_tf_publisher import base_to_torso, torso_to_mid360
+from dimos.robot.unitree.g1.sonic_navigation_mount import base_to_torso, torso_to_mid360
 
 HERE = Path(__file__).resolve().parent
 STARTUP_SESSIONS = ("session-20261019-11", "session-20261020-5", "session-20261021-8")

@@ -31,7 +31,7 @@ from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble import (
     render_host,
 )
 from dimos.robot.unitree.g1.deploy.sonic_navigation.workstation import walk_harness as walk
-from dimos.robot.unitree.g1.g1_tf_publisher import torso_to_mid360
+from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
 
 
 def passed(*names: str) -> list[dict]:
