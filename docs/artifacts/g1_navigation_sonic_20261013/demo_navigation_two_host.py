@@ -887,7 +887,7 @@ def run_two_host(args: Any) -> None:
             assert pc2 is not None
             case(
                 "pc2_graph_validated_before_startup",
-                bool(unitree_g1_sonic_navigation_pc2.validator_checks),
+                bool(unitree_g1_sonic_navigation_pc2.solidify().validator_checks),
                 modules=sorted(
                     a.module.__name__
                     for a in unitree_g1_sonic_navigation_pc2.solidify().active_blueprints
