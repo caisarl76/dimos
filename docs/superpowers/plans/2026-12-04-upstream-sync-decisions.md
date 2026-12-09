@@ -23,6 +23,14 @@
 
 **시험 (2026-12-08, 해결 후)**: `pytest dimos/robot/unitree/g1 dimos/navigation dimos/mapping dimos/core dimos/hardware/sensors/camera dimos/protocol/service docs/artifacts/g1_navigation_sonic_20261013`. 2503 통과, 22 실패. 18개는 부록 C와 같다(병합 탓 아님). 4개는 위 "추가 발견"(2개)과 LFS 파일을 꺼내지 않은 환경(2개)이었고, 고친 뒤 G1·camera·artifact 시험 1324개가 모두 통과했다. mypy(G1, planner, camera 110 파일) 통과.
 
+**두-호스트 시뮬레이션 (2026-12-08, h100)**: `sync-c1ff-04`, 101개 모두 통과. 처음 돌렸을 때 upstream `autoconnect()`가 `MetaBlueprint`를 돌려주어 harness가 첫 케이스에서 멈췄다(`6a727c7df3`에서 고침). sensor sender는 진짜 cyclonedds가 아니라 shim을 받았다(lidar/IMU freeze 케이스 통과). h100 사본에는 PR #37의 harness 커밋 `38d7a9ab34`, `bf28b5f327`(공유 서버 실행, h100 engine profile)을 이 브랜치 밖에서 적용했다.
+
+**실기체 pc2_222 (2026-12-09)**: CycloneDDS 11.1.0 base 이미지로 다시 설치.
+- 설치 기록: 12-03 환경 fingerprint가 다른 프로젝트(`physical_ai_agent`, 12-07 갱신) 때문에 맞지 않아 기준을 새로 잡았다(이전 기준은 `environment-before.sha256.20261203`). 첫 이미지 빌드는 DNS 실패로 멈춰 `attempt8-dns-fail`로 보관.
+- `--check-only` 준비 완료. DDS 11 reader가 robot의 0.10.x writer에서 lidar 10 Hz, IMU 201 Hz, lowstate 1039 Hz를 받았다. 이전 이미지와 같은 값.
+- `session-20261209-1`: `idle`, `operator_stop` 통과. `session-20261209-2`: `forward_020`, `curve_left_020`, `curve_right_020`, `turn_left_020` ×3 통과, 보행 값은 12-04와 같은 범위.
+- `goal_1m` 4회는 출발 전에 거부됐다(0.5 m 안 점유 셀 3개: 뒤 2개는 지지 크레인, 왼쪽 0.35 m에 1개). 같은 거부가 이전 이미지(12-03, 12-04)에서도 있었으므로 이 병합 탓이 아니다.
+
 ## 1. 요약
 
 - fork와 upstream의 공통 조상은 `788a5c5316`이다. 그 뒤 upstream 커밋은 91개다.
