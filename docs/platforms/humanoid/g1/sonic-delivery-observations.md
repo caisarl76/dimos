@@ -1,10 +1,10 @@
 # Supervised SONIC observations using delivery freshness
 
-The selected prototype uses **delivery freshness**: DimOS checks whether the
+The selected prototype uses **delivery freshness**: dimOS checks whether the
 camera, body and each hand keep delivering data. Sensor acquisition age and
 acquisition skew remain unknown. This provides a practical path toward a
 supervised service without inventing timing guarantees for Unitree's publishers.
-DimOS supervises the task, LeRobot supplies predictions and native SONIC owns
+dimOS supervises the task, LeRobot supplies predictions and native SONIC owns
 motor control.
 
 The adapter and service integration are implemented locally. The first
@@ -50,7 +50,7 @@ markers to advance before emitting another observation. Body slots 15–28 suppl
 the 14 arm joints. Explicit seven-name hand maps select policy joint order.
 The output owns its image/state data and preserves the **oldest** original
 receipt as `observed_at`. Forwarding and inference cannot refresh it. Separate
-input ports prevent DimOS's latest-message mailbox from coalescing different
+input ports prevent dimOS's latest-message mailbox from coalescing different
 joint groups.
 
 Duplicates are rejected. A source change, marker rollback or invalid local
@@ -107,7 +107,7 @@ documented timing bounds can be supplied.
 ## Read-only hardware probe
 
 [`demo_g1_sonic_delivery.py`](/scripts/demo_g1_sonic_delivery.py) runs
-the native DimOS RealSense camera, three DDS readers and the delivery adapter
+the native dimOS RealSense camera, three DDS readers and the delivery adapter
 for 2–30 seconds. It creates no service, policy client, robot command writer or
 controller client. It saves one image and a JSON report, then stops its camera,
 subscriptions, adapter and Zenoh sessions. DDS participants close at process

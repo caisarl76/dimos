@@ -1,7 +1,7 @@
 # G1 supervised delivery-freshness prototype
 
 The user selected the delivery-freshness option in the hardware timing audit.
-DimOS supervises the task, LeRobot supplies predictions and native SONIC owns
+dimOS supervises the task, LeRobot supplies predictions and native SONIC owns
 motor control. Acquisition age and skew remain unknown. This implementation
 does not establish bottle-to-tray success or commission hardware motion.
 

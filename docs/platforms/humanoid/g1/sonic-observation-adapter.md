@@ -40,7 +40,7 @@ shows the floor and nearby furniture; bottle/tray framing still needs setup.
 The [probe result](/docs/artifacts/g1_sonic_observation_20261013/pc2-result.json)
 and [cleanup check](/docs/artifacts/g1_sonic_observation_20261013/pc2-cleanup.json)
 record the measurements. Code ran from a temporary import overlay; this probe
-did not install changes in PC2's DimOS checkout.
+did not install changes in PC2's dimOS checkout.
 
 Inspection of the native SONIC source identified an acquisition-timing gap:
 

@@ -14,7 +14,7 @@ records `audit_passed: true`. This was the first native trial for this milestone
 
 ## What ran
 
-Two DimOS workers hosted the service and execution modules. The harness
+Two dimOS workers hosted the service and execution modules. The harness
 published typed `SonicObservation` snapshots, then used the service's request,
 status and cancel RPCs. The coordinator performed task inference and submitted
 the resulting chunks to the execution module. Native SONIC controlled the
@@ -116,7 +116,7 @@ proxy stopped, and the reference endpoint was successfully rebound for the
 cleanup publisher. Planner mode was confirmed before native shutdown.
 The native controller, simulator and camera processes all exited with code
 zero; owned policy PID 683031 was reaped. The host process/GPU checks showed
-the pre-existing policy and DimOS simulator still running, with the owned
+the pre-existing policy and dimOS simulator still running, with the owned
 policy's GPU allocation released.
 
 An independent reviewer checked the harness and raw evidence. Review fixes
@@ -159,7 +159,7 @@ layout, timestamps, image/state alignment and camera calibration against the
 policy's training inputs. Cross-host clock mapping and the hardware hand
 mapping must be explicit before commissioning a service profile.
 
-DimOS continues to own service requests, observation routing, supervision and
+dimOS continues to own service requests, observation routing, supervision and
 outcome reporting. LeRobot supplies learned actions and SONIC retains motor
 control. Hardware commissioning, collision-clearance validation and an
 object-outcome verifier remain necessary before claiming bottle-to-tray success.

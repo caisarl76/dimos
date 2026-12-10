@@ -7,7 +7,7 @@ Production implementation and hardware motion have not started.
 ## Intended result
 
 The user selected SONIC planner mode for movement direction, speed and facing,
-with a later switch to pose mode for VLA manipulation. DimOS supplies mapping,
+with a later switch to pose mode for VLA manipulation. dimOS supplies mapping,
 path planning, command admission and phase coordination. A single native SONIC
 controller owns the robot motors throughout navigation and manipulation.
 
@@ -70,7 +70,7 @@ command uses `start=false, stop=false`, with `planner=true` for navigation or
 `planner=false` for streamed references. `stop=true` shuts down/damps control and
 is not the ordinary navigation cancel operation.
 
-The existing DimOS pose encoder matches the local v4 format: 64 latent token
+The existing dimOS pose encoder matches the local v4 format: 64 latent token
 values, seven left-hand motor targets and seven right-hand targets, with int64
 frame index. Selecting pose mode alone does not produce manipulation actions;
 the VLA model and observation/action contracts must match that sonic78 route.
@@ -97,14 +97,14 @@ validated DDS field conversion, followed by `RayTracingVoxelMap`, `CostMapper`,
 Use `initial_safe_radius_meters=0`; preserve observed occupied and unknown cells.
 
 There are **two independent blueprints**, `unitree_g1_sonic_navigation_peer` on
-the workstation and `unitree_g1_sonic_navigation_pc2` on pc2. DimOS does not
+the workstation and `unitree_g1_sonic_navigation_pc2` on pc2. dimOS does not
 partition a blueprint across hosts. Each blueprint receives its own resolved
 graph validation, including stream remappings, before workers start.
 
 Their command/control connection is a new named component, **SonicNavigationLink**:
 `SonicNavigationPeerModule` serves requests on the workstation and
 `SonicNavigationRelayModule` polls/forwards them on pc2. This is custom private
-unicast request/reply transport code, not an existing DimOS distributed-blueprint
+unicast request/reply transport code, not an existing dimOS distributed-blueprint
 feature. Sensor DDS forwarding is a separate read-only relay. Validate both
 blueprints against these ownership rules:
 
@@ -131,7 +131,7 @@ pose activation; successful socket sends are not controller acknowledgment.
 ```mermaid
 flowchart LR
     S[pc2 read-only DDS sensor relay] --> M[Off-board PointLIO and map]
-    M --> N[DimOS path planner and MovementManager]
+    M --> N[dimOS path planner and MovementManager]
     N --> F[Velocity freshness relay]
     F --> C[pc2 planner intent and frame conversion]
     C --> E[One SONIC execution publisher]
@@ -149,7 +149,7 @@ user-selected continuous SONIC workflow.
 ### Coordinate conversion
 
 The planner model uses X-forward, Y-left, Z-up in its own reference world. That
-world is not automatically the DimOS map world or the measured robot body frame.
+world is not automatically the dimOS map world or the measured robot body frame.
 For a body-frame forward velocity, rotate its direction by measured body yaw,
 then apply the inverse yaw from `reference_heading_quat`. Normalize the resulting
 direction and set speed to `abs(vx)`. Negative vx means backward direction, not a

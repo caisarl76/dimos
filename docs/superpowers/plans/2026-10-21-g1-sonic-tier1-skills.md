@@ -16,7 +16,7 @@ agent-callable stop to the G1 left-arm SONIC skills. Every stop must retreat smo
 - **Simulation:** a MuJoCo stand-in for the guarded controller moves into the repo for
   end-to-end tests.
 
-**Tech Stack:** Python 3.12, numpy, MuJoCo, onnxruntime (SONIC v1.1 encoder), ZMQ, DimOS
+**Tech Stack:** Python 3.12, numpy, MuJoCo, onnxruntime (SONIC v1.1 encoder), ZMQ, dimOS
 modules/skills/MCP, OpenAI-compatible VL client (Genon gateway), pytest.
 
 **Spec:** `docs/superpowers/specs/2026-10-21-g1-sonic-tier1-skills-design.md` (approved
@@ -899,7 +899,7 @@ git commit -am "feat(g1): point_at_object from a VL box on the head camera"
     everything after `Decoder`.
   - the artifact `arm_reference.py`: `IdlePlanner`, `anchor6`, and the `planner_final`
     context-building from `demo_sim_arm_reference.py`.
-- **Encoder:** use DimOS `SonicEncoder` with the new `anchor` parameter; the default stays the
+- **Encoder:** use dimOS `SonicEncoder` with the new `anchor` parameter; the default stays the
   identity anchor, so outputs are unchanged.
 
 **E2E test:**
@@ -986,7 +986,7 @@ git commit -m "test(g1): MuJoCo stand-in for the guarded SONIC controller and ar
 
 Not code. It runs when pc2 is powered and the operator is present.
 
-- [ ] **Step 1:** Back up pc2's current DimOS file set (the manifest in
+- [ ] **Step 1:** Back up pc2's current dimOS file set (the manifest in
   `docs/artifacts/g1_pc2_223_sync_20261014/dimos-manifest.json` lists it) to a dated directory
   on pc2.
 - [ ] **Step 2:** Install this branch's files on pc2 (the sync guide's method) and run

@@ -6,7 +6,7 @@ camera and independent body/left-hand/right-hand DDS readers. Acquisition age
 and acquisition skew remain unknown.
 
 This exercises the [delivery-freshness prototype](/docs/platforms/humanoid/g1/sonic-delivery-observations.md)
-through actual DimOS typed input/output transports. It does not commission the
+through actual dimOS typed input/output transports. It does not commission the
 service, inference or robot motion.
 
 ## Current processes
@@ -67,7 +67,7 @@ The user reported planner mode. The subscribed telemetry contained a 64D token
 and measured joints, but no `reference_guard` object, so the probe did not
 independently establish guarded planner handback readiness.
 
-The current keyboard input handler cannot receive the DimOS streaming route.
+The current keyboard input handler cannot receive the dimOS streaming route.
 Before a service run, the operator must launch the compatible `zmq_manager`
 route, and the installed native runtime must expose and pass the required
 reference-guard feedback checks. Changing the input flag alone does not prove

@@ -1,6 +1,6 @@
-# DimOS + external SONIC: typed status and first arm reference
+# dimOS + external SONIC: typed status and first arm reference
 
-The next integration step is complete: DimOS can read the guarded receiver's state, and an isolated MuJoCo trial sent a small elbow reference through the real SONIC encoder and C++ controller. **Handover worked; the incremental tracking threshold was missed.** This reference construction is not ready to serve as a precise manipulation executor.
+The next integration step is complete: dimOS can read the guarded receiver's state, and an isolated MuJoCo trial sent a small elbow reference through the real SONIC encoder and C++ controller. **Handover worked; the incremental tracking threshold was missed.** This reference construction is not ready to serve as a precise manipulation executor.
 
 The tests ran on the workstation on 2026-10-06–07. Neither PC2 nor either physical G1 was contacted or modified in this step. SONIC remained the only simulated body/hand motor-command owner. The local prototype is not merged upstream or deployed on PC2.
 
@@ -9,14 +9,14 @@ The tests ran on the workstation on 2026-10-06–07. Neither PC2 nor either phys
 The intended path is:
 
 ```text
-DimOS task / motion reference
+dimOS task / motion reference
   → SONIC encoder → 64-value token + hand references
   → guarded C++ SONIC receiver and policy
   → body / hand motor commands
-  → measured state + receiver status → DimOS verification
+  → measured state + receiver status → dimOS verification
 ```
 
-The earlier DimOS manipulation-panel exercises used a different control path with independently controlled arms. Their millimeter-scale model-FK results do not establish equivalent tracking through SONIC. Here, an encoded whole-body reference influences a learned policy; a successfully delivered token does not establish that the requested joint or hand pose was reached.
+The earlier dimOS manipulation-panel exercises used a different control path with independently controlled arms. Their millimeter-scale model-FK results do not establish equivalent tracking through SONIC. Here, an encoded whole-body reference influences a learned policy; a successfully delivered token does not establish that the requested joint or hand pose was reached.
 
 For pick-and-place, three observations need separate checks:
 
@@ -105,7 +105,7 @@ Automated validation: 68 feedback tests + 55 reference tests + 9 G1 TF tests + 5
 
 **2026-10-07 follow-up:** [Encoder parity and scheduling diagnosis](/docs/platforms/humanoid/g1/sonic-encoder-parity.md) now verifies matching native/Python inputs and tokens, including direct replay of the synthetic arm inputs. The publisher's scheduling was corrected to approximately 50 Hz, but two repeat trials still missed the tracking criterion. A measured-feedback reach experiment is now the next milestone; the original trial remains a historical failed accuracy baseline.
 
-1. **Diagnose reference tracking.** Compare identical encoder inputs/outputs across the Python and C++ paths, check applied-reference timing, and characterize repeated small unloaded targets. Establish measured endpoint and settling criteria before mapping this path to DimOS's manipulation execution API.
+1. **Diagnose reference tracking.** Compare identical encoder inputs/outputs across the Python and C++ paths, check applied-reference timing, and characterize repeated small unloaded targets. Establish measured endpoint and settling criteria before mapping this path to dimOS's manipulation execution API.
 2. **Build the bounded motion adapter.** Add explicit lifecycle, fresh measured feedback, cancellation and observed completion only after the reference path meets those criteria. Preserve SONIC's sole motor-command ownership.
 3. **Validate Dex3 and contact.** Establish anatomical joint mapping, limits, tool frames, contact behavior and recovery while holding an object.
 4. **Connect calibrated perception and the task.** Calibrate the D435i/tool transforms and timestamps, then build the known-pose grasp/place sequence, object localization, and outcome verification. Commission the exact PC2 build separately under local supervision.

@@ -28,8 +28,6 @@ import math
 import signal
 from typing import Any
 
-import rerun as rr
-
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.protocol.pubsub.impl.zenohpubsub import Zenoh
 from dimos.robot.unitree.g1.config import G1
@@ -49,6 +47,8 @@ def costmap(grid: Any) -> Any:
 
 def robot_marker(odom: Odometry) -> Any:
     """The planner's footprint (G1 width clearance) and a heading arrow, on the floor."""
+    import rerun as rr
+
     assert G1.width_clearance is not None
     radius, z = G1.width_clearance / 2, FLOOR_Z + 0.05
     x, y, yaw = odom.x, odom.y, odom.yaw

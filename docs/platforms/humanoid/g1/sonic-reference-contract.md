@@ -1,6 +1,6 @@
 # External SONIC reference contract: offline validation
 
-This is the next step after [live feedback validation](/docs/platforms/humanoid/g1/sonic-feedback.md#active-planner-session-2026-10-06). DimOS can now **encode reference bytes offline** for the inspected PC2 publisher/receiver format. It does not publish them, start a controller, change its mode or execute a manipulation plan.
+This is the next step after [live feedback validation](/docs/platforms/humanoid/g1/sonic-feedback.md#active-planner-session-2026-10-06). dimOS can now **encode reference bytes offline** for the inspected PC2 publisher/receiver format. It does not publish them, start a controller, change its mode or execute a manipulation plan.
 
 The implementation is sonic_reference.py (`/dimos/robot/unitree/g1/sonic_reference.py`). The last observed real session used `--input-type keyboard`; the interface audited here requires a separately commissioned `zmq_manager` session. The robot session was left unchanged.
 
@@ -20,7 +20,7 @@ Each packet is one topic prefix, a 1,280-byte zero-padded JSON header, then orde
 | `left_hand_joints` | float32 | `[1, 7]` |
 | `right_hand_joints` | float32 | `[1, 7]` |
 
-Wrong lengths, booleans/strings in numeric vectors, nonfinite or overflowing float32 values, and invalid indices are rejected. This checks wire representation. It does **not** check calibrated hand limits, token validity for a policy, collisions, support conditions or end-effector accuracy. Zero tokens are not an established stationary posture. These tokens are not the Cartesian poses or joint trajectories produced in the earlier DimOS manipulation exercises.
+Wrong lengths, booleans/strings in numeric vectors, nonfinite or overflowing float32 values, and invalid indices are rejected. This checks wire representation. It does **not** check calibrated hand limits, token validity for a policy, collisions, support conditions or end-effector accuracy. Zero tokens are not an established stationary posture. These tokens are not the Cartesian poses or joint trajectories produced in the earlier dimOS manipulation exercises.
 
 The installed streamer's helper couples `stop = not start`. The new encoder requires all three flags explicitly so a mode-only request need not imply shutdown or startup. Both-false behavior is supported by the inspected manager's command decoder; it has not been exercised on the robot.
 

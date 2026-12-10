@@ -132,7 +132,7 @@ and response before deciding whether to change their gain or hold behavior.
 
 Then repeat the complete cycle and reach the intended cancellation injection.
 Investigate the native DDS teardown assertion separately. After those results,
-expose a bounded arm command session to DimOS planning, add short Cartesian
+expose a bounded arm command session to dimOS planning, add short Cartesian
 waypoints, and then Dex3 grasp/release actions. Camera extrinsics and grasp-point
 calibration remain necessary for the first object-to-tray task. Hardware motion
 commissioning remains a later step.

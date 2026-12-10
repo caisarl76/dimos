@@ -1,13 +1,13 @@
 # Stationary SONIC reference-expiry pilot
 
-Authorized scope: local DimOS → rebuilt SONIC → MuJoCo, private network namespace with only loopback. No PC2 changes or real-robot commands.
+Authorized scope: local dimOS → rebuilt SONIC → MuJoCo, private network namespace with only loopback. No PC2 changes or real-robot commands.
 
 Base SONIC source: `7c6d710b783a984ede504d24a65bc70e486b3b1d`, isolated worktree `/tmp/dimos-sonic-expiry-20261006`, branch `jihun/fix/sonic-reference-expiry`.
 
 ## Contract
 
 - Explicit `--reference-timeout-ms 50..2000`; omission preserves existing operation. Requires `zmq_manager`, planner and encoder. Tests use 200 ms; this value is experimental, not a commissioned hardware setting.
-- Guarded mode accepts the DimOS encoder's single-frame v4 message: token64 f32, index i64, two hand7 f32 vectors, finite values and exact layouts. Command input requires three u8 boolean scalars. Planner movement/VR topic and endpoint keyboard switching are disabled for this stationary pilot.
+- Guarded mode accepts the dimOS encoder's single-frame v4 message: token64 f32, index i64, two hand7 f32 vectors, finite values and exact layouts. Command input requires three u8 boolean scalars. Planner movement/VR topic and endpoint keyboard switching are disabled for this stationary pilot.
 - The receiver's monotonic clock owns expiry. Stream entry starts a bounded first-reference deadline. Only an entirely validated, strictly increasing reference index refreshes it. Checking the deadline and accepting a frame share one mutex. The index high-water survives re-arm for the lifetime of the receiver.
 - At expiry, incoming references cannot revive the stream. The manager requests planner IDLE and clears pending movement state. An already queued stop remains effective. Cached external reference data can remain in use during planner initialization; expiry does not imply instantaneous physical stopping.
 - Recovery requires the receiver to consume a valid planner=true command and then a separate stream command. A publisher must observe feedback between these commands; sending both quickly can collapse them in the existing latest-command buffer.

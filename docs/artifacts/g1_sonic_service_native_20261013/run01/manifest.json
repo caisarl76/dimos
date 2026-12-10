@@ -62,7 +62,7 @@
   "source_fps": 50,
   "duration_seconds_after_running": 6.0,
   "replan_interval_seconds": 0.35,
-  "execution_boundary": "SonicServiceModule + SonicExecutionModule / two DimOS workers",
+  "execution_boundary": "SonicServiceModule + SonicExecutionModule / two dimOS workers",
   "wire_clock": "independent SUB receipt time, not publisher emission time",
   "scene": "/home/jihun/work/GR00T-WholeBodyControl/gear_sonic/data/robot_model/model_data/g1/scene_43dof.xml",
   "learned_inference": true,

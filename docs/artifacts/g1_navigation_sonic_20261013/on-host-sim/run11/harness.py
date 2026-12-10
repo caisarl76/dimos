@@ -23,6 +23,10 @@ import subprocess
 import time
 from typing import Any
 
+from demo_navigation_noise import (
+    ConversionTrace,
+    FixedHeadingFixture,
+)
 import numpy as np
 import zmq
 
@@ -38,10 +42,6 @@ from dimos.robot.unitree.g1.sonic_feedback import TOPIC
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
 from dimos.robot.unitree.g1.sonic_reference import encode_command
 from dimos.robot.unitree.g1.sonic_session import SonicModelProfile
-from demo_navigation_noise import (
-    ConversionTrace,
-    FixedHeadingFixture,
-)
 
 
 def isolated(host_netns: str) -> None:

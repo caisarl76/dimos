@@ -1,8 +1,8 @@
-# Read-only SONIC feedback in DimOS
+# Read-only SONIC feedback in dimOS
 
-This adapter receives telemetry from the external C++ `g1_deploy_onnx_ref` runtime. It is the first implementation step in the [service plan](/docs/platforms/humanoid/g1/service-development-plan.md). It creates one ZeroMQ SUB socket and exposes DimOS streams and read RPCs. Starting or stopping it does not launch, stop, or send commands to the robot controller.
+This adapter receives telemetry from the external C++ `g1_deploy_onnx_ref` runtime. It is the first implementation step in the [service plan](/docs/platforms/humanoid/g1/service-development-plan.md). It creates one ZeroMQ SUB socket and exposes dimOS streams and read RPCs. Starting or stopping it does not launch, stop, or send commands to the robot controller.
 
-The implementation is in this workstation checkout. It has not been copied to PC2. It targets the inspected 29-body-joint, two-Dex3 deployment on `pc2_222`; a controller without both hand arrays will be rejected rather than given invented zero hand states. This is local integration work, not a claim that upstream DimOS main includes SONIC support.
+The implementation is in this workstation checkout. It has not been copied to PC2. It targets the inspected 29-body-joint, two-Dex3 deployment on `pc2_222`; a controller without both hand arrays will be rejected rather than given invented zero hand states. This is local integration work, not a claim that upstream dimOS main includes SONIC support.
 
 ## Run the bounded check
 
@@ -57,7 +57,7 @@ Joint positions are radians and velocities radians/second. Body values are alrea
 
 ### Receiver guard status
 
-The [local C++ expiry prototype](/docs/platforms/humanoid/g1/sonic-reference-expiry.md) publishes an additional `reference_guard` object. DimOS now validates it and exposes it as an immutable `SonicReferenceGuard` on the same feedback sample. This extension has been exercised with the guarded controller in isolated MuJoCo; it has not been installed on PC2.
+The [local C++ expiry prototype](/docs/platforms/humanoid/g1/sonic-reference-expiry.md) publishes an additional `reference_guard` object. dimOS now validates it and exposes it as an immutable `SonicReferenceGuard` on the same feedback sample. This extension has been exercised with the guarded controller in isolated MuJoCo; it has not been installed on PC2.
 
 For an already-started module, a read-only inspection is:
 
@@ -84,7 +84,7 @@ else:
 | `rejected`, `epoch` | Receiver reference rejection count and arm generation. These differ from the subscriber's telemetry packet counters. |
 | `age_ms` | Receiver's monotonic age since accepted receipt, or since arm during first-frame grace; `-1` means unavailable. Previous-epoch indices can remain during that grace period. |
 
-A legacy packet without this object still decodes, with `reference_guard=None`. DimOS does not infer planner confirmation from legacy visualization fields. A present but incomplete, mistyped, nonfinite or contradictory guard object rejects the entire packet and does not refresh the cache. `get_status()` hides old guard state when feedback becomes stale, faulted or stopped. Stream consumers must likewise expire their cached sample.
+A legacy packet without this object still decodes, with `reference_guard=None`. dimOS does not infer planner confirmation from legacy visualization fields. A present but incomplete, mistyped, nonfinite or contradictory guard object rejects the entire packet and does not refresh the cache. `get_status()` hides old guard state when feedback becomes stale, faulted or stopped. Stream consumers must likewise expire their cached sample.
 
 Validation added 32 feedback cases, bringing the feedback suite to **68 passing tests**. Together with the reference encoder's 55 tests and 14 existing G1 TF/registry checks, **137 checks passed**. The real module also passed the 20-assertion isolated fault trial; 1,042 previously recorded frames decoded with matching guard fields. See the [typed feedback and moving-reference report](/docs/platforms/humanoid/g1/sonic-arm-reference-validation.md) for runtime evidence and limits. No new motion RPC or motor writer was added.
 
@@ -138,7 +138,7 @@ ssh -o BatchMode=yes -o ConnectTimeout=8 pc2_222 \
   /tmp/g1-sonic-dds-capture.json --max-gap 0.05
 ```
 
-The [offline analyzer](/scripts/demo_g1_sonic_dds_compare.py) reuses the actual DimOS decoder on the saved SONIC wire bytes. It reports maximum absolute position/velocity differences for each joint, comparing the unchanged motor slots. It rejects repeated SONIC indices and declines pairs whose local read times differ by more than 50 ms, whose DDS values are invalid, or whose topic had multiple observed DDS publication handles. The 50 ms setting is a diagnostic pairing limit, not a sensor-age guarantee or validated control deadline. The capture records at most 20 SONIC rows per second, while counting all packets it receives.
+The [offline analyzer](/scripts/demo_g1_sonic_dds_compare.py) reuses the actual dimOS decoder on the saved SONIC wire bytes. It reports maximum absolute position/velocity differences for each joint, comparing the unchanged motor slots. It rejects repeated SONIC indices and declines pairs whose local read times differ by more than 50 ms, whose DDS values are invalid, or whose topic had multiple observed DDS publication handles. The 50 ms setting is a diagnostic pairing limit, not a sensor-age guarantee or validated control deadline. The capture records at most 20 SONIC rows per second, while counting all packets it receives.
 
 `comparison_available` (exit 0) means each group has at least one usable pair; it does **not** mean the errors are acceptable. Inspect the per-joint errors and read-time gaps. `insufficient_data` (exit 2) means one or more groups lack a usable pair. In particular, no SONIC publisher produces no comparison even when DDS is healthy. Agreement in stationary or symmetric poses cannot prove every joint permutation or anatomical finger label. These are local read times, not simultaneous sensor capture times, and a new SONIC index does not prove fresh underlying DDS measurements.
 
@@ -159,7 +159,7 @@ Evidence: [raw capture](/docs/artifacts/g1_pc2_222_20261006/sonic-dds-followup-c
 
 ### Active planner session, 2026-10-06
 
-The user reported SONIC active in planner mode. A five-second run of the actual DimOS feedback module against `tcp://192.168.0.222:5557` accepted **249 packets**, with zero invalid packets, zero rejected indices and no receiver error. Final status was `fresh`, with local arrival age **18.49 ms**. Its last source timestamp was `None` because the wire `ros_timestamp` was zero; this does not resolve camera/robot time synchronization.
+The user reported SONIC active in planner mode. A five-second run of the actual dimOS feedback module against `tcp://192.168.0.222:5557` accepted **249 packets**, with zero invalid packets, zero rejected indices and no receiver error. Final status was `fresh`, with local arrival age **18.49 ms**. Its last source timestamp was `None` because the wire `ros_timestamp` was zero; this does not resolve camera/robot time synchronization.
 
 A separate eight-second PC2 capture, starting at `2026-10-06T09:40:50.607839+00:00` on PC2's clock, received **400 SONIC packets**, approximately 50 Hz, and retained 134 rows. All 134 decoded successfully with increasing indices. One body row preceded the first DDS body sample and was left unpaired. Each DDS topic had one observed publication handle.
 

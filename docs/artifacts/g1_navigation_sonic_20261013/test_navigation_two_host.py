@@ -263,7 +263,7 @@ def test_peer_call_skips_a_late_reply_to_an_earlier_timed_out_call(monkeypatch):
         "    op = json.loads(line)['op']\n"
         "    if op == 'stop':\n"
         "        print(json.dumps({'op': 'tele'}), flush=True)\n"
-        "    print('a DimOS log line', flush=True)\n"
+        "    print('a dimOS log line', flush=True)\n"
         "    print(json.dumps({'op': op}), flush=True)\n"
     )
     peer = object.__new__(PeerHost)

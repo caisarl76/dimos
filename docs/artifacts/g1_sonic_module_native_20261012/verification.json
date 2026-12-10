@@ -1,6 +1,6 @@
 {
   "date": "2026-10-12",
-  "scope": "Actual DimOS SonicExecutionModule blueprint/worker RPC with live Pi0.5, guarded native SONIC and MuJoCo",
+  "scope": "Actual dimOS SonicExecutionModule blueprint/worker RPC with live Pi0.5, guarded native SONIC and MuJoCo",
   "authoritative_run": "run05",
   "validation": {
     "focused_sonic_tests": 238,

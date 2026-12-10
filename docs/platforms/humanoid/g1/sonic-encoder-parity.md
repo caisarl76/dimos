@@ -62,11 +62,11 @@ cd /home/jihun/work/dimos_dev
   --encoder /tmp/dimos-sonic-sim-assets-20261006/model_encoder.onnx
 ```
 
-The diagnostic patch (`/docs/artifacts/g1_sonic_parity_20261007/encoder-parity-diagnostic.patch`) adds logging to the preceding guarded native controller. The previous worktree's source and tested binary were restored after building the separate diagnostic binary. [Native provenance](/docs/artifacts/g1_sonic_parity_20261007/native-provenance.json) records the hashes. Diagnostic logging adds workload; its timing measurements are observations under that workload. No production DimOS module changed in this step.
+The diagnostic patch (`/docs/artifacts/g1_sonic_parity_20261007/encoder-parity-diagnostic.patch`) adds logging to the preceding guarded native controller. The previous worktree's source and tested binary were restored after building the separate diagnostic binary. [Native provenance](/docs/artifacts/g1_sonic_parity_20261007/native-provenance.json) records the hashes. Diagnostic logging adds workload; its timing measurements are observations under that workload. No production dimOS module changed in this step.
 
 ## Next implementation milestone
 
-Input conversion and reference-content delivery now have direct evidence. The next milestone is a **bounded reach driven by measured feedback in simulation**: define the measured goal, reference limits, completion tolerances, settling interval, timeout and planner handback behavior. It must account for the observed token plateaus and whole-body response, then pass repeated unloaded trials before becoming a DimOS manipulation executor.
+Input conversion and reference-content delivery now have direct evidence. The next milestone is a **bounded reach driven by measured feedback in simulation**: define the measured goal, reference limits, completion tolerances, settling interval, timeout and planner handback behavior. It must account for the observed token plateaus and whole-body response, then pass repeated unloaded trials before becoming a dimOS manipulation executor.
 
 The existing open-loop reference test remains a failed accuracy baseline. Dex3 grasping, calibrated end-effector accuracy and the object-to-tray task still follow the successful reach milestone. The [service plan](/docs/platforms/humanoid/g1/service-development-plan.md) remains the broader roadmap.
 

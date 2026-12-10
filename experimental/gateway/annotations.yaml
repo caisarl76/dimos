@@ -483,6 +483,39 @@ robots:
         unitree-g1-teleop:
           title: G1 VR teleop + recording
           description: GR00T whole-body control, WebXR arm teleop, manipulation and episode recording.
+        # SONIC stacks run from their own deploy scripts on the robot's PC2 and a workstation, not from the gateway.
+        unitree-g1-sonic-arm:
+          title: G1 SONIC arm
+          description: Left-arm motion skill and head camera over a separately launched, guarded SONIC controller.
+          hidden: true
+        unitree-g1-sonic-arm-agentic:
+          title: G1 SONIC arm + agent
+          description: SONIC arm skills driven by an LLM agent.
+          hidden: true
+        unitree-g1-sonic-arm-dual:
+          title: Two G1 SONIC arms
+          description: Two G1s' arm skills and gestures over separately launched SONIC controllers.
+          hidden: true
+        unitree-g1-sonic-arm-dual-agentic:
+          title: Two G1 SONIC arms + agent
+          description: Two G1s' SONIC arm skills and gestures, driven by an LLM agent.
+          hidden: true
+        unitree-g1-sonic-navigation-agent:
+          title: G1 SONIC navigation agent
+          description: Workstation LLM agent that calls the SONIC navigation skills served on PC2.
+          hidden: true
+        unitree-g1-sonic-navigation-pc2:
+          title: G1 SONIC navigation, PC2 half
+          description: The PC2 half of SONIC navigation, on the robot's PC2; read-only sensor sender, relay and the one execution owner.
+          hidden: true
+        unitree-g1-sonic-navigation-pc2-agentic:
+          title: G1 SONIC navigation, PC2 half + agent skills
+          description: The PC2 navigation graph plus agent skills, served over MCP to a workstation agent.
+          hidden: true
+        unitree-g1-sonic-navigation-peer:
+          title: G1 SONIC navigation, workstation half
+          description: Sensor receiver, Point-LIO, mapping and A* for SONIC navigation, on the workstation.
+          hidden: true
     r1pro:
       name: Galaxea R1 Pro
       description: Galaxea's wheeled two-arm robot, over ROS.

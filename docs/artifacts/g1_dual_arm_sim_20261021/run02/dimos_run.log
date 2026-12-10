@@ -1,4 +1,4 @@
-17:47:13.532 [inf][imos/cli/commands/lifecycle.py] Starting DimOS
+17:47:13.532 [inf][imos/cli/commands/lifecycle.py] Starting dimOS
 17:47:13.951 [inf][dination/module_coordinator.py] Building the blueprint
 17:47:13.954 [inf][dination/module_coordinator.py] Starting the modules
 17:47:13.985 [inf][ation/worker_manager_python.py] Worker pool started. n_workers=2
@@ -13,7 +13,7 @@
 17:47:17.345 [inf][dination/module_coordinator.py] Blueprint started build_s=0.003 deploy_s=0.777 slowest_starts={'dualsonicarmskillcontainer': 1.047, 'mcpserver': 0.009, 'g1_223': 0.009, 'g1_222': 0.003, 'mcpclient': 0.003} start_s=2.542 wire_s=0.023
 ✓ All modules started (5 modules)
 ✓ Health check passed
-✓ DimOS running in background
+✓ dimOS running in background
 
   Run ID:    20261022-024713-660e-unitree-g1-sonic-arm-dual-agentic
   Log:       /home/jihun/work/dimos-dual-g1/logs/20261022-024713-660e-unitree-g1-sonic-arm-dual-agentic

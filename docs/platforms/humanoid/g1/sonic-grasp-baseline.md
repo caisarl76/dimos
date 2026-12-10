@@ -3,13 +3,13 @@
 Work on 2026-10-09–12 continues the [bottle-to-tray baseline](/docs/platforms/humanoid/g1/sonic-pick-place-baseline.md).
 The objective is a measured grasp and lift before adding transfer to the tray.
 All motion experiments here use local simulation. On October 12 a separate,
-read-only SSH check of `pc2` (`192.168.0.223`) found no matching SONIC/DimOS
+read-only SSH check of `pc2` (`192.168.0.223`) found no matching SONIC/dimOS
 process or TCP listener on ports 5555–5557. No hardware mode or actuator command
 was sent. This snapshot does not describe `pc2_222`.
 
 ## What this stage establishes
 
-The standing G1 performed a measured grasp, lift and hold through DimOS and
+The standing G1 performed a measured grasp, lift and hold through dimOS and
 native SONIC in `native08`. The bottle bottom reached **0.79094 m**, about
 **91 mm above the table**. The independent score recorded a supported finger
 lift, then a drop during lowering. This establishes one simulated lift;
@@ -96,7 +96,7 @@ World wrist target + measured floating-base pose
   → orientation-aware IK
   → bounded joint-reference feedback (0.12 rad/s reference slew)
   → SONIC encoder: 64 tokens + 14 finger targets
-  → DimOS SonicTaskSession: guarded v4 streaming
+  → dimOS SonicTaskSession: guarded v4 streaming
   → native SONIC: body and hand DDS
   → MuJoCo G1
 ```
@@ -104,7 +104,7 @@ World wrist target + measured floating-base pose
 Only native SONIC publishes robot actuator commands. The probe uses simulation
 ground truth, not camera perception or Pi0.5 inference. The left hand retains
 its captured target while the right hand performs the task. This artifact is
-an experiment, not a registered DimOS service or a collision-planned hardware
+an experiment, not a registered dimOS service or a collision-planned hardware
 controller.
 
 Stages are raised preparation, right-hand opening, pregrasp, approach, closure,
@@ -318,5 +318,5 @@ resolve that requirement.
 Before a physical object trial, measure the real bottle/table/tray, establish
 camera-to-robot calibration and physical hand limits, and verify the service's
 unloaded motions and loaded-object recovery under the actual controller.
-Package the verified sequence as a DimOS service once those behavior boundaries
+Package the verified sequence as a dimOS service once those behavior boundaries
 are measured. Navigation comes after the fixed-table service is repeatable.

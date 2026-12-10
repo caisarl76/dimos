@@ -181,7 +181,7 @@ evaluated as such; this audit does not silently enable one.
 After selecting and validating the timing contract, connect the measured-state
 producer, exercise camera/state dropout handling, confirm physical finger
 mapping and bottle/tray camera framing, and commission a supervised service
-run with a matching policy. DimOS continues to own task orchestration and
+run with a matching policy. dimOS continues to own task orchestration and
 observation handling; LeRobot supplies the policy and SONIC owns motor control.
 
 ## Follow-up: available publisher sources and external camera
@@ -224,7 +224,7 @@ Do not feed this external camera's stamp directly into
 `SonicObservationModule.handle_color_image()`, whose input contract is an
 original same-host UNIX camera timestamp. A source adapter must preserve
 provenance instead of relabeling the filtered stamp. The existing native
-DimOS RealSense route remains a separate option when camera ownership is
+dimOS RealSense route remains a separate option when camera ownership is
 available; its timestamp-error bound still needs commissioning.
 
 The first process check saw SONIC PID 7227 using `--input-type zmq_manager`

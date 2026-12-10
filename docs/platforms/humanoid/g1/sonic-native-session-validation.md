@@ -1,7 +1,7 @@
 # Native SONIC task-session validation
 
 Verified 2026-10-09, continuing the `20261008` session artifacts. The new
-DimOS `SonicTaskSession` ran against the guarded native C++ SONIC controller
+dimOS `SonicTaskSession` ran against the guarded native C++ SONIC controller
 and dynamic MuJoCo G1 simulation. One recorded episode and four fault cases
 passed their declared control/session checks. A separate native smoke test
 passed before the full run. No physical G1 commands were sent.
@@ -9,7 +9,7 @@ passed before the full run. No physical G1 commands were sent.
 This extends the [offline session foundation](/docs/platforms/humanoid/g1/sonic-task-session.md).
 Production session code needed no changes during this native validation.
 The new runner is a bounded experiment, not yet a production transport module
-or registered DimOS blueprint.
+or registered dimOS blueprint.
 
 ## Inspect the motion
 
@@ -34,7 +34,7 @@ the 43-DoF G1/Dex3 scene; elastic support was released before each task session.
 The controller binary SHA-256 matched the earlier expiry validation:
 `b9a95ae89b4ce328526715b0cee30689d06dbf5c23f23479dc64ddbfce19750e`.
 The [manifest](/docs/artifacts/g1_sonic_native_session_20261008/run01/manifest.json)
-pins the binary, DimOS/session/serializer sources, simulator helper, model
+pins the binary, dimOS/session/serializer sources, simulator helper, model
 assets and dataset files. GPU 1 was used; existing GPU workloads were left
 running.
 

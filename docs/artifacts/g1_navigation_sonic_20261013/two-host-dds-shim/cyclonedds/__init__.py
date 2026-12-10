@@ -111,7 +111,7 @@ class _Recording:
         self.imu = self.imu[inside]
         assert self.base + self.span - self.imu[-1, 1] < 0.02, "IMU must cover the loop"
         # One replay clock per run, shared by restarted sender processes: a real
-        # sensor keeps its clock when the DimOS process restarts.
+        # sensor keeps its clock when the dimOS process restarts.
         epoch = _OUTPUT / "replay-epoch.json"
         if not epoch.exists():
             epoch.write_text(json.dumps({"monotonic": time.monotonic()}))

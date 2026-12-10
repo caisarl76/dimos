@@ -1,6 +1,6 @@
 # G1 SONIC service implementation log
 
-DimOS manages the service, while the existing external C++ SONIC controller owns body and hand motor commands. Integration validation precedes the stationary object-to-tray service. The current checkpoint establishes feedback and guarded planner handover, but arm tracking does not yet support precise manipulation execution.
+dimOS manages the service, while the existing external C++ SONIC controller owns body and hand motor commands. Integration validation precedes the stationary object-to-tray service. The current checkpoint establishes feedback and guarded planner handover, but arm tracking does not yet support precise manipulation execution.
 
 ## Checkpoint records
 
@@ -13,7 +13,7 @@ DimOS manages the service, while the existing external C++ SONIC controller owns
 | Area | Current status | Evidence category |
 |---|---|---|
 | Hardware inventory and D435i acquisition | Checked on `pc2_222`; camera-to-robot calibration and time synchronization remain. | Hardware-observed; calibration and timing still unverified. |
-| SONIC feedback into DimOS | Implemented locally; real telemetry previously compared against independently subscribed DDS measurements. | Implemented and hardware-observed for passive feedback. |
+| SONIC feedback into dimOS | Implemented locally; real telemetry previously compared against independently subscribed DDS measurements. | Implemented and hardware-observed for passive feedback. |
 | Reference expiry and planner handover | Local receiver prototype validated in isolated MuJoCo simulation. | Implemented as a local prototype and simulation-tested. |
 | Small arm reference through SONIC | Tested in simulation; a requested +0.100 rad change produced +0.031 rad of measured movement. Tracking accuracy did not meet the criterion. | Simulation-tested with a failed tracking result; hardware tracking still unverified. |
 | Dex3 grasping and object-to-tray service | Still to implement and validate. | Still unverified. |

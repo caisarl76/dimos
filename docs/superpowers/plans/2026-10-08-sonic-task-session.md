@@ -2,13 +2,13 @@
 
 > **For agentic workers:** Use superpowers:executing-plans for inline implementation and a final independent review.
 
-**Goal:** Implement and test a transport-free DimOS session around an already-running, guarded SONIC controller.
+**Goal:** Implement and test a transport-free dimOS session around an already-running, guarded SONIC controller.
 
 **Architecture:** One single-threaded, one-shot session owns a supplied packet sink. The caller supplies monotonic time and decoded feedback, so tests need neither sockets nor sleeps. A profile pins sonic78 source FPS, hand order, and explicit native-planner handback; an incremental journal records lifecycle outcomes.
 
-**Tech stack:** Python dataclasses/enums, NumPy, existing DimOS SONIC codecs, pytest.
+**Tech stack:** Python dataclasses/enums, NumPy, existing dimOS SONIC codecs, pytest.
 
-**Spec:** [LeRobot integration reference](/docs/platforms/humanoid/g1/lerobot-sonic-integration-reference.md), especially “Work to carry into the DimOS adapter”. The user's latest “proceed” authorizes this next offline stage.
+**Spec:** [LeRobot integration reference](/docs/platforms/humanoid/g1/lerobot-sonic-integration-reference.md), especially “Work to carry into the dimOS adapter”. The user's latest “proceed” authorizes this next offline stage.
 
 ## Constraints and decisions
 

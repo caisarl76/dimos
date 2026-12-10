@@ -15,7 +15,7 @@ path check, name-based mappings, and per-joint tracking validation.
 - An operator-only finger-order RPC that runs through the same session.
 - MuJoCo e2e with per-joint tracking windows.
 
-**Tech Stack:** Python 3.12, numpy, MuJoCo, DimOS skills, pytest, `sonic_sim_peer`.
+**Tech Stack:** Python 3.12, numpy, MuJoCo, dimOS skills, pytest, `sonic_sim_peer`.
 
 **Spec:** `docs/superpowers/specs/2026-10-23-g1-imported-gestures-design.md`, approved 2026-10-23.
 It builds on local commit `c70216be0` (Phase 1: `PEAK_SPEED` 0.75), plus the PR #1 review fixes, which land first.

@@ -1,7 +1,7 @@
-# SONIC execution as a DimOS module
+# SONIC execution as a dimOS module
 
 The refocused work packages the existing SONIC session as a reusable service
-component. DimOS owns requests, execution status, cancellation and evidence;
+component. dimOS owns requests, execution status, cancellation and evidence;
 an external action source supplies motion, and SONIC retains motor control.
 Grasp geometry and policy training remain separate work.
 
@@ -21,7 +21,7 @@ flowchart LR
 ## What is implemented
 
 [`SonicExecutionModule`](/dimos/robot/unitree/g1/sonic_execution_module.py)
-wraps [`SonicTaskSession`](sonic-task-session.md) in the normal DimOS module
+wraps [`SonicTaskSession`](sonic-task-session.md) in the normal dimOS module
 lifecycle. One module event loop owns the ZMQ publisher, telemetry subscriber,
 session state and all mutating RPCs. Inference runs outside that loop.
 
@@ -159,7 +159,7 @@ record this module-packaging step. No native controller, physics simulation,
 GPU inference server or hardware connection was started for these checks.
 
 The adjacent tests use real loopback TCP ZMQ sockets and a scripted protocol
-peer, including a DimOS worker-process RPC case. The peer is not a physics
+peer, including a dimOS worker-process RPC case. The peer is not a physics
 simulation or native SONIC. Tests cover passive startup, exclusive binding,
 streaming/finish, cancellation, stale observations, missing feedback,
 subscription loss, action-source failure, task isolation and bounded shutdown.

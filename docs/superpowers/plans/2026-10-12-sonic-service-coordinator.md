@@ -2,7 +2,7 @@
 
 The user confirmed the next step after native execution-module validation:
 package the existing observation/inference/supervision flow as a reusable
-DimOS service coordinator. SONIC remains the motor controller. The action
+dimOS service coordinator. SONIC remains the motor controller. The action
 provider remains LeRobot; this work does not implement a new grasp policy.
 
 ## Interface and scope

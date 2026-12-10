@@ -1,6 +1,6 @@
 {
   "date": "2026-10-12",
-  "scope": "Reusable DimOS execution module for the existing guarded SONIC session",
+  "scope": "Reusable dimOS execution module for the existing guarded SONIC session",
   "validation": {
     "focused_sonic_tests": {
       "passed": 232,
@@ -34,7 +34,7 @@
   "gpu_inference_started": false,
   "notes": [
     "Real local TCP ZMQ peer simulates protocol state, not physics.",
-    "DimOS worker-process RPC was exercised.",
+    "dimOS worker-process RPC was exercised.",
     "Concurrent stop regression failed before lifecycle serialization and passed afterward.",
     "Initial registry generator reports uncommitted changes by design; generated-file comparison then passed.",
     "Sandbox socket denial prevented initial final-check runs; authorized reruns succeeded.",

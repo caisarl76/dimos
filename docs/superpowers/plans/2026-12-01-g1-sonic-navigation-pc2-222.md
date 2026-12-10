@@ -108,7 +108,7 @@
   - uv, with `UV_PYTHON_INSTALL_DIR=/opt/navigation/python`, `UV_CACHE_DIR=/opt/navigation/uv-cache` and `UV_LINK_MODE=copy`;
   - CycloneDDS 0.10.5 built into `/opt/cyclonedds`, with the same cmake flags as the archived `g1_navigation_20261009/Dockerfile`.
 
-  It has no nix, Rust, FAST-LIO or DimOS source.
+  It has no nix, Rust, FAST-LIO or dimOS source.
 - `snapshot_environments.py` is the archived `g1_navigation_20261009/snapshot_environments.py`, unchanged (the same 1,232-file rule).
 
 - [ ] **Step 1: Failing tests** in `test_sonic_navigation_pc2_launch.py` (the `host` fixture writes a `host.env`):
@@ -184,7 +184,7 @@
   - `--pc2 222` for the walk harness, and the first-session order;
   - `192.168.0.222:9990` for the agent.
 - [ ] **Step 2:** `pre-commit run --all-files`, `mypy` on the deploy package, `pytest dimos/robot/unitree/g1 -q`. Baseline from 2026-12-01: 1 known failure, `RayTracingVoxelMap` "unknown field `pre_trace_subsample`" (the stale ray-map binding). Any other failure is new and must be fixed or reported.
-- [ ] **Step 3:** Ask the user to commit. The rest of this task needs a committed HEAD, because `assemble.py` archives the DimOS source from HEAD and refuses changes under `dimos/`.
+- [ ] **Step 3:** Ask the user to commit. The rest of this task needs a committed HEAD, because `assemble.py` archives the dimOS source from HEAD and refuses changes under `dimos/`.
 - [ ] **Step 4:** From one clean checkout, run in this order: `.venv/bin/python -m dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble --host 223`, then `.venv/bin/python -m dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.assemble --host 222`. Both succeed. Then:
   - `git status --porcelain dimos/` is empty (nothing written into the source);
   - `build/sonic-navigation-pc2/223/manifest.json` `native` section equals the tracked `pc2/manifest.json` `native` section.

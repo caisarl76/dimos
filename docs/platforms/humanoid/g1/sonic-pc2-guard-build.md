@@ -5,7 +5,7 @@ exact SONIC sources installed on pc2_222 and compiled on its ARM computer.
 **The build is prepared for operator commissioning; it has not been run against
 the physical robot.** SONIC remains the body and Dex3 motor-command owner.
 
-The guard addresses a specific integration problem: if DimOS stops supplying
+The guard addresses a specific integration problem: if dimOS stops supplying
 fresh references, the receiver requests an idle planner handback instead of
 retaining its last external reference indefinitely. The provisional timeout is
 200 ms. This bounds the receiver's reference lease, not physical stopping time.
@@ -30,7 +30,7 @@ PC2 package: `/home/unitree/dimos-sonic-guard-20261014`.
   installation. Keep the original checkout in place while using this package.
 - The build uses GCC 11.4, CUDA 12.6, TensorRT 10.3 and ONNX Runtime 1.16.3.
   `HAS_ROS2=0`: `--output-type all` exposes the available ZMQ output in this build.
-  ROS2 is not required for this DimOS/SONIC route.
+  ROS2 is not required for this dimOS/SONIC route.
 
 Original binary SHA256:
 `5526b184875f6f5e392cf6a5c95a8f55ab2d0a698177078a214db2231a0ec425`.
@@ -68,7 +68,7 @@ PID 2952 and the original SONIC PID 3355 were running. SONIC used
 Camera and telemetry ports 5555/5557 were listening; no local reference publisher
 was listening on 5556. These are point-in-time observations, not persistent PIDs.
 
-The prepared launcher therefore defaults to **127.0.0.1:5556 on PC2**. DimOS's
+The prepared launcher therefore defaults to **127.0.0.1:5556 on PC2**. dimOS's
 local observation/session/execution adapters will own that publisher in the next
 commissioning step. The previous workstation route, 192.168.0.62, can be selected
 explicitly, but the delivery timestamps used by those adapters require a shared

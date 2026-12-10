@@ -18,7 +18,7 @@ measured accuracy, the latter taken over the hold.
   - switches `point_at_object` to forearm mode.
 - **MuJoCo e2e:** checks hold-window accuracy against the report.
 
-**Tech Stack:** Python 3.12, numpy, MuJoCo, DimOS skills, pytest, and the in-repo MuJoCo stand-in
+**Tech Stack:** Python 3.12, numpy, MuJoCo, dimOS skills, pytest, and the in-repo MuJoCo stand-in
 (`sonic_sim_peer`).
 
 **Spec:** `docs/superpowers/specs/2026-10-22-g1-forearm-pointing-design.md` (approved 2026-10-22,

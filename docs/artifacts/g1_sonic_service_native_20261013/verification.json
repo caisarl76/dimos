@@ -1,6 +1,6 @@
 {
   "completed_date": "2026-10-13",
-  "scope": "Native MuJoCo/Pi0.5 validation through SonicServiceModule and SonicExecutionModule in two DimOS workers",
+  "scope": "Native MuJoCo/Pi0.5 validation through SonicServiceModule and SonicExecutionModule in two dimOS workers",
   "authoritative_run": "run01",
   "native_trial_count": 1,
   "hardware_connected": false,
@@ -154,7 +154,7 @@
     "policy_recorder_stopped": true,
     "owned_policy_pid_reaped": 683031,
     "owned_policy_reap_evidence": "run01-launch.log final line",
-    "host_process_and_gpu_check": "Observed after run/render in this session using escalated host process/GPU listings: owned harness, policy boot and native controller absent; existing policy PID 1212423 and DimOS simulator PID 3707867 retained; GPU 1 allocation released"
+    "host_process_and_gpu_check": "Observed after run/render in this session using escalated host process/GPU listings: owned harness, policy boot and native controller absent; existing policy PID 1212423 and dimOS simulator PID 3707867 retained; GPU 1 allocation released"
   },
   "replay": {
     "video": "run01/replay/live_policy_replay.mp4",

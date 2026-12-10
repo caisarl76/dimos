@@ -1,4 +1,4 @@
-# LeRobot SONIC streaming reference for the DimOS service
+# LeRobot SONIC streaming reference for the dimOS service
 
 Inspected 2026-10-08: `/home/jihun/work/lerobot`, commit
 `bca7f48e49e3f3b0b0035e6e58980118939cb7ed`. Source hashes and dataset hashes are
@@ -6,7 +6,7 @@ recorded in the [offline compatibility evidence](/docs/artifacts/g1_lerobot_soni
 
 This checkout contains an existing G1 data → training → native SONIC execution
 pipeline. It is the implementation reference for adding learned manipulation
-to the DimOS service. The latest local bottle dataset already contains the
+to the dimOS service. The latest local bottle dataset already contains the
 motion tokens used during teleoperation; it does not need our experimental
 seven-joint feedback controller or a new joint-to-token conversion.
 
@@ -46,7 +46,7 @@ flowchart LR
     F -->|v4 token and Dex3 targets| G[Native C++ SONIC]
     G --> H[G1 body and hands]
     G -->|g1_debug feedback| E
-    I[DimOS service orchestration: proposed] -. task and lifecycle .-> F
+    I[dimOS service orchestration: proposed] -. task and lifecycle .-> F
 ```
 
 | Resource in `lerobot/examples/g1_dex3_training/` | Role in our integration |
@@ -57,12 +57,12 @@ flowchart LR
 | stream_backends.py (`/home/jihun/work/lerobot/examples/g1_dex3_training/stream_backends.py`) | Packet encoding and planner → POSE → planner lifecycle. |
 | sonic_token_stream.py (`/home/jihun/work/lerobot/examples/g1_dex3_training/sonic_token_stream.py`) | Source-rate interpolation and optional blending between policy chunks. |
 | sonic_targets.py (`/home/jihun/work/lerobot/examples/g1_dex3_training/sonic_targets.py`) | Named joint order and optional joint28/joint31 → sonic78 conversion. |
-| g1_groot_real_run.sh (`/home/jihun/work/lerobot/examples/g1_dex3_training/g1_groot_real_run.sh`) | Existing workstation/PC2 deployment recipe; contains environment-specific addresses, paths and launch actions. Read as a reference, not as a DimOS library entry point. |
+| g1_groot_real_run.sh (`/home/jihun/work/lerobot/examples/g1_dex3_training/g1_groot_real_run.sh`) | Existing workstation/PC2 deployment recipe; contains environment-specific addresses, paths and launch actions. Read as a reference, not as a dimOS library entry point. |
 | g1_head_camera_server.py (`/home/jihun/work/lerobot/examples/g1_dex3_training/g1_head_camera_server.py`) | Camera-only publishing used by this pipeline. The generic G1 robot server also takes control-related actions and is not an equivalent camera-only substitute. |
 
-The task layer can live in DimOS while the policy server remains in LeRobot's
+The task layer can live in dimOS while the policy server remains in LeRobot's
 environment and native SONIC remains the motor-command owner. A single streamer
-owns the outgoing references; adding a DimOS module must not introduce a second
+owns the outgoing references; adding a dimOS module must not introduce a second
 reference publisher alongside an active LeRobot streamer.
 
 ## Dataset and model contracts checked locally
@@ -113,12 +113,12 @@ bypass it. A model profile therefore needs both action format and source FPS.
 The policy server's current `info` response supplies image keys, shapes and
 observation-history length, but does not negotiate action format or FPS.
 
-## DimOS compatibility evidence
+## dimOS compatibility evidence
 
-The existing DimOS `encode_token_reference()` matches LeRobot's `pose_message()`
+The existing dimOS `encode_token_reference()` matches LeRobot's `pose_message()`
 byte for byte for **all 18,970 recorded actions**, in both dataset/native hand
 order and the explicit right-hand swap used by the documented MuJoCo bridge.
-The DimOS encoder itself does not permute hands. Anatomical/physical hand
+The dimOS encoder itself does not permute hands. Anatomical/physical hand
 identity is not established by a serialization comparison.
 
 Each packet is 1,604 bytes: `pose` topic + 1,280-byte padded JSON header + 64
@@ -129,7 +129,7 @@ episode-relative and must not reset a running wire sequence.
 
 Forty recorded action rows round-trip exactly through `ChunkResampler(50)` at
 their native timestamps. Eight existing resampler tests and two backend tests
-passed in the DimOS Python environment using in-memory publishers. No sockets,
+passed in the dimOS Python environment using in-memory publishers. No sockets,
 GPU inference, simulation, SSH or hardware actions were started.
 
 Reproduce the audit:
@@ -139,7 +139,7 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python \
   docs/artifacts/g1_lerobot_sonic_20261008/demo_verify_lerobot_contract.py
 ```
 
-## Work to carry into the DimOS adapter
+## Work to carry into the dimOS adapter
 
 The existing runtime is a useful behavioral reference, but a service needs
 explicit ownership, lifecycle outcomes and cancellation. Preserve these facts
@@ -151,7 +151,7 @@ when wrapping or extracting its small streaming components:
   select a startup and recovery hand policy explicitly.
 - **Completion needs observation.** The current `finish()` sends the planner
   command and prints a message; it does not wait for native planner confirmation.
-  Retain the typed reference-guard feedback and native lease developed in DimOS's
+  Retain the typed reference-guard feedback and native lease developed in dimOS's
   isolated tests. Their PC2 installation remains to be verified separately.
 - **First-chunk wait needs a deadline.** The episode's chunk/state-age checks run
   after startup and first-chunk acquisition. The first-chunk wait can continue
@@ -180,8 +180,8 @@ observed object and hand outcomes.
 ## Revised next steps
 
 1. **Completed here:** verify recorded-data conversion, source FPS, hand order
-   and LeRobot/DimOS packet compatibility without operating the robot.
-2. **Offline foundation completed:** the [DimOS task session](/docs/platforms/humanoid/g1/sonic-task-session.md)
+   and LeRobot/dimOS packet compatibility without operating the robot.
+2. **Offline foundation completed:** the [dimOS task session](/docs/platforms/humanoid/g1/sonic-task-session.md)
    implements explicit model profiles, start/status/cancel, typed feedback,
    observed handback and incremental results, with one injected publisher owner.
    The focused SONIC suite passes 182 tests; six scripted cases exercise normal

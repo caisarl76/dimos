@@ -1,7 +1,7 @@
 # SONIC service coordinator
 
 `SonicServiceModule` turns the existing observation → LeRobot inference → SONIC
-execution flow into a reusable DimOS service. It accepts a named policy, a task
+execution flow into a reusable dimOS service. It accepts a named policy, a task
 instruction and a streaming duration, then supervises one request through
 completion or cancellation. SONIC retains motor control.
 
@@ -178,7 +178,7 @@ the execution module and its configured native reference route.
 tests cover timestamps and observation rejection, admission/profile budgets,
 finish, overlap, task isolation, preflight and in-flight cancellation, frozen
 camera, policy errors, lost RPC replies, missing handback, shutdown and outcome
-reports. Two tests use actual DimOS worker RPCs: a composed blueprint with the
+reports. Two tests use actual dimOS worker RPCs: a composed blueprint with the
 observation stream and a real local policy protocol endpoint, and an unavailable
 execution endpoint to check the configured timeout.
 

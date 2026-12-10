@@ -1,8 +1,8 @@
 # SONIC receiver reference expiry: stationary simulation pilot
 
-On 2026-10-06, an opt-in receiver guard was added to an isolated C++ SONIC checkout and tested with DimOS references and MuJoCo. Repeated duplicate packets and publisher disconnection expired the stream; the controller returned to its idle planner. Late packets could not restart streaming. The physical G1 and its running controller were unchanged.
+On 2026-10-06, an opt-in receiver guard was added to an isolated C++ SONIC checkout and tested with dimOS references and MuJoCo. Repeated duplicate packets and publisher disconnection expired the stream; the controller returned to its idle planner. Late packets could not restart streaming. The physical G1 and its running controller were unchanged.
 
-This is a local prototype patch, not an upstream DimOS feature or a deployed PC2 change. The [previous trial](/docs/platforms/humanoid/g1/sonic-simulation-validation.md) measured the unmodified receiver retaining the last reference indefinitely.
+This is a local prototype patch, not an upstream dimOS feature or a deployed PC2 change. The [previous trial](/docs/platforms/humanoid/g1/sonic-simulation-validation.md) measured the unmodified receiver retaining the last reference indefinitely.
 
 ## What changed
 
@@ -37,7 +37,7 @@ The successful [run02 result](/docs/artifacts/g1_sonic_expiry_20261006/run02/res
 
 These are sampled observations from one successful trial, not guaranteed latency bounds. A final healthy-packet drain occurred before socket closure; therefore expiry appeared roughly 150 ms after closure while reference age was already about 208 ms.
 
-Across the streaming/fault/recovery interval before deliberate controller shutdown, 201 physics samples showed pelvis height **0.769–0.784 m**, maximum tilt **4.39°**, support disabled, and **zero automatic resets**. The DimOS feedback module received **1,042 valid packets**, with no malformed packets or rejected feedback indices at the final handback check. The guard's rejected reference count is a separate metric.
+Across the streaming/fault/recovery interval before deliberate controller shutdown, 201 physics samples showed pelvis height **0.769–0.784 m**, maximum tilt **4.39°**, support disabled, and **zero automatic resets**. The dimOS feedback module received **1,042 valid packets**, with no malformed packets or rejected feedback indices at the final handback check. The guard's rejected reference count is a separate metric.
 
 The private network namespace was `net:[4026533320]`, with loopback as its only interface, distinct from host namespace `net:[4026531840]`. Trial processes exited; a targeted process check found no survivors.
 
@@ -81,7 +81,7 @@ unshare --user --map-root-user --net /bin/bash -c '
 
 ## What remains before the pick-and-place service
 
-1. Receiver status is now exposed and validated through DimOS's typed feedback API. The [follow-up trial](/docs/platforms/humanoid/g1/sonic-arm-reference-validation.md) repeats all 20 runtime assertions through that API. A production command-session adapter remains to be built; handover confirmation, measured settling and task completion remain separate observations.
+1. Receiver status is now exposed and validated through dimOS's typed feedback API. The [follow-up trial](/docs/platforms/humanoid/g1/sonic-arm-reference-validation.md) repeats all 20 runtime assertions through that API. A production command-session adapter remains to be built; handover confirmation, measured settling and task completion remain separate observations.
 2. A small encoded elbow reference and interruption trial is now complete. Handover and sampled settling were observed, but the +0.1 rad reference produced only +0.031 rad of measured change and missed the incremental tracking criterion. Diagnose this reference path before offering precise arm execution. The 64-value SONIC token is a learned latent reference, not an arm joint or Cartesian target.
 3. Establish Dex3 anatomical mapping and a credible hand/contact model, then define recovery while holding an object. This unloaded trial does not establish grasp behavior.
 4. Validate camera/tool transforms and timing, then commission the exact PC2 controller build and guarded hardware procedures before connecting the object-to-tray service.

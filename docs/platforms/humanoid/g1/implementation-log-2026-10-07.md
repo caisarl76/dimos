@@ -1,6 +1,6 @@
 # G1 SONIC integration checkpoint on 2026-10-07
 
-DimOS manages the service, while the existing external C++ SONIC controller remains the sole owner of body and hand motor commands. The integration now supports typed feedback and a simulation-tested reference-expiry prototype. A small unloaded elbow-reference trial failed its incremental tracking criterion, so precise manipulation execution remains unverified. Dex3 grasping and the object-to-tray service are still to implement and validate.
+dimOS manages the service, while the existing external C++ SONIC controller remains the sole owner of body and hand motor commands. The integration now supports typed feedback and a simulation-tested reference-expiry prototype. A small unloaded elbow-reference trial failed its incremental tracking criterion, so precise manipulation execution remains unverified. Dex3 grasping and the object-to-tray service are still to implement and validate.
 
 This checkpoint covers hardware observations on 2026-10-06 and local integration trials on 2026-10-06–07. The latest trials ran on the workstation without contacting or modifying PC2 or either physical G1. The guarded controller prototype is not merged upstream or deployed on PC2. The [arm-reference walkthrough](/docs/platforms/humanoid/g1/sonic-arm-reference-validation.md) supplies the latest results; the [log index](/docs/platforms/humanoid/g1/implementation-log.md) gives the status overview.
 
@@ -8,7 +8,7 @@ This checkpoint covers hardware observations on 2026-10-06 and local integration
 
 ### Hardware inventory and camera acquisition
 
-**Hardware-observed:** the `pc2_222` inventory checked 29 body-state values, seven state slots per Dex3 hand, the robot-facing interface and D435i acquisition. Two native DimOS camera-only checks received RGB, aligned depth, calibration messages and camera TF at 640×480 and 15 fps, then stopped cleanly.
+**Hardware-observed:** the `pc2_222` inventory checked 29 body-state values, seven state slots per Dex3 hand, the robot-facing interface and D435i acquisition. Two native dimOS camera-only checks received RGB, aligned depth, calibration messages and camera TF at 640×480 and 15 fps, then stopped cleanly.
 
 **Still unverified:** camera-to-robot extrinsics, calibrated tool frames and camera/body timestamp alignment. Delivered intrinsics and camera TF do not establish mounting calibration. A bracketed comparison found PC2 approximately 550 seconds behind the workstation; neither clock was adjusted. Firmware and motion readiness also remain open.
 
@@ -16,7 +16,7 @@ Evidence: [inventory](/docs/platforms/humanoid/g1/pc2-222-inventory-2026-10-06.m
 
 ### Passive SONIC feedback
 
-**Implemented and hardware-observed:** the local DimOS feedback module received real SONIC telemetry. A five-second read-only check accepted 249 valid packets and ended with fresh feedback. An independent eight-second capture received 400 SONIC packets and compared decoded positions against separately subscribed body and hand DDS state.
+**Implemented and hardware-observed:** the local dimOS feedback module received real SONIC telemetry. A five-second read-only check accepted 249 valid packets and ended with fresh feedback. An independent eight-second capture received 400 SONIC packets and compared decoded positions against separately subscribed body and hand DDS state.
 
 | Group | Largest observed position difference |
 |---|---:|
@@ -32,9 +32,9 @@ Evidence: [active hardware feedback session](/docs/platforms/humanoid/g1/sonic-f
 
 ### Typed receiver status
 
-**Implemented:** optional immutable receiver-guard status is carried in DimOS feedback streams and read RPCs. Legacy telemetry without guard status remains supported. Malformed guard status rejects the packet, and stale, faulted or stopped feedback does not expose cached confirmation as current.
+**Implemented:** optional immutable receiver-guard status is carried in dimOS feedback streams and read RPCs. Legacy telemetry without guard status remains supported. Malformed guard status rejects the packet, and stale, faulted or stopped feedback does not expose cached confirmation as current.
 
-**Simulation-tested:** the actual DimOS module passed the stationary fault trial with 20 runtime assertions covering duplicate/older references, malformed payloads, lost publisher, no first packet, explicit re-arm and manual handback. The trial recorded zero automatic resets during its pre-shutdown physics interval. A separate replay decoded 1,042 recorded frames.
+**Simulation-tested:** the actual dimOS module passed the stationary fault trial with 20 runtime assertions covering duplicate/older references, malformed payloads, lost publisher, no first packet, explicit re-arm and manual handback. The trial recorded zero automatic resets during its pre-shutdown physics interval. A separate replay decoded 1,042 recorded frames.
 
 Evidence: [typed-status walkthrough](/docs/platforms/humanoid/g1/sonic-arm-reference-validation.md#typed-feedback-completed) and [trial result](/docs/artifacts/g1_sonic_status_20261006/run01/result.json).
 

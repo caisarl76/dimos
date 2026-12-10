@@ -1,7 +1,7 @@
-# LeRobot policy inference through DimOS and SONIC
+# LeRobot policy inference through dimOS and SONIC
 
 Validated on 2026-10-09 in isolated MuJoCo simulation. Real Pi0.5 predictions
-now pass through the DimOS task session into native SONIC streaming v4. The
+now pass through the dimOS task session into native SONIC streaming v4. The
 model receives recorded RGB and robot-state observations from episode 42;
 live visual feedback and object-to-tray manipulation remain later milestones.
 
@@ -23,8 +23,8 @@ live visual feedback and object-to-tray manipulation remain later milestones.
 ```mermaid
 flowchart LR
     O[Recorded RGB + state + instruction] --> P[LeRobot Pi0.5 server]
-    P --> C[DimOS policy client worker]
-    C --> S[DimOS SONIC task session]
+    P --> C[dimOS policy client worker]
+    C --> S[dimOS SONIC task session]
     S -->|Streaming v4, about 50 Hz| N[Native SONIC]
     N --> M[MuJoCo G1 + Dex3]
     N -->|Guard and measured state| S
@@ -145,4 +145,4 @@ Then add the object, table and tray, define placement success, and select or
 train an appropriate policy. Hardware commissioning still needs the exact
 guarded PC2 deployment, camera calibration, manipulation clearance, hand
 limits and recovery while holding an object. Packaging these components as a
-DimOS module/blueprint and service skill follows those checks.
+dimOS module/blueprint and service skill follows those checks.
