@@ -108,17 +108,20 @@ _MUJOCO_LIDAR_CAMERAS = (
     "lidar_left_camera",
     "lidar_right_camera",
 )
-_MUJOCO_LIDAR_CAMERA = _MUJOCO_LIDAR_CAMERAS[0]
+# The primary camera is the head RGB camera (the real G1 head D435i); lidar renders its own.
+_MUJOCO_HEAD_CAMERA = "head_color"
 _G1_NUM_MOTORS = len(g1_joints)
 # Robot geoms occupy groups 0/1. The legacy floor uses group 2, and cooked
 # scene packages/entities use group 3, so lidar should render world geometry.
 _MUJOCO_LIDAR_GEOM_GROUPS = (2, 3)
 assert G1.height_clearance is not None and G1.width_clearance is not None
 _MUJOCO_LIDAR_BASE_KWARGS: dict[str, Any] = {
-    "width": 320,
-    "height": 240,
+    "width": 640,
+    "height": 480,
     "fps": 2,
-    "enable_color": False,
+    "enable_color": True,
+    # head_color hangs off torso_link, the same frame G1TfPublisher uses on hardware.
+    "base_frame_id": "torso_link",
     "enable_depth": False,
     "enable_pointcloud": True,
     "pointcloud_fps": 1.0,
@@ -204,7 +207,7 @@ if global_config.simulation == "mujoco":
             address=_MJCF_PATH,
             headless=True,
             dof=_G1_NUM_MOTORS,
-            **_mujoco_lidar_kwargs(_MUJOCO_LIDAR_CAMERA, _MUJOCO_LIDAR_CAMERAS),
+            **_mujoco_lidar_kwargs(_MUJOCO_HEAD_CAMERA, _MUJOCO_LIDAR_CAMERAS),
             inject_legacy_assets=True,
             robot_sim_spec=_g1_sim_spec,
         )
@@ -221,7 +224,7 @@ if global_config.simulation == "mujoco":
                 address=scene_path,
                 headless=True,
                 dof=_G1_NUM_MOTORS,
-                **_mujoco_lidar_kwargs(_MUJOCO_LIDAR_CAMERA, _MUJOCO_LIDAR_CAMERAS),
+                **_mujoco_lidar_kwargs(_MUJOCO_HEAD_CAMERA, _MUJOCO_LIDAR_CAMERAS),
                 robot_sim_spec=_g1_sim_spec,
             )
 
@@ -239,7 +242,7 @@ if global_config.simulation == "mujoco":
                 address=composed_scene,
                 headless=True,
                 dof=_G1_NUM_MOTORS,
-                **_mujoco_lidar_kwargs(_MUJOCO_LIDAR_CAMERA, _MUJOCO_LIDAR_CAMERAS),
+                **_mujoco_lidar_kwargs(_MUJOCO_HEAD_CAMERA, _MUJOCO_LIDAR_CAMERAS),
                 robot_sim_spec=_g1_sim_spec,
             )
 
@@ -251,7 +254,7 @@ if global_config.simulation == "mujoco":
             scene_entities=package.entities,
             headless=True,
             dof=_G1_NUM_MOTORS,
-            **_mujoco_lidar_kwargs(_MUJOCO_LIDAR_CAMERA, _MUJOCO_LIDAR_CAMERAS),
+            **_mujoco_lidar_kwargs(_MUJOCO_HEAD_CAMERA, _MUJOCO_LIDAR_CAMERAS),
             robot_sim_spec=_g1_sim_spec,
         )
 

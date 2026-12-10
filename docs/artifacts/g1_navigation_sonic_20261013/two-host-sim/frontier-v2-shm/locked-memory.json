@@ -1,0 +1,14 @@
+{
+  "run": "frontier-v2-shm",
+  "config": "measurement only: zenoh_shm true on the peer host (h100 copy patched, not committed)",
+  "sampled": "VmLck of every container process, once a second",
+  "peak_total_mib": 830.4,
+  "peak_per_process_mib": 215.6,
+  "peak_by_kind_mib": {
+    "peer_host": 215.6,
+    "forkserver": 182.3,
+    "voxel_ray_tracing": 147.8,
+    "pointlio_native": 74.5,
+    "demo_navigation_sim": 50.6
+  }
+}

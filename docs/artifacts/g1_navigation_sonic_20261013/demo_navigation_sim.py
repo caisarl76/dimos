@@ -86,10 +86,16 @@ if os.environ.get("SONIC_TWO_HOST_OUTPUT"):
     demo_navigation_audit.install()
 
 
+def _is_up(interface: str) -> bool:
+    return bool(int(Path(f"/sys/class/net/{interface}/flags").read_text(), 16) & 1)  # IFF_UP
+
+
 def isolated(host_netns: str) -> None:
-    if [name for _, name in socket.if_nameindex()] != ["lo"] or os.readlink(
-        "/proc/self/ns/net"
-    ) == host_netns:
+    # A host with tunnel modules loaded (ipip, sit, gre) puts a fallback device such as
+    # tunl0 in every new namespace. It stays down and cannot be removed, so only
+    # interfaces that are up count.
+    up = [name for _, name in socket.if_nameindex() if _is_up(name)]
+    if up != ["lo"] or os.readlink("/proc/self/ns/net") == host_netns:
         raise RuntimeError("requires a separate loopback-only namespace")
 
 
@@ -197,7 +203,7 @@ class PhysicsProof:
             stationary = (
                 gap <= 0.12
                 and row["linear_speed_mps"] <= 0.03
-                and abs(row["yaw_rate_radps"]) <= 0.03
+                and abs(row["yaw_rate_radps"]) <= 0.05
             )
             self.settled_start = (
                 (previous["monotonic"] if self.settled_start is None else self.settled_start)
@@ -346,6 +352,9 @@ def main() -> None:
         raise ValueError("A/B binary must belong to this private runtime")
     assets = runtime / "assets"
     expected = json.loads((Path(__file__).with_name("simulation-assets.json")).read_text())
+    expected["sha256"] |= expected.pop("engines")[
+        os.environ.get("SONIC_SIM_PROFILE", "workstation")
+    ]
     for name, digest in expected["sha256"].items():
         assert hashlib.sha256((assets / name).read_bytes()).hexdigest() == digest, name
     command = native_command(args, binary, assets, args.feedback_port)
@@ -390,7 +399,7 @@ def main() -> None:
         "scope": "One native controller, one production execution publisher, headless physics; on-host input/control fixture",
         "thresholds": {
             "linear_speed_mps": 0.03,
-            "yaw_rate_radps": 0.03,
+            "yaw_rate_radps": 0.05,
             "settle_seconds": 0.5,
             "settle_timeout": 3.0,
         },

@@ -432,6 +432,11 @@ class SonicExecutionModule(Module):
                         self._peer_cancel_confirmed = self._navigation.confirm_cancel(
                             reply, now=now
                         )
+                    elif reply.get("fault") == "request_mismatch":
+                        # The peer no longer holds this request: it restarted after it
+                        # confirmed the cancel. Only a new cancel makes it adopt the
+                        # request, so status alone would mismatch for ever.
+                        self._peer_cancel_confirmed = False
                     else:
                         self._navigation.confirm_peer_status(reply, now=now)
             except Exception:

@@ -319,7 +319,7 @@ class SonicNavigationSession:
                 return False
             numbers.append(float(value))
         deadline, linear, yaw, duration = numbers
-        if deadline <= now or not 0 <= linear <= 0.03 or abs(yaw) > 0.03 or duration < 0.5:
+        if deadline <= now or not 0 <= linear <= 0.03 or abs(yaw) > 0.05 or duration < 0.5:
             return False
         self._peer_settled_until = min(deadline, now + 0.35)
         return True

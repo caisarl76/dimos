@@ -483,6 +483,10 @@ robots:
         unitree-g1-teleop:
           title: G1 VR teleop + recording
           description: GR00T whole-body control, WebXR arm teleop, manipulation and episode recording.
+        unitree-g1-agentic:
+          title: G1 frontier LLM agent (sim)
+          description: GR00T whole-body control in MuJoCo with planner walking, the head camera and a frontier LLM agent.
+          hidden: true
         # SONIC stacks run from their own deploy scripts on the robot's PC2 and a workstation, not from the gateway.
         unitree-g1-sonic-arm:
           title: G1 SONIC arm
@@ -511,6 +515,10 @@ robots:
         unitree-g1-sonic-navigation-pc2-agentic:
           title: G1 SONIC navigation, PC2 half + agent skills
           description: The PC2 navigation graph plus agent skills, served over MCP to a workstation agent.
+          hidden: true
+        unitree-g1-sonic-navigation-pc2-agentic-camera:
+          title: G1 SONIC navigation, PC2 half + agent skills + head camera
+          description: The PC2 agentic navigation graph plus the head camera and the agent's observe skill.
           hidden: true
         unitree-g1-sonic-navigation-peer:
           title: G1 SONIC navigation, workstation half

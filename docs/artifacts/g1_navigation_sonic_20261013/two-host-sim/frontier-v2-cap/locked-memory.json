@@ -1,0 +1,11 @@
+{
+  "run": "frontier-v2-cap",
+  "config": "D3 as committed, harness ulimit -l 512 MiB",
+  "sampled": "VmLck of every container process, once a second",
+  "peak_total_mib": 67.9,
+  "peak_per_process_mib": 50.6,
+  "peak_by_kind_mib": {
+    "demo_navigation_sim": 50.6,
+    "forkserver": 17.3
+  }
+}

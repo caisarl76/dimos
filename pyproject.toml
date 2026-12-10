@@ -226,6 +226,8 @@ agents = [
     "langchain>=1.2.3,<2",
     "langchain-core>=1.2.22,<2",
     "langchain-openai>=1,<2",
+    "langchain-anthropic>=1,<2",
+    "langchain-google-genai>=4,<5",
     "langchain-huggingface>=1,<2",
     "langchain-ollama>=1,<2",
     "ollama>=0.6.0",
@@ -437,6 +439,8 @@ project-deps = [
     "tokenizers>=0.21",      # spatial-memory tests
     "xacro",
     "langchain-openai>=1,<2",
+    "langchain-anthropic>=1,<2",
+    "langchain-google-genai>=4,<5",
     "ollama>=0.6.0",
     # The generic Damiao whole-body adapter imports upstream types directly.
     "can-motor-control==0.0.12",
@@ -905,6 +909,7 @@ ignore = [
     "*/Cargo.lock",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
+    "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
     "dimos/robot/unitree/g1/sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_arm_skill.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

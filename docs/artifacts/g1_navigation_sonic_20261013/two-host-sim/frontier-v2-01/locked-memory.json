@@ -1,0 +1,11 @@
+{
+  "run": "frontier-v2-01",
+  "config": "D3 as committed: zenoh_shm false on the pc2 graph configs and the peer host",
+  "sampled": "VmLck of every container process, once a second",
+  "peak_total_mib": 67.9,
+  "peak_per_process_mib": 50.6,
+  "peak_by_kind_mib": {
+    "demo_navigation_sim": 50.6,
+    "forkserver": 17.3
+  }
+}

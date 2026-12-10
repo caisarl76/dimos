@@ -166,6 +166,7 @@ def fake_process(root: Path, pid: int, exe: Path) -> None:
     [
         ("graph", "run-pc2-graph.sh\n"),
         ("graph-agentic", "run-pc2-graph.sh agentic\n"),
+        ("graph-agentic-camera", "run-pc2-graph.sh agentic-camera\n"),
     ],
 )
 def test_graph_refuses_while_a_foreign_sonic_controller_runs(host, component, entry) -> None:
