@@ -6,8 +6,10 @@
   and again 2026-12-10 after a second review (DDS domains, same-run latch test, Host cleanup
   timing, `_peer` provider, TF isolation test), and a third review the same day (controller DDS
   domain, pc2-only stop test, cleanup limit wording, per-Host state dirs), and a fourth review the
-  same day (S3 g pass condition vs normal cancel; heartbeat required in fleet mode only)
-- Branch / worktree: `jihun/feat/g1-multi-upstream` at `/home/jihun/work/dimos-g1-multi-upstream`, from fork main `53f9d6d53e`
+  same day (S3 g pass condition vs normal cancel; heartbeat required in fleet mode only).
+  Rebased 2026-12-10 onto fork main `3832d343fe` (#41, #37): base, dependency policy and mount
+  revised in sections 4, 5 and 6.9 (reviewer-approved).
+- Branch / worktree: `jihun/feat/g1-multi-upstream` at `/home/jihun/work/dimos-g1-multi-upstream`, from fork main `3832d343fe` (rebased 2026-12-10; the first S0 attempt on `53f9d6d53e` predated #41 and #37 and is kept on `jihun/chore/g1-multi-upstream-s0-stale`)
 - Robots: 222 (`pc2_222`, 192.168.0.222) and 224 (`pc2_1`, 192.168.0.224; people also call this robot "113"). 223 is in repair.
 
 ## 1. Intent
@@ -81,11 +83,15 @@ Anti-goals (failure even if the scene works):
 - Agent model: `gpt-6.2-astra` through genon (see the frontier work, PR #37).
 - Commits (user decision 2026-12-08): on this branch, local commits are allowed, for the S0 merge
   and for each step's result, so every Host can sit on one commit. Do not push without asking.
-- Python and DDS pins (user decision 2026-12-08): phase 1 keeps the fork's Python 3.12 and
-  `cyclonedds` 0.10.5 / `unitree-sdk2py-dimos` 1.0.2 line, which the SONIC controller's 0.10
-  `libddsc` and the validated pc2 image use. The S0 merge takes upstream's code but holds these pins
-  (`.python-version`, `pyproject.toml`, `uv.lock`, `requires-python`). Taking Python 3.14 and
-  cyclonedds 11.1 is a later, separate step with its own hardware check.
+- Python and DDS policy (revised 2026-12-10, reviewer-approved): follow fork main after #41.
+  Python 3.12 (`.python-version`, `requires-python <3.13`); `pyproject.toml` declares
+  `cyclonedds>=11.1.0` and `unitree-sdk2py-dimos>=1.0.4`, and `uv.lock` resolves them to 11.1.0 and
+  1.0.4. The pc2 base image is `dimos-g1-sonic-navigation-base:20261208-cdds11` (CycloneDDS C lib
+  11.1.0, validated on pc2_222 in sessions 20261209-1/-2). Python 3.14 stays out of phase 1.
+- MID-360 mount (revised 2026-12-10): `sonic_navigation_mount.py` (#41) reads the mount from
+  `g1.urdf` and adds the 180 degree roll the URDF lacks; `assemble.py` refuses a `torso_to_sensor`
+  other than `nominal_mount()`. The per-robot accepted mount check (`launch.sh --mount-check`,
+  3 captures) stays; 224 keeps `torso_to_sensor: null` until its check is accepted (S6).
 - Simulation host: the h100 server in Docker (`run.sh`), 16 CPUs per two-host sim
   (`--cpuset-cpus`), GPU 4. More CPUs per sim make the loop stall.
 
@@ -95,8 +101,9 @@ Anti-goals (failure even if the scene works):
   "Multi-robot blueprints"), `.hosted(host=, tags=, ...)` and `dimos host`
   (`docs/usage/distributed/`), `ROBOT_IPS` with `global_config.parsed_robot_ips` and
   `require_robot_ips`, and Go2 examples (`unitree_go2_multi.py`, `unitree_go2_multi_teleop.py`).
-- Upstream main `2e3d6a9508` is 107 commits ahead of fork main. A trial merge shows 22 conflict
-  hunks. Files changed on both sides include `dimos/core/coordination/blueprints.py`,
+- Fork main `3832d343fe` already holds upstream `c1ff37f820` (#41). Upstream main `2e3d6a9508` is
+  16 commits ahead of that base. (Against the old fork main `53f9d6d53e` it was 107 commits and 22
+  conflict hunks.) Files changed on both sides include `dimos/core/coordination/blueprints.py`,
   `module_coordinator.py`, `global_config.py`, `dimos/mapping/ray_tracing/**` (Python and Rust),
   `dimos/navigation/go2/replanning_a_star/**`, `all_blueprints.py`, `pyproject.toml`, `uv.lock`, CI
   files. Relevant upstream commits: Orchestrator (#5203, #5262, #5323, #5626), hosted fixes
@@ -170,7 +177,7 @@ Each step has a pass condition. A step starts only after the one before it passe
 
 | Step | Work | Pass condition |
 |---|---|---|
-| S0 | Merge upstream main into the branch. Resolve conflicts, keeping the fork's G1 SONIC behavior. Regenerate `all_blueprints.py`. | Fast test suite has no new failures against fork main (known failure: `test_module_reloading`). G1 SONIC unit tests pass. The 101-case two-host sim passes on h100 at the merged head (one full pass; the known flaky cases in #34 count as flaky only if they also fail on fork main). Dual-arm tests pass. |
+| S0 | Merge upstream main `2e3d6a9508` into fork main `3832d343fe`. Resolve conflicts, keeping the fork's G1 SONIC behavior and the #41 decisions. Regenerate `all_blueprints.py`. | Fast test suite has no new failures against fork main (known failure: `test_module_reloading`). G1 SONIC unit tests pass. The 101-case two-host sim passes on h100 at the merged head (one full pass; the known flaky cases in #34 count as flaky only if they also fail on fork main). Dual-arm tests pass. |
 | S1 | MCP tool names for namespaced skills (6.3). | Unit tests: two namespaced copies of a skill module give two distinct tools; a module without a namespace keeps its plain name; a real collision fails at startup with a clear error. |
 | S2 | Host runtime image and scripts (6.2), single-run Host (6.7), root heartbeat (6.8), sim controller domain (6.6). | (a) A workstation Host and two stand-in "robot" Hosts see each other in `dimos host ls`, on one revision, with three names and three different Host ids. (a2) The sim controller binary that the harness really runs: record its source revision and whether it can take a DDS domain; if not, add the sim-only domain option (6.6) and show the controller and its sim talk on domain 1. (b) Cross-Host skills: a toy blueprint with two namespaces puts a fake execution module on each stand-in Host and the skill module local. `tools/list` on the workstation McpServer shows both qualified tools, and each call reaches its own namespace's hosted module, never the other one. This includes `navigation_status`, whose `_peer` call goes to that namespace's hosted relay. (c) Single run: two roots with different `run_id`s start against one stand-in Host at the same time. Exactly one starts; the other gets a refusal; the first keeps running and its streams keep flowing. After the first run ends, a third root is still refused until the Host restarts. (d) Heartbeat: a stand-in subscriber sees the root heartbeat stop within 1 s of `SIGKILL` on the root. |
 | S3 | Fleet blueprint (6.4), one robot, in simulation (6.6): the pc2 half hosted on a stand-in Host, the peer and skills local. | (a) Frames: inside the namespace, `g1_222/odom -> g1_222/base_link` is produced and readiness `base_tf` is OK. (b) The two-host sim cases `goal_1m` and `agent_session` pass through the fleet blueprint. (c) Root killed (`SIGKILL` on `dimos run` only): the last non-zero walk command at the sim's reference port comes at most 2 s after the kill. (d) Whole workstation side lost (root and workstation Host killed): same 2 s limit. (e) Latch in the same run: while the robot walks (non-zero walk commands in the 0.5 s before), the root gets `SIGSTOP` for 1.5 s, then `SIGCONT`. This pauses only the heartbeat; the run, its Hosts and its execution module stay the same. Pass: idle is seen at the reference port at most 2 s after `SIGSTOP`; after `SIGCONT`, a goal with the old `request_id` is refused and the robot stays idle; only after the operator opens a new request does `walk_to` move it again. (f) Fragment cleanup, after (c): record three times from the Host log and process table: first poll that saw the root gone, start of `_stop_run`, fragment process tree gone. Pass: in S3's normal loopback setup, the tree is gone at most 90 s after the kill, and the robot stays idle the whole time. 90 s is a test limit, not a bound upstream guarantees, and not a safety limit; the robot's stop comes from (c). (g) pc2 stops on its own: only the pc2 execution module stops getting heartbeats (sim-only drop switch, 6.8); the root and the peer keep theirs. Pass: (1) up to the moment the pc2 declares expiry, the peer's heartbeat and readiness were valid and it was sending non-zero walk commands (so the peer did not stop first); (2) the pc2's recorded end reason is heartbeat expiry; (3) idle is seen at the reference port at most 2 s after the drop starts. After that, the normal async `cancel_navigation` to the peer and its `cancel_goal()` are allowed; the pass condition is that no non-zero reference appears again until the operator opens a new request. (h) Heartbeat mode: the same test session also runs the existing single-robot pc2 harness path (`ModuleCoordinator.build()` with no `dimos run`, then `begin_navigation()`, as in `demo_navigation_two_host.py`) and its `goal_1m` passes with heartbeat not required. |
@@ -362,11 +369,10 @@ harmless until the operator ends the session.
 
 ### 6.9 Base branch and the agent model (my call, from the builder check)
 
-The branch builds on fork main only, not on the frontier branch (PR #37). The fleet's pc2 half has
-no camera or observe tool in phase 1. The Responses-API routing for `gpt-6*` models (frontier
-commit `ebc822c66a`) is ported as one small change if the agent needs it; otherwise the agent uses
-the provider-prefix form. The later merge with PR #37 is expected to touch the same SONIC navigation
-agent blueprints.
+The branch builds on fork main, which since 2026-12-10 includes the frontier work (PR #37, merged as
+`3832d343fe`). The fleet's pc2 half still has no camera or observe tool in phase 1. The agent
+uses fork main's provider routing for `gpt-6*` models (from #37, `67cce4c53d`); the fleet agent
+blueprints build on the SONIC navigation agent blueprints as #37 left them.
 
 ## 7. Phase 2 outline (not designed here)
 

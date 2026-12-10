@@ -4,17 +4,19 @@
 
 **Goal:** One `dimos run` and one agent send walk commands to G1 robots 222 and 224, each robot's pc2 half hosted on its own pc2 through `dimos host`, with no regression in single-robot SONIC navigation.
 
-**Architecture:** Merge upstream main `2e3d6a9508` into the fork branch. Add generic pieces to upstream code (qualified MCP tool names, a single-run Host, a root heartbeat, validators on the hosted entry point) and G1 pieces (namespaced frames, fleet-mode heartbeat in the SONIC modules, a fleet blueprint: per robot, pc2 half hosted on `g1-<id>`, peer half + skills local, all under `.namespace("g1_<id>", share_tf=False)`). Prove the S2 premises first (Hosts, cross-Host skills, DDS domains), then build the stop path and the fleet, then sim S3/S4, then hardware 222, 224, both.
+**Architecture:** Start from fork main `3832d343fe` (#41 upstream sync to `c1ff37f820`, #37 frontier) and merge upstream main `2e3d6a9508` into it. Add generic pieces to upstream code (qualified MCP tool names, a single-run Host, a root heartbeat, validators on the hosted entry point) and G1 pieces (namespaced frames, fleet-mode heartbeat in the SONIC modules, a fleet blueprint: per robot, pc2 half hosted on `g1-<id>`, peer half + skills local, all under `.namespace("g1_<id>", share_tf=False)`). Prove the S2 premises first (Hosts, cross-Host skills, DDS domains), then build the stop path and the fleet, then sim S3/S4, then hardware 222, 224, both.
 
-**Tech Stack:** Python 3.12, DimOS (blueprints, `dimos/hosted`), zenoh, ZMQ (`sonic_navigation_link.py`), CycloneDDS 0.10.5, MuJoCo sim + native SONIC controller (C++), Docker on h100 and on pc2 (aarch64 Jetson), bash (pc2 launcher), pytest.
+**Tech Stack:** Python 3.12, DimOS (blueprints, `dimos/hosted`), zenoh, ZMQ (`sonic_navigation_link.py`), CycloneDDS 11.1 (Python side; the native controller keeps its own `libddsc`), MuJoCo sim + native SONIC controller (C++), Docker on h100 and on pc2 (aarch64 Jetson), bash (pc2 launcher), pytest.
 
 **Spec:** `docs/superpowers/specs/2026-12-08-g1-multi-robot-upstream-design.md` (approved 2026-12-10). Section numbers below (6.3, S3 (e), …) refer to it.
 
 ## Global Constraints
 
 - Work only in worktree `/home/jihun/work/dimos-g1-multi-upstream`, branch `jihun/feat/g1-multi-upstream`. Local commits allowed; never push without asking the user. No `Co-Authored-By` trailers (fork CI rejects them).
-- Merge base is upstream `2e3d6a9508`, not a newer upstream head.
-- Keep the fork pins: Python 3.12, `cyclonedds` 0.10.5, `unitree-sdk2py-dimos` 1.0.2 (`.python-version`, `pyproject.toml`, `uv.lock`, `requires-python`).
+- Base: fork main `3832d343fe`. Upstream target: `2e3d6a9508` (16 commits past fork main's upstream base `c1ff37f820`), not a newer upstream head. The earlier attempt on fork main `53f9d6d53e` is kept on `jihun/chore/g1-multi-upstream-s0-stale` for reference only.
+- Dependency policy is fork main's (#41 decisions): Python 3.12 (`.python-version`, `requires-python <3.13`); `pyproject.toml` declares `cyclonedds>=11.1.0` and `unitree-sdk2py-dimos>=1.0.4`; `uv.lock` resolves them to 11.1.0 and 1.0.4. pc2 base image `dimos-g1-sonic-navigation-base:20261208-cdds11` (CycloneDDS C lib 11.1.0).
+- MID-360 mount: `dimos/robot/unitree/g1/sonic_navigation_mount.py` (#41) reads the mount from `g1.urdf` and adds the 180 degree roll for the upside-down MID-360 (`torso_to_mid360()`, `nominal_mount()`). `assemble.py` refuses a profile whose `torso_to_sensor` is not `nominal_mount()`. Each robot still needs its own accepted mount check (`launch.sh --mount-check <id> <N>`, 3 captures) before a navigation start; 224 keeps `torso_to_sensor: null` until then.
+- Sim image on h100: `jihun/dimos-a2-sim:20261208` matches fork main's lock for the nav stack (only optional extras missing). A merge that changes the lock gets a derived image whose recipe is kept next to `run.sh`. `run_two_host.sh` sets `ulimit -l 524288` (512 MiB, #37); check `/proc/<pid>/limits` of the sim processes in each image once (64 MiB dropped `global_map`).
 - Network: company LAN 192.168.0.x. Hosts listen on the LAN interface (`iface/<name>`) or loopback, never `0.0.0.0`. McpServer binds an explicit address. Do not recommend wired Ethernet for 222.
 - 224 (`pc2_1`, 192.168.0.224): no `dimos host install`, nothing outside `/home/unitree/dimos-multi-upstream/`, guard stage is a copy. The 12/23 event setup must stay unchanged (Task 16 defines the comparison). Every hardware run on 224 needs the user's go-ahead that day.
 - The user runs every pc2 command. The operator starts SONIC, stands the robot, opens each navigation request. The agent never begins a request.
@@ -24,7 +26,7 @@
 - Tool names: `<namespace with "/" → "__">__<function>`, description prefix `[robot <namespace>] `.
 - Heartbeat: key `dimos/runs/{run_id}/heartbeat`, 10 Hz, payload `{"run_id": str, "seq": int}`, expiry 1.0 s on the receiver's monotonic clock, required in fleet mode only.
 - Sim ports: 222 reference/feedback 18556/18557, 224 18656/18657; peer link 17104 (222), 17105 (224); DDS domain 1 (222 pair), 2 (224 pair). Hardware stays domain 0 and 5556/5557.
-- Fast-test known failure on fork main: `test_module_reloading`.
+- Fast-test known failures on fork main: the failing ids in `~/g1-fleet-evidence/s0/baseline-junit.xml` (Task 0 Step 2; LFS-backed tests fail in a worktree without LFS objects).
 - Evidence of any run is written outside the worktree while the run lasts (`~/g1-fleet-evidence/<session>/`) and committed only after the session (Task 14): `dimos host` compares a revision that includes uncommitted changes.
 
 ## Review Focus
@@ -61,45 +63,40 @@
 
 ---
 
-### Task 0: S0 — merge upstream `2e3d6a9508` with fork pins
+### Task 0: S0 — fork main `3832d343fe` + upstream `2e3d6a9508`
 
 **Files:** whole tree (merge); `dimos/robot/all_blueprints.py` (regenerated); `docs/artifacts/g1_multi_upstream_20261210/s0/` (evidence).
 
-- [ ] **Step 1: Commit the design and this plan on their own** (they are untracked; keep them out of the merge commit)
+- [ ] **Step 1: Branch** — `jihun/feat/g1-multi-upstream` = fork main `3832d343fe` + the design/plan commit only. Earlier S0 fixes are re-applied only where the problem shows again on this base.
 
-```bash
-git add docs/superpowers/specs/2026-12-08-g1-multi-robot-upstream-design.md docs/superpowers/plans/2026-12-10-g1-multi-robot-upstream-phase1.md
-git commit -m "docs(g1): multi-robot upstream design and phase 1 plan"
-```
-
-- [ ] **Step 2: Baseline on this commit (fork main code)**
+- [ ] **Step 2: Baseline at the branch head (fork main code)**
 
 ```bash
 B=~/g1-fleet-evidence/s0; mkdir -p $B; git rev-parse HEAD > $B/baseline-sha.txt
 uv run pytest -q -p no:cacheprovider --junitxml=$B/baseline-junit.xml > $B/baseline-pytest.log 2>&1; echo $? > $B/baseline-exit.txt
 ```
-Expected: the failing ids in `baseline-junit.xml` are only `test_module_reloading`.
+Plus one 101-case two-host sim on h100 at the same SHA (image `20261208`), with the memlock of the sim processes recorded (`h100-memlock-*.txt`). Expected: the known failures only; sim 101/101, or the failing cases recorded as the baseline.
 
-- [ ] **Step 3: Merge and resolve** — `git merge --no-ff --no-commit 2e3d6a9508`. About 22 conflict hunks (`blueprints.py`, `module_coordinator.py`, `global_config.py`, `dimos/mapping/ray_tracing/**`, `dimos/navigation/go2/replanning_a_star/**`, `all_blueprints.py`, `pyproject.toml`, `uv.lock`, CI files). Rule: take upstream code; keep every fork G1 SONIC behavior (ray-tracing binding, A* follower settings used by `unitree_g1_sonic_navigation_peer.py`, fork-only global config fields, fork `validator_checks`). `pyproject.toml`: take upstream, then set `requires-python`, `cyclonedds==0.10.5`, `unitree-sdk2py-dimos==1.0.2` back; `.python-version` = fork's; `uv lock`. Rust ray tracing: keep both sides; rebuild with the repo's build command. Then `uv sync && uv run pytest dimos/robot/test_all_blueprints_generation.py -q` (regenerates the registry).
+- [ ] **Step 3: Merge and resolve** — `git merge --no-ff --no-commit 2e3d6a9508`. Rule: take upstream code; keep fork main's G1 SONIC behavior and the #41 decisions (dependency policy and mount above, upstream `ci.yml` with fork policy). `uv lock` if `pyproject.toml` changed. Rebuild the Rust natives if their sources changed (`cargo build --release` in the pointlio and ray_tracing crates, rustup 1.92; `result/bin/<name>` links to `target/release/<name>`). Then `uv sync && uv run pytest dimos/robot/test_all_blueprints_generation.py -q` (regenerates the registry).
 
 - [ ] **Step 4: Commit the merge before any test**
 
 ```bash
 git add -A && git status --short   # only merge files; no docs/superpowers changes
-git commit -m "merge: upstream main 2e3d6a9508 into g1 multi-upstream (fork pins kept)"
+git commit -m "merge: upstream main 2e3d6a9508 into g1 multi-upstream"
 git rev-parse HEAD > ~/g1-fleet-evidence/s0/merge-sha.txt
 ```
 
-- [ ] **Step 5: Local suites at the merge SHA**
+- [ ] **Step 5: Local suites at the final merge SHA**
 
 ```bash
 B=~/g1-fleet-evidence/s0
 uv run pytest -q -p no:cacheprovider --junitxml=$B/merge-junit.xml > $B/merge-pytest.log 2>&1; echo $? > $B/merge-exit.txt
 uv run pytest dimos/robot/unitree/g1 -q --junitxml=$B/g1-junit.xml > $B/g1-pytest.log 2>&1; echo $? > $B/g1-exit.txt
 ```
-Expected: failing ids in `merge-junit.xml` ⊆ baseline failing ids; `g1-exit.txt` is `0` (includes SONIC navigation and dual-arm tests).
+Expected: failing ids in `merge-junit.xml` ⊆ baseline failing ids, or each extra one shown to be environmental (a direct check in the evidence); `g1-exit.txt` is `0` (includes SONIC navigation and dual-arm tests).
 
-- [ ] **Step 6: 101-case two-host sim on h100 at the same SHA** — check out `merge-sha.txt` on h100, confirm `git rev-parse HEAD` equals it (write it into the evidence), run `docs/artifacts/g1_navigation_sonic_20261013/run_two_host.sh` (16 CPUs, GPU 4).
+- [ ] **Step 6: 101-case two-host sim on h100 at the same SHA** — sync the worktree at `merge-sha.txt` (rsync, `sync_h100_multi.sh` pattern) and record `git rev-parse HEAD` in the evidence; same CPU set, GPU and memlock as Step 2; image `20261208` or a derived one if the lock changed.
 Expected: one full pass. A case from issue #34 that fails counts as flaky only if it also fails at `baseline-sha.txt`; re-run it there to show it.
 
 - [ ] **Step 7: Commit the evidence** — copy `~/g1-fleet-evidence/s0` to `docs/artifacts/g1_multi_upstream_20261210/s0/`; `git commit -m "test(g1): S0 merge evidence"`.
