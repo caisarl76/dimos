@@ -31,7 +31,6 @@ import time
 from types import SimpleNamespace
 from typing import Any
 
-from dimos_lcm.sensor_msgs import Imu as LCMImu, PointCloud2 as LCMPointCloud2
 import numpy as np
 import zenoh
 
@@ -40,6 +39,8 @@ from dimos.core.coordination.module_coordinator import ModuleCoordinator
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.mapping.costmapper import CostMapper
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as LCMImu
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 

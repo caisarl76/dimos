@@ -21,8 +21,11 @@ PointLio; it does not apply a robot-body extrinsic calibration.
 
 from typing import Any
 
-from dimos_lcm.sensor_msgs import Imu as LCMImu, PointCloud2 as LCMPointCloud2, PointField
 import numpy as np
+
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as LCMImu
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+from dimos.msgs.raw.sensor_msgs.PointField import PointField
 
 
 def set_header(target: Any, source: Any) -> None:

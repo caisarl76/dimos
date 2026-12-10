@@ -35,7 +35,6 @@ import threading
 from time import monotonic
 from typing import Any, Literal, cast
 
-from dimos_lcm.sensor_msgs import Imu as LCMImu, PointCloud2 as LCMPointCloud2, PointField
 import numpy as np
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -50,6 +49,9 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as LCMImu
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+from dimos.msgs.raw.sensor_msgs.PointField import PointField
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
