@@ -33,7 +33,6 @@ from collections.abc import AsyncIterator
 from contextlib import suppress
 import json
 
-import cv2
 import numpy as np
 from pydantic import Field
 import zmq
@@ -52,6 +51,8 @@ MAX_MESSAGE_BYTES = 4_000_000
 
 def decode_frame(message: str, name: str) -> np.ndarray:
     """The RGB array of stream ``name``; ValueError for anything else."""
+    import cv2
+
     try:
         encoded = json.loads(message)["images"][name]
         jpeg = np.frombuffer(base64.b64decode(encoded, validate=True), np.uint8)
