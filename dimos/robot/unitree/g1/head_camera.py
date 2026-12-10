@@ -58,7 +58,12 @@ def decode_frame(message: str, name: str) -> np.ndarray:
         jpeg = np.frombuffer(base64.b64decode(encoded, validate=True), np.uint8)
     except (ValueError, KeyError, TypeError, binascii.Error) as exc:
         raise ValueError(f"no stream {name!r} in the camera message: {exc!r}") from exc
-    frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
+    if jpeg.size == 0:
+        raise ValueError(f"stream {name!r} is empty")
+    try:
+        frame = cv2.imdecode(jpeg, cv2.IMREAD_COLOR)
+    except cv2.error as exc:
+        raise ValueError(f"stream {name!r} is not a JPEG image: {exc}") from exc
     if frame is None:
         raise ValueError(f"stream {name!r} is not a JPEG image")
     return frame

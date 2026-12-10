@@ -14,7 +14,6 @@
 
 import base64
 import json
-import threading
 import time
 
 import cv2
@@ -53,6 +52,7 @@ def test_decode_keeps_rgb_order() -> None:
         json.dumps({"images": {"other": "AAAA"}}),
         json.dumps({"images": {"egocentric": "***"}}),
         json.dumps({"images": {"egocentric": base64.b64encode(b"not a jpeg").decode()}}),
+        json.dumps({"images": {"egocentric": ""}}),
         json.dumps([1, 2]),
     ],
 )
@@ -61,22 +61,27 @@ def test_decode_rejects_bad_messages(message: str) -> None:
         decode_frame(message, "egocentric")
 
 
-def test_module_publishes_frames_with_receive_time() -> None:
+EMPTY_FRAME = json.dumps({"images": {"egocentric": ""}})
+
+
+@pytest.mark.parametrize("bad", ["garbage", EMPTY_FRAME])
+def test_module_publishes_frames_with_receive_time(bad: str) -> None:
     context = zmq.Context()
     publisher = context.socket(zmq.PUB)
     port = publisher.bind_to_random_port("tcp://127.0.0.1")
     module = G1HeadCamera(endpoint=f"tcp://127.0.0.1:{port}")
     frames: list[Image] = []
-    got = threading.Event()
-    module.color_image.subscribe(lambda image: (frames.append(image), got.set()))
+    module.color_image.subscribe(lambda image: frames.append(image))
     try:
         module.start()
         deadline = time.monotonic() + 10
-        while not got.is_set() and time.monotonic() < deadline:
-            publisher.send_string("garbage")  # dropped, the stream goes on
+        # Two frames: the second comes after a bad message the receiver has seen.
+        while len(frames) < 2 and time.monotonic() < deadline:
+            publisher.send_string(bad)  # dropped, the stream goes on
+            time.sleep(0.05)  # the latest-frame socket would otherwise skip it
             publisher.send_string(camera_message(red_frame()))
             time.sleep(0.05)
-        assert got.is_set()
+        assert len(frames) >= 2
         image = frames[0]
         assert image.format == ImageFormat.RGB and image.frame_id == "head_camera"
         assert image.data.shape == (48, 64, 3)
