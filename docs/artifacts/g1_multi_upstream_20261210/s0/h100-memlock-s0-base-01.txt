@@ -1,0 +1,8 @@
+# docker exec dimos-a2-s0-base-01, ~120 s after start (2026-12-10), /proc/<pid>/limits "Max locked memory" soft hard
+# container: --ulimit memlock=-1:-1; run_two_host.sh: ulimit -l 524288 inside unshare
+1   bash (container entry)                         unlimited unlimited
+98  timeout ... unshare (before ulimit)            unlimited unlimited
+99  .venv/bin/python demo_navigation_sim.py        536870912 536870912
+134 GR00T .venv_sim/bin/python (sim worker)        536870912 536870912
+280 .venv/bin/python -B (dimos worker)             536870912 536870912
+281 .venv/bin/python -B (dimos worker)             536870912 536870912
