@@ -29,8 +29,14 @@ from dimos.hardware.sensors.lidar.livox.module import Mid360, Mid360Config
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio, PointLioConfig
 from dimos.robot.get_all_blueprints import OptionalDependencyError, load_blueprint
 from dimos.robot.test_all_blueprints import UBUNTU_BLUEPRINTS
+from dimos.robot.unitree.g1.sonic_navigation_sensor_module import (
+    SENSOR_FRAME,
+    SonicNavigationSensorReceiver,
+)
 
 POINTLIO_INPUTS = ("lidar_raw", "imu_raw")
+# Relays republish one remote Mid360 (G1 two-host SONIC navigation), stamped in this frame.
+RELAYS: dict[type, str] = {SonicNavigationSensorReceiver: SENSOR_FRAME}
 
 
 def _producers(blueprint: Blueprint, consumer: str, port: str) -> list[BlueprintAtom]:
@@ -65,12 +71,19 @@ def test_every_pointlio_input_has_one_producer(monkeypatch: pytest.MonkeyPatch) 
                 producers = _producers(blueprint, atom.name, port)
                 names = [f"{p.name}.{port}" for p in producers]
                 assert len(producers) == 1, f"{name}: {atom.name}.{port} fed by {names}"
-                assert producers[0].module is Mid360, f"{name}: {atom.name}.{port} fed by {names}"
+                assert producers[0].module is Mid360 or producers[0].module in RELAYS, (
+                    f"{name}: {atom.name}.{port} fed by {names}"
+                )
             driver = _producers(blueprint, atom.name, "lidar_raw")[0]
-            driver_frame = _frame(driver, "frame_id", Mid360Config)
             sensor_frame = _frame(atom, "sensor_frame_id", PointLioConfig)
-            assert driver_frame == sensor_frame, f"{name}: {driver_frame} != {sensor_frame}"
-            assert _frame(driver, "point_format", Mid360Config) == "full", name
+            if driver.module in RELAYS:
+                assert RELAYS[driver.module] == sensor_frame, (
+                    f"{name}: relay frame != {sensor_frame}"
+                )
+            else:
+                driver_frame = _frame(driver, "frame_id", Mid360Config)
+                assert driver_frame == sensor_frame, f"{name}: {driver_frame} != {sensor_frame}"
+                assert _frame(driver, "point_format", Mid360Config) == "full", name
             checked.append(name)
     assert checked, "no registered blueprint runs PointLio"
     if skipped:

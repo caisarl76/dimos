@@ -190,8 +190,8 @@ def main() -> None:
         and "def startup_on_floor" not in (HERE / "standin/sonic_sim_peer.py").read_text()
     ):
         raise SystemExit("standin/sonic_sim_peer.py is not the full simulator")
-    if "No running DimOS instance" not in dimos("status", check=False):
-        raise SystemExit("another DimOS instance is running; not touching it")
+    if "No running dimOS instance" not in dimos("status", check=False):
+        raise SystemExit("another dimOS instance is running; not touching it")
     sims = {name: standin(name, out) for name in PORTS}
     checks: list[dict] = []
     try:

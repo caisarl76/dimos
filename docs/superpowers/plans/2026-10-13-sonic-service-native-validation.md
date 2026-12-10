@@ -6,7 +6,7 @@ namespace and local assets. All controller and DDS traffic stays on its
 loopback interface. Leave the existing GPU 0 policy server running; launch one
 owned offline Pi0.5 server on GPU 1 and reap it afterward.
 
-Compose the real `SonicServiceModule` and `SonicExecutionModule` in two DimOS
+Compose the real `SonicServiceModule` and `SonicExecutionModule` in two dimOS
 workers. Supply the existing paired MuJoCo RGB/joint snapshots through the
 observation stream. The harness uses service request/status/cancel RPCs; only
 the service module performs task inference and execution orchestration.

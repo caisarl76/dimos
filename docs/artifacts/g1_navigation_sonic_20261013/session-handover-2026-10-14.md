@@ -19,7 +19,7 @@ The original session was `01a11f87-0f25-7182-a8a2-b9f2fd212d59`, interrupted by 
 | --- | --- |
 | Active worktree | `/tmp/dimos-g1-sonic-navigation-20261013` |
 | Branch | `codex/feat/g1-sonic-navigation` |
-| Original DimOS workspace | `/home/jihun/work/dimos_dev`; preserve the other manipulation session's work |
+| Original dimOS workspace | `/home/jihun/work/dimos_dev`; preserve the other manipulation session's work |
 | Existing official/local GR00T checkout | `/home/jihun/work/GR00T-WholeBodyControl`; use read-only |
 | Private native deployment root | Worktree `build/sonic-navigation-runtime/source/gear_sonic_deploy` |
 | Private CMake build | Worktree `build/sonic-navigation-runtime/cmake` |

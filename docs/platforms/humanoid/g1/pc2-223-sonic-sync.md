@@ -1,4 +1,4 @@
-# pc2 (.223): DimOS and guarded SONIC sync
+# pc2 (.223): dimOS and guarded SONIC sync
 
 **Waist-grinding incident resolved (2026-10-14).** The first launch ground because
 the launcher skipped `scripts/setup_env.sh`, so `jetson_clocks` never ran. Policy
@@ -17,12 +17,12 @@ from pc2_222, which has two Dex3 hands.
 | Component | Location on pc2 |
 |---|---|
 | Guarded native controller and operator helpers | `/home/unitree/dimos-sonic-guard-pc2-223-20261014` |
-| DimOS with this session's SONIC modules | `/home/unitree/dimos-g1-service-20261014` |
+| dimOS with this session's SONIC modules | `/home/unitree/dimos-g1-service-20261014` |
 | Reused Python environment | `/home/unitree/dimos/.venv/bin/python` |
-| Original DimOS, preserved | `/home/unitree/dimos` |
+| Original dimOS, preserved | `/home/unitree/dimos` |
 | Original SONIC source/binary, preserved | `/home/unitree/GR00T-WholeBodyControl` |
 
-The DimOS copy starts from pc2's installed commit
+The dimOS copy starts from pc2's installed commit
 `7dd83be804e0e9dd2dd6210268250bcabf06617c`. It overlays 63 implementation,
 test, fixture and guide files from this workstation and regenerates its own
 blueprint registry. Run `./run-python ...` from the new copy to select its
@@ -52,7 +52,7 @@ version is kept beside it as `launch-guarded.incident-v1.sh`.
 111 model/cache/reference files (1,935,954,770 bytes) were copied and hash
 verified from pc2 itself. Its TensorRT caches were retained; no caches were
 copied from pc2_222. The staged native build reuses the original SDK libraries
-through a `thirdparty` symlink. The DimOS clone also shares Git objects with
+through a `thirdparty` symlink. The dimOS clone also shares Git objects with
 its original repository, so retain both original directories.
 
 ## Validation completed
@@ -63,12 +63,12 @@ its original repository, so retain both original directories.
   MessagePack wire cases covering guard, heading and hand availability.
 - The unrelated existing FK test was excluded because
   `reference/bones_072925_test/` is absent.
-- **371 DimOS tests passed**: 366 SONIC tests plus five registry tests, with
+- **371 dimOS tests passed**: 366 SONIC tests plus five registry tests, with
   synthetic peers and local transports. Imports resolved to the staged copy.
 - **Eight offline operator-helper checks passed**, including rejection of a
   missing or repeated no-hands option. Launcher/helper previews and camera
   `--help` also passed.
-- Original native source/binary hashes and the clean original DimOS checkout
+- Original native source/binary hashes and the clean original dimOS checkout
   were preserved.
 
 On 2026-10-14 at 17:27, with clocks pinned, the operator ran a physical
@@ -137,10 +137,10 @@ terminal and use the operator shutdown procedure if necessary.
 
 `hold-reference-test.py` (current SHA-256 `74be0bfb…385bfa1`; the first
 version `c4074163…6b90a` is kept on pc2 as `hold-reference-test.v1.py`) is
-installed in the guarded helper folder, and its preview runs on pc2. It imports the session from the synced DimOS copy, so set
+installed in the guarded helper folder, and its preview runs on pc2. It imports the session from the synced dimOS copy, so set
 `PYTHONPATH` as shown below. Run it only from confirmed planner IDLE.
 
-1. **Seed.** It drives the existing DimOS `SonicTaskSession`: a 1 s seed
+1. **Seed.** It drives the existing dimOS `SonicTaskSession`: a 1 s seed
    captures the planner's current token.
 2. **Arm.** It arms the reference stream.
 3. **Hold.** It streams that same token for `--hold-seconds` (default 2 s). It
@@ -202,8 +202,8 @@ FAIL (`return_motion_ok: false`). See note §12.
 
 ## Left-arm skill (`unitree-g1-sonic-arm`)
 
-The commissioned left-arm move is now a DimOS skill: `move_left_arm_forward(angle_deg)`, 1–28°.
-It is installed in the DimOS copy on pc2 (2026-10-15). It ran on the robot through the agent variant at 16:59 (note §16).
+The commissioned left-arm move is now a dimOS skill: `move_left_arm_forward(angle_deg)`, 1–28°.
+It is installed in the dimOS copy on pc2 (2026-10-15). It ran on the robot through the agent variant at 16:59 (note §16).
 
 **End-to-end check on the workstation.** The real blueprint ran under `dimos run`, isolated from
 another local session by a private `ZENOH_SCOUT_ADDR`, against a fake controller on spare ports. It
@@ -286,7 +286,7 @@ reached 15.9°, the handback was confirmed, and the worst use of any group limit
   were planner-select commands only.
 - **Genon gateway (checked 2026-10-15).** `https://api.genon.ai/v1` is OpenAI-compatible but offers
   **Chat Completions only**; `/v1/responses` returns 404.
-  - DimOS sends bare `gpt-5*` names to the Responses API, so name the model with LangChain's provider
+  - dimOS sends bare `gpt-5*` names to the Responses API, so name the model with LangChain's provider
     prefix: `--model openai:openai/gpt-5.6-luna`.
   - The key in `.env.genon` (`GENON_API_KEY`) is allowed `gpt-5.6-luna`, `-sol` and `-terra` and
     `gpt-5.5`, not `gpt-6-luna`.
@@ -452,7 +452,7 @@ depth/IR interface.
 - **Preprocessing.** The lerobot policies take 3×480×640 RGB, so capture natively at 640×480 with no
   `--out-size`. The server JPEG-encodes RGB, and the streamer decodes it without color conversion.
 
-`device-profile.json` records commissioning facts; generic DimOS modules do not
+`device-profile.json` records commissioning facts; generic dimOS modules do not
 load it automatically. No grasp blueprint was activated. The existing grasp
 observation/action contract expects 14 arm values and 14 Dex3 hand values and
 requires real hand deliveries. Do not substitute zeros for absent hands.

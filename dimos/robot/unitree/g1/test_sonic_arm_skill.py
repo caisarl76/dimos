@@ -53,6 +53,7 @@ from dimos.robot.unitree.g1.imported_gestures import (
     UB_LIMITS,
     load_clips,
 )
+from dimos.robot.unitree.g1.sonic_arm_prompts import G1_SONIC_ARM_SYSTEM_PROMPT
 from dimos.robot.unitree.g1.sonic_arm_reference import (
     PEAK_SPEED,
     RATE,
@@ -103,7 +104,6 @@ from dimos.robot.unitree.g1.sonic_test_support import (
     unheld,
     wait_until,
 )
-from dimos.robot.unitree.g1.system_prompt import G1_SONIC_ARM_SYSTEM_PROMPT
 
 pytestmark = LEASE_STALL_RERUN
 

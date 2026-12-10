@@ -23,7 +23,7 @@ from dimos.core.coordination.blueprints import autoconnect
 from dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_arm_dual import (
     unitree_g1_sonic_arm_dual,
 )
-from dimos.robot.unitree.g1.system_prompt import G1_SONIC_DUAL_ARM_SYSTEM_PROMPT
+from dimos.robot.unitree.g1.sonic_arm_prompts import G1_SONIC_DUAL_ARM_SYSTEM_PROMPT
 
 unitree_g1_sonic_arm_dual_agentic = autoconnect(
     unitree_g1_sonic_arm_dual,

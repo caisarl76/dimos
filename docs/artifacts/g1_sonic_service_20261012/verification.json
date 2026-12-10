@@ -1,7 +1,7 @@
 {
   "started_date": "2026-10-12",
   "completed_date": "2026-10-13",
-  "scope": "DimOS SonicServiceModule with local protocol peers and actual worker-process RPC/observation-stream wiring",
+  "scope": "dimOS SonicServiceModule with local protocol peers and actual worker-process RPC/observation-stream wiring",
   "validation": {
     "focused_sonic_tests": 262,
     "coordinator_tests": 24,

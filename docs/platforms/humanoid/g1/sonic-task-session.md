@@ -1,6 +1,6 @@
-# DimOS SONIC task session: offline foundation
+# dimOS SONIC task session: offline foundation
 
-Implemented and checked on 2026-10-08. DimOS now has a transport-free
+Implemented and checked on 2026-10-08. dimOS now has a transport-free
 `SonicTaskSession` for the existing sonic78 → SONIC v4 route. It starts a
 reference session, accepts policy chunks, exposes status, cancels or finishes
 streaming, and checks native planner feedback before reporting handback.
@@ -16,12 +16,12 @@ feedback and synthetic actions; its times are explicitly advanced test time.
 
 ```mermaid
 flowchart LR
-    A[DimOS service request] --> B[SonicTaskSession]
+    A[dimOS service request] --> B[SonicTaskSession]
     C[LeRobot policy server: next integration] -->|sonic78 chunks| B
     B -->|v4 reference packets| D[Exclusive transport owner: next integration]
     D --> E[Existing native SONIC controller]
     E --> F[G1 motor commands]
-    E -->|g1_debug| G[Typed DimOS feedback]
+    E -->|g1_debug| G[Typed dimOS feedback]
     G --> B
     B --> H[Status and JSONL results]
 ```

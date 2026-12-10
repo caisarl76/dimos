@@ -70,7 +70,7 @@ def test_222_host_env_enables_hands(tmp_path: Path) -> None:
     assert "GUARD_STAGE=/home/unitree/dimos-sonic-guard-20261014" in env
     assert "PC2_HOST_IP=192.168.0.222" in env
     assert "PC2_HOST_ID=222" in env
-    assert "BASE_IMAGE=dimos-g1-sonic-navigation-base:20261201" in env
+    assert "BASE_IMAGE=dimos-g1-sonic-navigation-base:20261208-cdds11" in env
     assert _json(out, "probe.json")["dex3_hands"] is True
 
 

@@ -160,7 +160,8 @@ PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/
 - The planner keeps a goal with no path for 3 s, replanning every 0.5 s with the robot
   standing, before it gives up; the goal case ends 4.5 s after the goal without a plan.
 
-Viewer, in another terminal, once the harness shows its menu:
+Viewer, in another terminal, once the harness shows its menu. It needs the
+`visualization` extra (`uv sync --extra visualization --inexact`); Rerun is optional.
 
 ```bash
 PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/workstation/rerun_view.py

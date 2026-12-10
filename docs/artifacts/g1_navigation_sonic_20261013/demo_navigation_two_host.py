@@ -250,7 +250,7 @@ class PeerHost:
     def _start_reader(self, log: Any = None) -> None:
         """Drain stdout on a thread. poll() on the pipe plus a buffered readline() left a
         reply that arrived in the same chunk as a log line unread until more output came;
-        that timed out a call on 2026-10-21. DimOS logs to stdout: other lines go to log."""
+        that timed out a call on 2026-10-21. dimOS logs to stdout: other lines go to log."""
         self._replies: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
         def drain() -> None:
@@ -887,7 +887,7 @@ def run_two_host(args: Any) -> None:
             assert pc2 is not None
             case(
                 "pc2_graph_validated_before_startup",
-                bool(unitree_g1_sonic_navigation_pc2.validator_checks),
+                bool(unitree_g1_sonic_navigation_pc2.solidify().validator_checks),
                 modules=sorted(
                     a.module.__name__
                     for a in unitree_g1_sonic_navigation_pc2.solidify().active_blueprints
@@ -1615,7 +1615,7 @@ def run_two_host(args: Any) -> None:
 
             blocker_cases(goal_run, peer, corridor, rect, inputs_seen, case)
 
-            # MovementManager cancels the goal on any teleop message (DimOS semantics):
+            # MovementManager cancels the goal on any teleop message (dimOS semantics):
             # the operator's input wins and the robot does not walk off again by itself.
             window: dict[str, float] = {}
 

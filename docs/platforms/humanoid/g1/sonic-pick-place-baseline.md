@@ -2,7 +2,7 @@
 
 Validated on 2026-10-09. The user selected a small plastic bottle for the first
 G1 service. A physical bottle/table/tray scene now runs through the live
-RGB/state → Pi0.5 → DimOS → native SONIC → MuJoCo pipeline.
+RGB/state → Pi0.5 → dimOS → native SONIC → MuJoCo pipeline.
 
 **The control session completed; the manipulation task failed.** In the valid
 12-second trial the bottle stayed on the table. There was no qualifying finger
@@ -172,5 +172,5 @@ geometry caused the failure.
 
 Real object/table measurements, camera extrinsics, physical hand/controller
 limits, supervised unloaded commissioning and loaded-object recovery remain
-before a hardware task attempt. The reusable DimOS service API and eventual
+before a hardware task attempt. The reusable dimOS service API and eventual
 navigation integration follow a measured manipulation baseline.

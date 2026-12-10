@@ -2,18 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Verify DimOS navigation through one guarded SONIC controller, first in MuJoCo and then on pc2, preserving the existing manipulation route and environments.
+**Goal:** Verify dimOS navigation through one guarded SONIC controller, first in MuJoCo and then on pc2, preserving the existing manipulation route and environments.
 
 **Architecture:** Extend the existing SonicExecutionModule publisher with mutually exclusive planner/pose admission. Prove that controller path with a local Twist fixture before introducing SonicNavigationLink, a new private unicast request/reply component between two independently built and validated blueprints. Heavy PointLio/mapping/A* processing runs on the workstation; the publisher and native controller share pc2's monotonic clock.
 
-**Tech Stack:** DimOS typed streams/RPC Specs, Python/pytest, ZeroMQ, private C++ SONIC receiver, CMake/GTest, MuJoCo, existing isolated Docker runtime, ARM64 TensorRT.
+**Tech Stack:** dimOS typed streams/RPC Specs, Python/pytest, ZeroMQ, private C++ SONIC receiver, CMake/GTest, MuJoCo, existing isolated Docker runtime, ARM64 TensorRT.
 
 **Spec:** [G1 navigation through SONIC planner mode](/docs/superpowers/specs/2026-10-13-g1-sonic-navigation-design.md). Read it with this plan; its admission and handoff rules are normative.
 
 ## Global Constraints
 
 - Target only pc2, `192.168.0.223`; preserve installed controllers, source changes, Python environments and unrelated jobs on both hosts.
-- Use the local GR00T checkout and guarded runtime; no clone/download of a replacement source tree. Create an isolated DimOS worktree at execution time and import the required dirty SONIC files in a separate, clearly labelled `chore: import SONIC baseline (hash manifest)` commit before Task 2. This is unreviewed code from the manipulation session, not navigation implementation. A clean HEAD lacks these interfaces. Record every imported hash and original HEAD; if the other session updates any imported file, stop at the next task boundary, import/rebase onto its new reviewed baseline and resolve/retest affected navigation changes before continuing. Never cherry-pick navigation edits over its workspace or silently recopy changed files.
+- Use the local GR00T checkout and guarded runtime; no clone/download of a replacement source tree. Create an isolated dimOS worktree at execution time and import the required dirty SONIC files in a separate, clearly labelled `chore: import SONIC baseline (hash manifest)` commit before Task 2. This is unreviewed code from the manipulation session, not navigation implementation. A clean HEAD lacks these interfaces. Record every imported hash and original HEAD; if the other session updates any imported file, stop at the next task boundary, import/rebase onto its new reviewed baseline and resolve/retest affected navigation changes before continuing. Never cherry-pick navigation edits over its workspace or silently recopy changed files.
 - Native changes belong to `build/sonic-navigation-runtime/source`, copied from `build/sonic-grasp-runtime/source`. Persist a reviewed patch and manifests in this task's artifacts; never edit the other session's source or binary.
 - One motor controller and one execution publisher. No stock SDK/WebRTC/FastLio composition, automatic motor startup, simultaneous planner/pose references or `stop=true` navigation cancel.
 - Legacy planner header is 1,280 bytes; minimal packet is 1,323 bytes. Guarded packets add only sequence/deadline; native request ID and issue timestamp are omitted.
@@ -22,7 +22,7 @@
 - Source expiry 350 ms produces recoverable IDLE; continuous source outage 2 s ends/cancels navigation. Native publisher watchdog 250 ms and feedback timeout 200 ms latch admission; pose reference lease remains 200 ms.
 - Input progress budgets: LiDAR/LIO/odom 350 ms, IMU/dynamic base TF 200 ms, map/costmap 1 s. Static calibrated TF does not expire. Source stamps must advance; receipt of a duplicate is insufficient.
 - Peer polls at 10 Hz, native heartbeats at 50 Hz; command RTT limit 100 ms. For reply age `a`, request start `t0`, receipt `t1`, local source deadline is `t0 + 0.350 - a`; never compare absolute clocks across hosts.
-- Workstation navigation pipeline has five modules plus the peer, initially `n_workers=5`; no LLM/heavy viewer. Two blueprints each get graph validation; there is no DimOS host-partition feature.
+- Workstation navigation pipeline has five modules plus the peer, initially `n_workers=5`; no LLM/heavy viewer. Two blueprints each get graph validation; there is no dimOS host-partition feature.
 - Use `initial_safe_radius_meters=0`, disable merged-map input, preserve unknown/occupied cells, require accurate sensor-to-base extrinsics and base odometry. No map-to-IMU heading alignment is needed for body-frame commands.
 - Activate the existing venv for commits; stage only task-owned files. No broad `git add`, environment synchronization or push. Each implementation task gets a selective commit after its checks pass.
 
@@ -206,7 +206,7 @@ are retained. Stage B still depends on the completed Stage A checks/review.
 
 **Interfaces:** Package Tasks 1–9, matched model/config hashes and a distinct ARM64 native binary. `launch.sh --check-only` does not start a motor controller; actual launch uses an explicit commissioning argument. Pin all task images/venvs, mount unrelated source/assets read-only and keep TensorRT caches/logs under the task directory. Use build-only host networking for the known Jetson Docker bridge limitation; do not change host firewall/daemon settings.
 
-- [ ] Assemble/build privately with the existing isolated capabilities; record C++ source/patch/compiler/build-option, DimOS snapshot, model and binary hashes. ONNX version alone is insufficient: model/config/TensorRT must match the commissioned profile. Do not reuse a host-specific TensorRT engine across incompatible architectures/devices.
+- [ ] Assemble/build privately with the existing isolated capabilities; record C++ source/patch/compiler/build-option, dimOS snapshot, model and binary hashes. ONNX version alone is insufficient: model/config/TensorRT must match the commissioned profile. Do not reuse a host-specific TensorRT engine across incompatible architectures/devices.
 - [ ] Recheck the stored 1,232 environment fingerprints plus installed controller/shared source hashes and unrelated processes before/after provisioning; require no unintended differences. Validate ARM64 codec/feedback/guard checks with robot motion disabled. Provision no host/Python dependencies implicitly.
 - [ ] Run passive readiness probe: source stamps/progress, input ages/extrinsics, measured joint/IMU feedback, available CPU/GPU, endpoints and existing motor writers. Save failures/status without sending a walking/mode command. Native performance under control is verified only after Task 11's fresh operator readiness.
 - [ ] Review the complete launch/stop package and simulation evidence, then selectively commit. Software preparation is authorized; actual robot launch depends on fresh Task 11 conditions.

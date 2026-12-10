@@ -4,7 +4,7 @@ Target: `pc2`, `unitree@192.168.0.223`, hostname `unitree-g1-nx`.
 This session is separate from the concurrent GEAR-SONIC/manipulation integration.
 Sensor diagnostic compositions have no locomotion module. After fresh operator
 confirmation on Oct 12, supervised finite velocity commands were sent through
-the production DimOS `move()` method using a task-initialized Unitree client.
+the production dimOS `move()` method using a task-initialized Unitree client.
 No mode setter, stand-up request, controller release, or G1 locomotion-module
 startup has been issued. No planner goal has been submitted.
 
@@ -18,7 +18,7 @@ artifacts directory.
 
 ## Final verdict, 2026-10-21 (updated in the evening)
 
-**Scope.** DimOS navigation through one guarded SONIC controller (plan Task 11).
+**Scope.** dimOS navigation through one guarded SONIC controller (plan Task 11).
 The workstation peer runs the sensor receiver, PointLIO, the ray-traced voxel
 map, the height costmap, the replanning A* planner and MovementManager. A private
 link carries its commands to the pc2 relay and execution owner, which drive the
@@ -116,7 +116,7 @@ holding the remote stop, and exclusive control. GET at 07:18 UTC received
 0.08 m/s, 0.8-second velocity command returned code 0, but the operator reported
 that the robot stayed in place. Walking is not established by that RPC response.
 
-The adapted DDS → DimOS PointLIO → ray map → costmap composition passed its
+The adapted DDS → dimOS PointLIO → ray map → costmap composition passed its
 live sensor-data checks on 2026-10-12: 604 LiDAR, odometry, TF, global-map and
 local-map messages, plus 586 costmaps in 60 seconds. The final map has 30,078
 points and the costmap is 302 × 256 at 0.05 m resolution. Reported sensor-position
@@ -137,11 +137,11 @@ The Oct 9 operator switch to Run mode yielded GET FSM 802; the first Oct 12
 reboot yielded FSM 0, and the later operator-confirmed Run stage yielded FSM
 802. Four forward pulses have now returned code 0 without operator-observed
 walking, including 0.3 m/s for two seconds. The WebRTC virtual-joystick route
-is present in DimOS, but its authentication preflight requires a device key;
+is present in dimOS, but its authentication preflight requires a device key;
 no WebRTC joystick command has been sent. All 1,232 recorded host environment fingerprints still matched after
 the completed diagnostics.
 
-## What DimOS supplies
+## What dimOS supplies
 
 | Path | Features and requirements |
 |---|---|
@@ -149,8 +149,8 @@ the completed diagnostics.
 | `unitree-g1-groot-wbc` | A separate whole-body controller composition. Real hardware uses Point-LIO and the navigation middle; it releases vendor sport control. It has not been launched here. |
 | `unitree-g1-agentic` | Adds navigation language tools, tagged-location/semantic-map queries, and exploration-related APIs. Its base composition does not include the self-contained A* planner in `nav-simple`; tool existence alone does not establish a runnable navigation provider. |
 
-The planner and mapper are DimOS components. FAST-LIO is an external localization
-algorithm wrapped by DimOS. Unitree supplies the robot sensor/state interfaces
+The planner and mapper are dimOS components. FAST-LIO is an external localization
+algorithm wrapped by dimOS. Unitree supplies the robot sensor/state interfaces
 and locomotion SDK. This is not an installation of Unitree's proprietary SLAM or
 navigation service, and it does not replace robot firmware.
 
@@ -187,7 +187,7 @@ Evidence is under `docs/artifacts/g1_navigation_20261009/` in the original works
   08:15:01 UTC, received 8,321 samples and GET FSM **802** (code 0), motion mode
   `ai`, and balance query return code 7301. This resolves the zero-torque
   discrepancy; velocity authority and measured walking are still unverified.
-  DimOS's `FsmState` enum does not contain 802, so its `get_state()` would label
+  dimOS's `FsmState` enum does not contain 802, so its `get_state()` would label
   this value `UNKNOWN_802`. No stand-up or FSM setter was issued.
 - Raw Mid-360 DDS: **99 scans in 10.06 seconds**. The stored last scan has
   **20,064 finite XYZ points**, frame `livox_frame`, and 22-byte point records.
@@ -196,7 +196,7 @@ Evidence is under `docs/artifacts/g1_navigation_20261009/` in the original works
 - Advertised SLAM mapping/relocation odometry, SLAM points, and global map yielded
   **zero samples**. DDS advertisement does not establish an active localization
   service.
-- Recorded real scan: DimOS PointCloud2 LCM round trip and height-cost processing
+- Recorded real scan: dimOS PointCloud2 LCM round trip and height-cost processing
   passed the diagnostic assertions. Result grid: **252 × 328**. Cold/JIT-inclusive
   height-cost calculation: **0.111 seconds** on the workstation. This is one scan
   in its sensor frame, not a registered map or a real-time performance benchmark.
@@ -236,7 +236,7 @@ pc2 runs Ubuntu 22.04 on aarch64 with Python 3.12.13. Robot-facing interface:
 `192.168.123.161` responded to connectivity checks. The DDS module defaults to
 `eth0`; this requires a task-specific override before hardware startup.
 
-The clean installed DimOS source is commit
+The clean installed dimOS source is commit
 `7dd83be804e0e9dd2dd6210268250bcabf06617c`.
 Its configured FAST-LIO executable and repository-root `voxel_ray_tracing`
 executable remain missing in the original workspace. Neither Nix nor Cargo was
@@ -257,7 +257,7 @@ environments to remain unaffected. Prepared installation scope:
   No existing checkout or virtual environment is mounted into the container.
 - Smoke execution uses `--network none` and asserts that only loopback exists.
 - **1,232 file fingerprints** cover discovered existing Python environment
-  configuration/distribution metadata, DimOS manifests, shell configuration,
+  configuration/distribution metadata, dimOS manifests, shell configuration,
   and the host package database. The provisioning script checks these before
   and after provisioning/runtime. Post-build and both runtime rechecks passed.
 
@@ -339,7 +339,7 @@ offsets is used by the diagnostic adapter; scan-start header semantics have
 not been independently calibrated. IMU acceleration norm ranged from 0.9963
 to 1.0097, consistent with g units at rest.
 
-To test the existing DimOS PointLIO path without redirecting the stock raw
+To test the existing dimOS PointLIO path without redirecting the stock raw
 feed, a derived task image builds the pinned `pointlio_native` binary:
 `dimos-g1-navigation-verify:20261012-pointlio`. The build finished in 1 minute
 53 seconds. It changes container layers only. A task-only adapter converts
@@ -406,7 +406,7 @@ for the saved map, costmap, and reported sensor position.
 ## MID360S compatibility and fixes
 
 MID360S is not interchangeable with MID360 at the SDK discovery/configuration
-layer. pc2's sensor reports device type 35; the current DimOS Livox dependency
+layer. pc2's sensor reports device type 35; the current dimOS Livox dependency
 is SDK 1.2.5 and its shared configuration helper writes the `MID360` key, mapped
 to type 9. SDK 1.3.1 adds `kLivoxLidarTypeMid360s = 35` and the case-sensitive
 configuration key `Mid360s`. Sources: [old enum](https://github.com/Livox-SDK/Livox-SDK2/blob/v1.2.5/include/livox_lidar_def.h),
@@ -425,12 +425,12 @@ Evidence: `docs/artifacts/g1_navigation_20261012/mid360s-config-check/`.
 |---|---|---|
 | SDK does not recognize type 35 | Update the pinned SDK and its Nix fetch hash/lock; rebuild the full native targets in an isolated image. | New-header config-helper compile passed; full upgraded native build untested. |
 | Generated JSON selects type 9 | Carry an explicit sensor-model option through Python/native config into the shared helper, retaining the old type-9 default. | Current helper still writes `MID360`; no production fix applied. |
-| Raw cloud/IMU are unicast to `.161`, not pc2 `.164` | Use Unitree's existing DDS feed, or arrange a vendor-supported shared raw feed with both receivers accounted for. | Task-only DDS → PointLIO → DimOS map/costmap works without redirecting the feed. |
+| Raw cloud/IMU are unicast to `.161`, not pc2 `.164` | Use Unitree's existing DDS feed, or arrange a vendor-supported shared raw feed with both receivers accounted for. | Task-only DDS → PointLIO → dimOS map/costmap works without redirecting the feed. |
 | Startup can alter a shared sensor | Use a genuinely passive input path; guard both SDK autoconfiguration and wrapper-level setters. | Receive-only DDS used for the successful sensor captures. |
 
 The last row matters after adding type-35 support: SDK 1.3.1 defaults
 `master_sdk` to true. Its discovery path can configure sensor destinations.
-DimOS's FAST-LIO connection callback also explicitly requests normal LiDAR
+dimOS's FAST-LIO connection callback also explicitly requests normal LiDAR
 work mode and enables IMU output. Setting `master_sdk: false` gates SDK
 autoconfiguration but does not disable those explicit wrapper commands or
 make the existing unicast feed arrive on pc2. The current helper additionally
@@ -440,7 +440,7 @@ See [Livox discovery/configuration handler](https://github.com/Livox-SDK/Livox-S
 and [MID360S configuration writes](https://github.com/Livox-SDK/Livox-SDK2/blob/v1.3.1/sdk_core/command_handler/mid360s_command_handler.cpp).
 
 The working route separates ownership: Unitree receives the hardware feed and
-publishes DDS; the task adapter converts its message layout/units; DimOS runs
+publishes DDS; the task adapter converts its message layout/units; dimOS runs
 PointLIO, ray mapping, height cost mapping and planning modules. The adapter
 must become a supported blueprint input before claiming that a shipped G1
 navigation blueprint handles this robot unchanged. FAST-LIO specifically
@@ -490,7 +490,7 @@ Evidence: `docs/artifacts/g1_navigation_20261012/pc2-frames/frames-20261012/`,
 The operator confirmed a clear area, standing Run mode, a remote stop and
 exclusive motion control. Only bounded forward velocity requests were sent;
 no mode switch, controller release or joint command was used. Each request
-passed through the production DimOS `G1HighLevelDdsSdk.move()` method with a
+passed through the production dimOS `G1HighLevelDdsSdk.move()` method with a
 task-initialized Unitree client, without starting the hardware module lifecycle.
 
 | Forward command | Velocity RPC code | Operator observation | Nominal base displacement |
@@ -531,7 +531,7 @@ motion parameters, observed requests, map/pose captures and walking analyses.
 
 ## WebRTC virtual-joystick authentication, Oct 12
 
-DimOS also has a different input route: `G1HighLevelWebRtc` delegates to the
+dimOS also has a different input route: `G1HighLevelWebRtc` delegates to the
 shared `UnitreeWebRTCConnection`. With `velocity_api=False`, its serializer
 publishes `{"lx": -y, "ly": x, "rx": -yaw, "ry": 0}` on
 `rt/wirelesscontroller`. This is virtual joystick input over WebRTC; physical
@@ -545,7 +545,7 @@ The installed WebRTC driver is 2.1.2. This handshake requires a per-device
 AES-128 key, and none is configured for the task. No SDP offer, cloud request,
 joystick command or motion-mode setter was sent during the preflight.
 
-The shared DimOS connection constructor selects a motion mode and disables
+The shared dimOS connection constructor selects a motion mode and disables
 traffic saving on connect. The diagnostic therefore uses the underlying
 driver directly for authentication and GET-only connection checks, keeping
 those side effects out of this verification stage. Once a correct key is
@@ -580,7 +580,7 @@ this check, and all recorded host hashes still matched. Empty email/password
 input is now rejected locally before a cloud request. The helper has not yet
 been verified against a successful account login.
 
-A separate serializer check executes the extracted, unchanged DimOS
+A separate serializer check executes the extracted, unchanged dimOS
 `_publish_movement` function body with a fake pub/sub endpoint. Forward-stick
 and zero-stick payloads passed. Its source hash
 `807d7d38dd37acde6be3369840c6ee4e53348d237c821d685e05b90a35928a29`
@@ -598,7 +598,7 @@ records the packet contract, frame conversion, sole-publisher ownership,
 guarded handoff and software/simulation/hardware acceptance sequence.
 
 The offline [protocol check](/docs/artifacts/g1_navigation_sonic_20261013/protocol-check.json)
-passed 11 checks for planner layout, mode-only command parity, existing DimOS
+passed 11 checks for planner layout, mode-only command parity, existing dimOS
 sonic78 pose encoding and reference-frame conversion. This is serialization/math
 evidence only; no SONIC motion or mode command was sent to pc2.
 
@@ -614,7 +614,7 @@ The local guarded manipulation runtime deliberately returns from
 planner walking cannot be added merely by publishing packets to that build.
 The guard must be extended in a private native copy and validated for locomotion;
 removing it would invalidate the existing manipulation lease/handoff evidence.
-The existing DimOS execution module owns the command/pose publisher and should
+The existing dimOS execution module owns the command/pose publisher and should
 also arbitrate navigation, preventing simultaneous navigation and VLA publishers.
 
 Navigation stop uses IDLE with zero movement, not just zero speed. Frame conversion

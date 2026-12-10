@@ -4,13 +4,13 @@ This follows the [powered-on inventory](/docs/platforms/humanoid/g1/pc2-222-inve
 
 ## How this checkout accesses the D435i
 
-The existing RealSenseCamera wrapper (`/dimos/hardware/sensors/camera/realsense/camera.py`) launches a Rust capture process (`/dimos/hardware/sensors/camera/realsense/rust/src/main.rs`). The process uses native `librealsense` and publishes typed DimOS messages over Zenoh. Python configures the module and receives those messages. `pyrealsense2` is useful for separate SDK diagnostics but is not a runtime dependency of this module.
+The existing RealSenseCamera wrapper (`/dimos/hardware/sensors/camera/realsense/camera.py`) launches a Rust capture process (`/dimos/hardware/sensors/camera/realsense/rust/src/main.rs`). The process uses native `librealsense` and publishes typed dimOS messages over Zenoh. Python configures the module and receives those messages. `pyrealsense2` is useful for separate SDK diagnostics but is not a runtime dependency of this module.
 
-The initial inventory incorrectly treated the missing Python binding as the DimOS integration blocker. The actual missing pieces were `realsense_native` and native `librealsense`. The default source build uses Nix, which was absent on this PC2; this session builds the same source with user-local dependencies instead.
+The initial inventory incorrectly treated the missing Python binding as the dimOS integration blocker. The actual missing pieces were `realsense_native` and native `librealsense`. The default source build uses Nix, which was absent on this PC2; this session builds the same source with user-local dependencies instead.
 
 | Component | Location/version |
 |---|---|
-| DimOS source | `/home/unitree/dimos`, commit `7529659c88c76eb4800552ad1d4fa5dd584ecc80` |
+| dimOS source | `/home/unitree/dimos`, commit `7529659c88c76eb4800552ad1d4fa5dd584ecc80` |
 | Camera executable | `/home/unitree/dimos/dimos/hardware/sensors/camera/realsense/rust/target/release/realsense_native` |
 | Native library prefix | `/home/unitree/.local/share/dimos/native-realsense/librealsense-2.58.1` |
 | Library source | Official `realsenseai/librealsense` tag `v2.58.1`, commit `bf2778061d5dd29776e9aca8765f75852671760b` |
@@ -50,7 +50,7 @@ RealSenseCamera.blueprint(
 
 The standard camera config defaults to width 848, and the standalone visualization blueprint enables infrared. The bounded check explicitly selects the already-observed 640×480 RGB/depth profiles; the default visualization launch is not the tested configuration.
 
-Native depth output uses `16UC1` / DimOS `DEPTH16`, with raw sensor units. The earlier hardware probe measured approximately `0.001 m` per unit. Account for that scale before interpreting depth as metric positions. Alignment matches the RGB optical frame; it does not establish a camera-to-pelvis or camera-to-world transform.
+Native depth output uses `16UC1` / dimOS `DEPTH16`, with raw sensor units. The earlier hardware probe measured approximately `0.001 m` per unit. Account for that scale before interpreting depth as metric positions. Alignment matches the RGB optical frame; it does not establish a camera-to-pelvis or camera-to-world transform.
 
 **Validation passed twice**, first from the temporary probe and then from the installed launcher. Run the same bounded camera check from the workstation:
 
@@ -58,7 +58,7 @@ Native depth output uses `16UC1` / DimOS `DEPTH16`, with raw sensor units. The e
 ssh pc2_222 sh /home/unitree/.local/share/dimos/native-realsense/check-camera
 ```
 
-The launcher selects the robot's DimOS venv, existing native executable, and loopback transport. It waits up to 40 seconds for the required messages, prints `CAMERA_PROBE_RESULT`, and closes the camera. The successful installed run took approximately eight seconds including startup and shutdown.
+The launcher selects the robot's dimOS venv, existing native executable, and loopback transport. It waits up to 40 seconds for the required messages, prints `CAMERA_PROBE_RESULT`, and closes the camera. The successful installed run took approximately eight seconds including startup and shutdown.
 
 | Installed check | Observed result |
 |---|---|

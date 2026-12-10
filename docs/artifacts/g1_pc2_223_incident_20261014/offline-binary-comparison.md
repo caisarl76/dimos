@@ -268,7 +268,7 @@ previous tick's target; row 0 is compared against measured `q`.
   at the switch row. `body_telemetry.py` now prints this section ("Startup
   target steps") for every log it reviews.
 
-Also checked offline, for milestone 3. The DimOS SONIC session does not gate on
+Also checked offline, for milestone 3. The dimOS SONIC session does not gate on
 hand feedback validity. The no-hands controller still publishes 7+7 hand
 arrays, so `decode_feedback` and the session seed are compatible with
 `--disable-dex3-hands`. The echoed hand values are ignored natively in that
@@ -530,7 +530,7 @@ Offline reproduction (`binary-compare/blip_heading.py`, SHA `e8da99e2…`; outpu
 
 So the blip is the controller re-zeroing a 0.5–2° heading mismatch between the robot and the planner
 for the 1–2 ticks before the first stream frame is applied. It happens inside the controller, after the
-switch command, so DimOS cannot avoid it. A fix would be a controller change: keep the last token, or
+switch command, so dimOS cannot avoid it. A fix would be a controller change: keep the last token, or
 pre-load the session's seed, until the first stream frame. That would need review, a rebuild and
 operator authorization, which isn't warranted for a ≤0.014 rad wrist motion.
 
@@ -666,7 +666,7 @@ gateway with `openai:openai/gpt-5.6-luna`. The controller was launched at 16:57,
 Evidence in `agent-20261015/`:
 - the session journal (`db821bd4….jsonl`);
 - the native CSV logs;
-- the DimOS run log (`dimos-main.jsonl`);
+- the dimOS run log (`dimos-main.jsonl`);
 - `review.txt`.
 
 No docker containers ran during the run. Another session's navigation graph log on pc2 last wrote at
@@ -741,7 +741,7 @@ The operator ran `unitree-g1-sonic-arm` (MCP only) on pc2 with `move_upper_body`
 10, 20 and 28°. Evidence in `motions-20261019/`:
 - the six session journals;
 - the native CSV logs (`20261019-092240/`);
-- the DimOS run log;
+- the dimOS run log;
 - `review.txt`, the output of `binary-compare/motions_review.py`.
 
 Every session finished with the handback confirmed and no motor errors. The skill results:
@@ -858,7 +858,7 @@ of the body, excluding the absent Dex3 hands and the shoulder-roll link next to 
 ## 20. Step-up runs above 28° (2026-10-19 09:57–09:59, operator-run)
 
 The operator ran sideways at 34° and 40° and forearm raise at 40° and 60°; 50° was skipped. Evidence in
-`motions-20261019b/`: the journals, the native CSV logs (`20261019-095617/`), the DimOS run log and
+`motions-20261019b/`: the journals, the native CSV logs (`20261019-095617/`), the dimOS run log and
 `review.txt`. All four finished with the handback confirmed and no motor errors. The 60° call took
 22.0 s.
 
@@ -1123,7 +1123,7 @@ During streaming the peak speed was at most 1.05 rad/s.
 
 In the stopped overhead run, the arm was back at rest at handback.
 
-**Remaining hazard (native).** If the stream is lost mid-pose, for example DimOS crashing or a
+**Remaining hazard (native).** If the stream is lost mid-pose, for example dimOS crashing or a
 network gap, the guard's 200 ms expiry still hands straight to the planner and would snap the arm the
 same way. Only the native side can fix that, by blending the planner's return (an extension of the
 deferred sync-guide TODO 4). Until then, keep full-range poses supervised.

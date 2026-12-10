@@ -36,6 +36,7 @@ from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_peer import (
     unitree_g1_sonic_navigation_peer,
 )
+from dimos.robot.unitree.g1.effectors.low_level.groot_wholebody import G1WholeBodyConnection
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation_graph import validate_sonic_navigation_graph
 from dimos.robot.unitree.g1.sonic_navigation_peer_module import SonicNavigationPeerModule
@@ -45,7 +46,6 @@ from dimos.robot.unitree.g1.sonic_navigation_sensor_module import (
     SonicNavigationSensorSender,
 )
 from dimos.robot.unitree.g1.sonic_service_module import SonicServiceModule
-from dimos.robot.unitree.g1.wholebody_connection import G1WholeBodyConnection
 
 PEER_KWARGS = {
     SonicNavigationSensorReceiver.name: {

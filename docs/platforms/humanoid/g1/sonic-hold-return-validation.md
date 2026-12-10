@@ -6,7 +6,7 @@ One successful cycle recorded an arm-joint peak of 1.884 rad/s during motion. Af
 
 An additional attempt failed the hold criterion after 0.259 s because another arm joint reached 0.218 rad/s. The runner ended that attempt and handed control back to the planner. The two successful cycles therefore do not establish consistent holding across starting conditions.
 
-All work used the workstation's private, loopback-only simulation namespace. No PC2 connection, real robot command, deployment or production DimOS module change occurred. The C++ SONIC controller remained the only body/hand motor-command owner.
+All work used the workstation's private, loopback-only simulation namespace. No PC2 connection, real robot command, deployment or production dimOS module change occurred. The C++ SONIC controller remained the only body/hand motor-command owner.
 
 ## Behavior and limits
 

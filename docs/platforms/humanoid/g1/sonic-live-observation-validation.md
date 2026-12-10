@@ -2,7 +2,7 @@
 
 Validated on 2026-10-09. The policy now receives **live simulated RGB and
 measured joint positions**, and its predictions drive the same simulated G1
-through DimOS and native SONIC. This closes the observation/action feedback
+through dimOS and native SONIC. This closes the observation/action feedback
 path. It does not yet demonstrate grasping, placement or real-camera behavior.
 
 ## What was added
@@ -24,7 +24,7 @@ policy requests run every 400 ms; action chunks retain their 50 Hz source rate.
 flowchart LR
     M[MuJoCo G1 physics] --> C[Paired head-camera RGB + named joint state]
     C --> P[LeRobot Pi0.5 inference]
-    P --> S[DimOS SONIC task session]
+    P --> S[dimOS SONIC task session]
     S -->|Streaming v4| N[Native SONIC]
     N -->|Motor commands inside isolated simulation| M
     N -->|Measured state and guard status| S
@@ -139,5 +139,5 @@ its suitability for tray placement still needs evaluation or task training.
 Real-robot commissioning remains a later stage: calibrated D435i mounting,
 the exact guarded PC2 controller, hand limits, unloaded manipulation tests
 and recovery while holding an object. The integration is still exercised by
-bounded harness scripts; packaging it as a DimOS service module/blueprint and
+bounded harness scripts; packaging it as a dimOS service module/blueprint and
 agent skill remains outstanding.

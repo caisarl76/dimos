@@ -59,7 +59,7 @@ The [actual-model proximity verification](/docs/artifacts/g1_sonic_clearance_202
 
 The live simulation used MuJoCo 3.8.1; the video uses MuJoCo 3.10.0 only to render recorded positions, without rerunning dynamics. It displays nearest recorded poses and separately sampled velocity telemetry.
 
-All native trials ran inside a private network namespace with only loopback. No PC2 connection or real robot command occurred. The C++ SONIC controller remained the sole body/hand command owner. Both final controllers exited with code 0 and no cleanup errors; the final process check found no remaining experiment processes. No production DimOS modules or robot deployments changed in this step.
+All native trials ran inside a private network namespace with only loopback. No PC2 connection or real robot command occurred. The C++ SONIC controller remained the sole body/hand command owner. Both final controllers exited with code 0 and no cleanup errors; the final process check found no remaining experiment processes. No production dimOS modules or robot deployments changed in this step.
 
 ## Next step toward the service
 

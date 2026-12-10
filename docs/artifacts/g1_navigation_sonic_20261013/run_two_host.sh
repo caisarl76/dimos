@@ -14,7 +14,7 @@ export HOST_NETNS ROOT="$root" GROOT="$groot"
 timeout --signal=TERM --kill-after=30s 900 unshare --user --map-root-user --net /bin/bash -c '
     set -euo pipefail
     ip link set lo up
-    ulimit -l 65536
+    ulimit -l 1048576  # zenoh SHM pins a pool per session; 64 MiB dropped global_map
     cd "$ROOT"
     export PYTHONPATH="$ROOT:$GROOT"
     export PYTHONDONTWRITEBYTECODE=1

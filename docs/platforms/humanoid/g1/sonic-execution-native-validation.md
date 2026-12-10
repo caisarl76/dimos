@@ -1,11 +1,11 @@
-# Native validation of the DimOS SONIC execution module
+# Native validation of the dimOS SONIC execution module
 
 This milestone connects the [execution module](/docs/platforms/humanoid/g1/sonic-execution-module.md) to
 live MuJoCo observations, the existing LeRobot Pi0.5 client and guarded native
-SONIC. DimOS owns task admission, streaming, status, cancellation and recovery;
+SONIC. dimOS owns task admission, streaming, status, cancellation and recovery;
 the policy supplies actions and SONIC retains motor control.
 
-The harness builds `SonicExecutionModule.blueprint()` with one DimOS worker
+The harness builds `SonicExecutionModule.blueprint()` with one dimOS worker
 and calls its RPC proxy. It replaces the earlier experiment's direct
 `SonicTaskSession` loop. Camera rendering and blocking inference run outside
 the module's event loop. The native controller, simulator and temporary policy
@@ -16,7 +16,7 @@ server run in a private network namespace containing only loopback.
 [`run05/result.json`](/docs/artifacts/g1_sonic_module_native_20261012/run05/result.json)
 and the
 [independent audit](/docs/artifacts/g1_sonic_module_native_20261012/run05/audit.json)
-pass all three cases through the actual DimOS worker:
+pass all three cases through the actual dimOS worker:
 
 | Case | Outcome | Accepted predictions | Confirmed handback after request |
 | --- | --- | ---: | ---: |

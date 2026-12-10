@@ -6,7 +6,7 @@ Status: design, builder-checked, user decisions in, awaiting approval. Author: d
 ## Intent
 
 The G1 (pc2 .223, no hands, head D435i colour camera) can already move its left arm through
-SONIC from a DimOS skill: one joint or one full-range pose, out and back, with a path check,
+SONIC from a dimOS skill: one joint or one full-range pose, out and back, with a path check,
 balance-centred envelopes and a smooth retreat. An agent can call those skills, but the result
 is stiff: a single out-and-back move with a one-second hold, and no use of what the camera sees.
 
@@ -201,7 +201,7 @@ retreat), reporting the achieved direction.
 ### 5. `point_at_object(description, hold_seconds=2.0)`
 
 1. Take the latest frame from the camera stream (as `observe` does).
-2. `VlModel.query_detections(frame, description)` (DimOS's existing interface); pick the
+2. `VlModel.query_detections(frame, description)` (dimOS's existing interface); pick the
    largest box (VLM boxes all carry confidence 1.0). No box: return "not found", no motion.
 3. Box centre pixel → ray in `camera_optical` with the factory intrinsics → torso frame via the
    camera mount (the blueprint's `torso_link → camera_link` transform and the optical rotation).
@@ -210,7 +210,7 @@ retreat), reporting the achieved direction.
 5. `point_at` with that direction. Outside the reachable cone: say so, no motion.
 6. Report the label, the pixel box, the direction and whether it was clipped.
 
-The VL model is a container config (`vl_model_name`), used through DimOS's OpenAI-compatible
+The VL model is a container config (`vl_model_name`), used through dimOS's OpenAI-compatible
 client, so it runs through the Genon gateway like the agent. Which model gives usable pixel
 boxes is measured during the build (below). Limitation to state in the prompt: the head camera
 looks down at the floor about 0.3–2 m ahead, so objects above about waist height may be out of
@@ -218,12 +218,12 @@ view.
 
 ### 6. MuJoCo stand-in in the repo, and end-to-end tests
 
-Port `sonic_sim_peer.py` into DimOS as `dimos/robot/unitree/g1/sonic_sim_peer.py` and give it
+Port `sonic_sim_peer.py` into dimOS as `dimos/robot/unitree/g1/sonic_sim_peer.py` and give it
 its own copies of what it imports today, with attribution, so it no longer imports from
 `~/work/lerobot` or the artifact directory:
 - the lerobot harness's `Robot`/`Decoder` (PD plant and SONIC decoder);
 - `arm_reference.py`'s `IdlePlanner` (`planner_sonic.onnx`) and the anchored `Encoder`, or
-  DimOS's `SonicEncoder` where it is equivalent.
+  dimOS's `SonicEncoder` where it is equivalent.
 
 The model directory (the HF SONIC snapshot) and the scene path become arguments; the scene path
 today points into a separate GR00T worktree. Keep a thin wrapper at the artifact path (or tell the
@@ -281,7 +281,7 @@ this design is approved, so `wave` is implemented once.
 
 pc2 moves onto this branch. No more hand-adapted backports. This is the first robot step,
 before any Tier-1 run:
-1. Back up pc2's current DimOS copy.
+1. Back up pc2's current dimOS copy.
 2. Install this branch's files.
 3. Run the arm-skill tests on pc2.
 4. Confirm the VL client, `openai` and MuJoCo import there.

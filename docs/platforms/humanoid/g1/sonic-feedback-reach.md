@@ -1,8 +1,8 @@
 # Bounded SONIC elbow reach using measured feedback
 
-On 2026-10-07, an experimental DimOS-side reference controller reached a measured **+0.1 rad left-elbow goal** in isolated SONIC MuJoCo simulation. Two runs of the final runner passed the declared position and settling criteria. An earlier exploratory run also passed. The C++ SONIC runtime remained the only body/hand motor-command owner.
+On 2026-10-07, an experimental dimOS-side reference controller reached a measured **+0.1 rad left-elbow goal** in isolated SONIC MuJoCo simulation. Two runs of the final runner passed the declared position and settling criteria. An earlier exploratory run also passed. The C++ SONIC runtime remained the only body/hand motor-command owner.
 
-This is a single-joint, unloaded experiment. No PC2 connection, hardware command, package update or robot deployment occurred. The production DimOS modules were unchanged in this step.
+This is a single-joint, unloaded experiment. No PC2 connection, hardware command, package update or robot deployment occurred. The production dimOS modules were unchanged in this step.
 
 ## What changed
 

@@ -31,7 +31,7 @@ commands fighting, and confirmed that **the original SONIC deployment ran
 smoothly on this same robot and support setup**. Two simultaneous controllers
 are a hypothesis, not an established finding.
 
-The broader project is DimOS orchestration of GEAR-SONIC on Unitree G1. The
+The broader project is dimOS orchestration of GEAR-SONIC on Unitree G1. The
 immediate task is diagnosing this incident, not resuming manipulation or
 pick-and-place commissioning.
 
@@ -59,7 +59,7 @@ pick-and-place commissioning.
 
 ## What happened
 
-1. We synced a separate DimOS copy and built a guarded native SONIC copy on
+1. We synced a separate dimOS copy and built a guarded native SONIC copy on
    .223, preserving its original installed repositories and native binary.
 2. The operator launched the new copy. Before planner startup, a read-only
    process check verified exactly one `g1_deploy_onnx_ref` process, PID 9570,
@@ -73,7 +73,7 @@ pick-and-place commissioning.
 5. The helper printed planner confirmation at feedback index 5 and exited.
 6. The operator pressed `O/o`. The native log reports emergency stop, cleanup,
    and normal process exit. Operator confirmed: **“Stopped; robot supported.”**
-7. Post-stop inspection found no SONIC, DimOS service, camera publisher, or
+7. Post-stop inspection found no SONIC, dimOS service, camera publisher, or
    policy streamer on pc2, and no listeners on ports 5555/5556/5557.
 
 Exact user-pasted output is preserved in:
@@ -93,8 +93,8 @@ startup timing or motor behavior.
 | Original executable | `/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/target/release/g1_deploy_onnx_ref` |
 | New staged native root | `/home/unitree/dimos-sonic-guard-pc2-223-20261014` |
 | New executable | `<staged root>/gear_sonic_deploy/target/release/g1_deploy_onnx_ref` |
-| Original DimOS | `/home/unitree/dimos` |
-| New DimOS copy | `/home/unitree/dimos-g1-service-20261014` |
+| Original dimOS | `/home/unitree/dimos` |
+| New dimOS copy | `/home/unitree/dimos-g1-service-20261014` |
 | Python used by helper | `/home/unitree/dimos/.venv/bin/python` |
 
 New executable SHA-256:
@@ -110,9 +110,9 @@ changes. The source tree is not proof that the previously working executable
 was built from those exact bytes: **binary-to-source equivalence remains an
 open check**.
 
-DimOS base HEAD: `7dd83be804e0e9dd2dd6210268250bcabf06617c`, overlaid with 63
+dimOS base HEAD: `7dd83be804e0e9dd2dd6210268250bcabf06617c`, overlaid with 63
 local SONIC implementation/test/guide files and a regenerated registry. No
-DimOS execution or service blueprint was running during the incident.
+dimOS execution or service blueprint was running during the incident.
 
 The active native launch used:
 
@@ -235,7 +235,7 @@ terminal text and the helper confirmation, not a recorded motor-target/torque
 trace or an audio recording. Do not claim a replay or physical reproduction
 has passed or failed.
 
-The earlier 18 native tests, 371 DimOS tests and eight helper checks validated
+The earlier 18 native tests, 371 dimOS tests and eight helper checks validated
 software seams and serialization. They did **not** test the physical startup
 behavior now under investigation.
 
@@ -254,7 +254,7 @@ behavior now under investigation.
 - Baseline hashes/status: `.../native-baseline.json`.
 - Final native source hashes: `.../native-source-final.json`.
 - Native build/test/assets/verification reports: `.../native-validation/`.
-- DimOS test/import results: `.../dimos-validation/`.
+- dimOS test/import results: `.../dimos-validation/`.
 - Launcher/helper sources and their hashes are preserved in the sync artifacts.
 - Prior setup guide: [pc2-223-sonic-sync.md](/docs/platforms/humanoid/g1/pc2-223-sonic-sync.md).
   Its startup commands are **on hold for this incident**.

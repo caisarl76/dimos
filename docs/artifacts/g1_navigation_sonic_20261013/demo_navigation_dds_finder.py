@@ -14,7 +14,7 @@
 
 """Serve the two-host DDS replay shim only to the production sensor sender's imports.
 
-DimOS's own optional DDS transport probe still sees no CycloneDDS. The shim
+dimOS's own optional DDS transport probe still sees no CycloneDDS. The shim
 directory is never placed on sys.path.
 """
 
@@ -37,7 +37,7 @@ class SensorDdsFinder:
             return None
         # Only the frame executing the import statement counts (skipping import
         # machinery), so imports made while the sender module is itself being
-        # imported, such as DimOS's own DDS probe, still see no CycloneDDS.
+        # imported, such as dimOS's own DDS probe, still see no CycloneDDS.
         frame = sys._getframe(1)
         while frame is not None and frame.f_globals.get("__name__", "").startswith("importlib"):
             frame = frame.f_back

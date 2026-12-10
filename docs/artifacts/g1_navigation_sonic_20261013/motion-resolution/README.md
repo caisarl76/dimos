@@ -37,7 +37,7 @@ patch --dry-run -p1 < /absolute/path/to/motion-resolution/native-terminal-hold.p
 patch -p1 < /absolute/path/to/motion-resolution/native-terminal-hold.patch
 ```
 
-Then reuse the existing private CMake configuration and installed dependencies; from the isolated DimOS worktree:
+Then reuse the existing private CMake configuration and installed dependencies; from the isolated dimOS worktree:
 
 ```bash
 cmake -S build/sonic-navigation-runtime/source/gear_sonic_deploy -B build/sonic-navigation-runtime/cmake

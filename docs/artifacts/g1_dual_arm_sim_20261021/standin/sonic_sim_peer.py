@@ -14,7 +14,7 @@
 
 """Real-time MuJoCo stand-in for the guarded native SONIC controller (offline; no robot).
 
-Speaks the guarded controller's local protocol to a DimOS SonicExecutionModule: binds a g1_debug
+Speaks the guarded controller's local protocol to a dimOS SonicExecutionModule: binds a g1_debug
 feedback PUB, subscribes to the module's command/pose references, and keeps the reference-guard
 semantics the session relies on (planner idle -> planner=false arms a new epoch -> accepted/applied
 pose indices -> planner=true or a 200 ms stream gap returns to the planner). Tokens drive the SONIC

@@ -13,14 +13,13 @@
 # limitations under the License.
 
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
-from dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_primitive_no_nav import (
-    unitree_g1_primitive_no_nav,
-)
+from dimos.core.coordination.blueprints import autoconnect
+from dimos.hardware.sensors.camera.module import WebcamModule
+from dimos.mapping.voxels.module import VoxelGridMapper
 
 
 def test_webcam_module_leaves_other_modules_device_shorthand_alone() -> None:
-    # A WebcamModule field named `device` would make this blueprint's --device ambiguous.
-    parsed = BlueprintConfigParser(unitree_g1_primitive_no_nav.solidify()).parse(
-        ["--device=CPU"], environ={}
-    )
+    # A WebcamModule field named `device` would make --device ambiguous beside the mapper.
+    blueprint = autoconnect(WebcamModule.blueprint(), VoxelGridMapper.blueprint())
+    parsed = BlueprintConfigParser(blueprint.solidify()).parse(["--device=CPU"], environ={})
     assert parsed.module_kwargs("voxelgridmapper")["device"] == "CPU"

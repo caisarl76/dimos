@@ -3,7 +3,7 @@
   "host": "222",
   "date": "2026-12-03",
   "decided_by": "operator (user decision in session, 2026-12-03)",
-  "mount": "g1_tf_publisher.torso_to_mid360",
+  "mount": "sonic_navigation_mount.torso_to_mid360",
   "torso_to_sensor_xyz_xyzw": [
     0.0002835,
     3e-05,
