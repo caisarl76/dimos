@@ -38,4 +38,6 @@ prefer goals that are mostly ahead. Stop immediately if asked to stop or if anyt
 looks unsafe. The robot has no arms, camera or speech tools here.
 """
 
-unitree_g1_sonic_navigation_agent = Agent.blueprint(system_prompt=G1_SONIC_NAVIGATION_PROMPT)
+unitree_g1_sonic_navigation_agent = Agent.blueprint(
+    model="openai:openai/gpt-6.2-astra", system_prompt=G1_SONIC_NAVIGATION_PROMPT
+)

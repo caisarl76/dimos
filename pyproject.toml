@@ -909,6 +909,7 @@ ignore = [
     "*/Cargo.lock",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
+    "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
     "dimos/robot/unitree/g1/sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_arm_skill.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",

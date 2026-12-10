@@ -15,8 +15,10 @@
 
 """Agent skills for SONIC navigation, beside the pc2 execution owner.
 
-The skills only act inside a navigation request the operator began: they never
-call begin_navigation (operator decision, 2026-10-21). pc2 has no position, so a
+By default the skills only act inside a navigation request the operator began: they
+never call begin_navigation (operator decision, 2026-10-21). Setting
+``auto_begin_navigation`` lets walk_to begin one itself; it is for supervised tests
+and simulation, never the default on a robot. pc2 has no position, so a
 goal is sent relative to the robot (base_link) and the workstation peer turns it
 into odom. An LLM agent on the workstation reaches them through McpServer.
 """
@@ -28,7 +30,7 @@ import time
 from typing import Any, Protocol
 
 from dimos.agents.annotation import skill
-from dimos.core.module import Module
+from dimos.core.module import Module, ModuleConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -43,10 +45,13 @@ MIN_DISTANCE_M = 0.3
 # read it as a fault and stopped the robot (session 2026-12-04-4), so ask again.
 BUSY_RETRIES = 3
 BUSY_RETRY_SECONDS = 0.1
+# After begin_navigation the session rearms, then turns active on native feedback.
+_ACTIVE_WAIT_S = 2.0
 
 
 class SonicNavigationExecutionSpec(Spec, Protocol):
     def get_navigation_status(self) -> dict[str, Any]: ...
+    def begin_navigation(self) -> dict[str, Any]: ...
     def set_navigation_goal(self, request_id: str, goal: PoseStamped) -> bool: ...
     def end_navigation(self) -> dict[str, Any]: ...
 
@@ -55,7 +60,13 @@ class SonicNavigationPeerStatusSpec(Spec, Protocol):
     def get_navigation_peer_status(self) -> dict[str, Any]: ...
 
 
+class SonicNavigationSkillsConfig(ModuleConfig):
+    # The operator gate. False: only the operator begins a navigation session.
+    auto_begin_navigation: bool = False
+
+
 class SonicNavigationSkills(Module):
+    config: SonicNavigationSkillsConfig
     _execution: SonicNavigationExecutionSpec
     _peer: SonicNavigationPeerStatusSpec
 
@@ -82,6 +93,16 @@ class SonicNavigationSkills(Module):
                 f"{MAX_LEFT_M:g} m to either side and at least {MIN_DISTANCE_M:g} m away."
             )
         status = self._execution.get_navigation_status()
+        if status.get("phase") != "active" and self.config.auto_begin_navigation:
+            try:
+                self._execution.begin_navigation()
+            except Exception as exc:
+                return f"Not walking: could not begin a navigation session: {exc}"
+            deadline = time.monotonic() + _ACTIVE_WAIT_S
+            status = self._execution.get_navigation_status()
+            while status.get("phase") != "active" and time.monotonic() < deadline:
+                time.sleep(0.05)
+                status = self._execution.get_navigation_status()
         if status.get("phase") != "active" or not status.get("request_id"):
             return (
                 f"Not walking: no active navigation session (phase {status.get('phase')}). "

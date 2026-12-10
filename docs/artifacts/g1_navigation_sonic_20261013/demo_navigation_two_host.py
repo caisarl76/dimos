@@ -1176,7 +1176,9 @@ def run_two_host(args: Any) -> None:
                 tele_stop()
                 accepted = execution.set_navigation_goal(nav()["request_id"], goal)
                 elapsed = wait(moving, 3.0, "A* motion through the link")
-                pump(1.5)
+                # The first steps turn and dip the pelvis back 1-3 cm for about 1.5 s; measure
+                # after that, when the walk has gained ground.
+                pump(2.5)
                 after = peer.call("costmap")
                 gained = {
                     k: after["counts"].get(k, 0) - counts.get(k, 0) for k in ("cmd_vel", "plan")

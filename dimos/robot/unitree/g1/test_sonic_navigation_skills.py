@@ -27,6 +27,8 @@ class FakeExecution:
     def __init__(self, phase: str = "active") -> None:
         self.phase, self.goals, self.ended = phase, [], 0
         self.refuse: str | None = None
+        self.begun = 0
+        self.begin_error: str | None = None
 
     def get_navigation_status(self) -> dict:
         return {"phase": self.phase, "request_id": "req-1", "fault": None, "pose_ready": False}
@@ -36,6 +38,13 @@ class FakeExecution:
             raise RuntimeError(self.refuse)
         self.goals.append((request_id, goal))
         return True
+
+    def begin_navigation(self) -> dict:
+        self.begun += 1
+        if self.begin_error:
+            raise RuntimeError(self.begin_error)
+        self.phase = "active"
+        return {"phase": "rearming"}
 
     def end_navigation(self) -> dict:
         self.ended += 1
@@ -113,3 +122,39 @@ def test_navigation_status_asks_again_while_the_peer_is_busy(skills, monkeypatch
     status = module.navigation_status()
     # The busy reply must not read as a planner fault: an LLM stops the robot on it.
     assert "planner busy" in status and "control_busy" not in status, status
+
+
+def test_walk_to_never_begins_a_session_by_default(skills) -> None:
+    module, execution = skills
+    execution.phase = "disarmed"
+
+    reply = module.walk_to(1.0)
+
+    assert reply.startswith("Not walking: no active navigation session (phase disarmed)")
+    assert execution.begun == 0 and execution.goals == []
+
+
+def test_walk_to_begins_a_session_only_when_auto_begin_is_set() -> None:
+    module = SonicNavigationSkills(auto_begin_navigation=True)
+    execution = FakeExecution(phase="disarmed")
+    module._execution = execution
+    try:
+        assert module.walk_to(1.0).startswith("Walking to 1.00 m ahead")
+        assert execution.begun == 1 and len(execution.goals) == 1
+
+        # An active session is used as it is.
+        module.walk_to(1.0)
+        assert execution.begun == 1
+
+        execution.phase, execution.begin_error = (
+            "disarmed",
+            "confirmed native planner handback required",
+        )
+        reply = module.walk_to(1.0)
+        assert reply == (
+            "Not walking: could not begin a navigation session: "
+            "confirmed native planner handback required"
+        )
+        assert len(execution.goals) == 2
+    finally:
+        module.stop()
