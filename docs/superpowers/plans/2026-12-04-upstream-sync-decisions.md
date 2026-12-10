@@ -96,6 +96,12 @@
   - (b) 한도를 넉넉히 올린다. 시뮬레이션 harness는 1 GiB, pc2 컨테이너도 크게 올린다.
   - (c) 둘 다 한다.
 - **추천: (c)**. 실제 로봇 경로(pc2, peer)는 (a)로 조용한 손실 가능성을 없앤다. harness는 PR #37의 1 GiB를 가져온다. -&gt; 이후 overhead 측정하여 상한선은 두어야 함
+- **후속 측정 (2026-12-10, h100, #37 재구성 브랜치)**: 컨테이너의 모든 프로세스의 `VmLck`를 1초마다 읽었다. 요약은 `two-host-sim/<run>/locked-memory.json`에 있다.
+  - `frontier-v2-01` (D3 그대로, pc2 그래프와 peer host는 SHM off): 프로세스당 최대 50.6 MiB(시뮬레이션 프로세스), 합계 최대 67.9 MiB. 101/101 통과.
+  - `frontier-v2-shm` (측정 전용, h100 사본에서만 peer host SHM on): 프로세스당 최대 215.6 MiB(peer host), 합계 최대 830 MiB(12개 프로세스). Rust `voxel_ray_tracing`도 147.8 MiB를 고정했다. 101/101 통과.
+  - 풀은 세션마다 약 16 MiB씩 늘어난다. SHM이 켜진 peer host의 측정값(216 MiB)은 upstream의 64 MiB(`REQUIRED_MEMLOCK_BYTES`)보다 크다. 이전에 64 MiB에서 `global_map`이 사라진 일과 맞는 설명이다. 다만 이번 세 실행에는 64 MiB에서 손실을 재현한 대조 실행이 없다.
+  - 측정은 1초 간격이라 1초보다 짧은 최대값은 놓칠 수 있다.
+  - **상한**: harness의 `ulimit -l`을 1 GiB에서 512 MiB로 내린다. peer host SHM on 측정 최대값(216 MiB)의 2.4배이고, D3 설정 값(51 MiB)의 10배다. 512 MiB 자체는 D3 설정(`frontier-v2-cap`)에서만 검증했다. SHM on에서의 여유는 측정값으로 계산한 추정이다. 실기체 경로(pc2, peer)는 SHM off를 유지한다.
 
 ### D4. dimos bake 제거 (#5652)와 fork의 ray-map 설정: 결정 불필요, upstream을 따른다
 
