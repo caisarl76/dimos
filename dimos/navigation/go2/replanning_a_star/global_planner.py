@@ -273,13 +273,14 @@ class GlobalPlanner(Resource):
                 current_goal = self._current_goal
                 current_odom = self._current_odom
                 no_path_since = self._no_path_since
+                plan_id = self._plan_id
 
             if not current_goal or not current_odom:
                 continue
 
             if no_path_since is not None:
                 if time.perf_counter() - last_stuck_check >= self._no_path_retry_period:
-                    self._retry_no_path()
+                    self._retry_no_path(plan_id)
                     last_stuck_check = time.perf_counter()
                 continue
 
@@ -392,10 +393,15 @@ class GlobalPlanner(Resource):
 
         self._plan_path(plan_id, current_goal, current_odom)
 
-    def _retry_no_path(self) -> None:
+    def _retry_no_path(self, observed_plan_id: int) -> None:
         with self._lock:
             current_goal = self._current_goal
-            if current_goal is None:
+            # A new goal or plan since the monitor looked supersedes this retry.
+            if (
+                current_goal is None
+                or self._plan_id != observed_plan_id
+                or self._no_path_since is None
+            ):
                 return
             current_odom = self._current_odom
             plan_id = self._begin_plan()

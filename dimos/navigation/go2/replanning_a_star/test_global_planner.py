@@ -85,7 +85,7 @@ def test_a_goal_without_a_path_is_kept_and_planned_once_the_way_clears() -> None
     assert not any(paths), "no path published while blocked"
 
     planner.handle_global_costmap(_walled(blocked=False))
-    planner._retry_no_path()
+    planner._retry_no_path(planner._plan_id)
 
     assert paths[-1] > 0 and reached == []
     assert planner._no_path_since is None
@@ -96,10 +96,25 @@ def test_a_goal_without_a_path_is_given_up_after_the_retry_window() -> None:
     assert planner._no_path_since is not None
     planner._no_path_since -= planner._no_path_retry_window
 
-    planner._retry_no_path()
+    planner._retry_no_path(planner._plan_id)
 
     assert reached == [False]
     assert planner._current_goal is None
+
+
+def test_a_stale_retry_does_not_restart_a_replacement_goal(mocker: MockerFixture) -> None:
+    # The monitor picks a retry, then a new goal gets a path before the retry runs.
+    planner, reached, paths = _planner_with_goal(blocked=True)
+    stale_plan_id = planner._plan_id
+    planner.handle_global_costmap(_walled(blocked=False))
+    planner.handle_goal_request(PoseStamped(position=Vector3(2.0, 1.5, 0), frame_id="world"))
+    start = mocker.spy(planner._local_planner, "start_planning")
+    published = len(paths)
+
+    planner._retry_no_path(stale_plan_id)
+
+    start.assert_not_called()
+    assert len(paths) == published and paths[-1] > 0 and reached == []
 
 
 def test_safe_goal_shift_ignores_the_height_of_the_goal(mocker: MockerFixture) -> None:
