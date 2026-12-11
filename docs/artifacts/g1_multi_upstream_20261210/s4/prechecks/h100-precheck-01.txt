@@ -1,0 +1,66 @@
+2026-12-11T06:04:22+00:00
+## containers and cpusets
+/jihun-wbpinch-rc_base-gpu3 
+/jihun-tipssup-vpp2sup-gpu3 
+/jihun-tipssup-pi05sup-gpu3 
+/jihun-tipssup-pi05-gpu3 
+/gg-dev-api-1 
+/jihun-tipssup-vpp2-gpu3 
+/genon-jev-3 
+/gksgoquf00-ovisapp-18766 
+/genon-jev-2 
+/jihun-robodojo-q0px-gpu3 
+/gksgoquf00-ovisapp18765-20261202 
+/jihun-robodojo-q0-gpu3 
+/gg-prod-ocr-c 
+/gg-dev-t2relay-1 
+/gg-dev-bv-api-newon 
+/gg-dev-bv-api-newoff 
+/gg-dev-bv-t2relay 
+/gg-dev-admin-1 
+/gg-dev-bv-api-old 
+/gg-dev-bv-docs 88-95
+/gg-dev-bv-ocr-tls 
+/gg-dev-bv-ocr 80-87
+/gg-dev-api-old-1 
+/gg-dev-tier1-1 
+/gg-dev-docs-1 64-71
+/gg-dev-postgres-1 
+/gg-dev-docs-old-1 72-79
+/gg-dev-vllm-c 
+/gksgoquf00-tb-jevpilot 
+/gg-prod-vllm-c 
+/gg-prod-tier1 
+/gg-prod-tunnel-ob 
+/gg-prod-tunnel-oa 
+/gg-prod-ocr 
+/gg-prod-tunnel-a 
+/gg-prod-tunnel-b 
+/gksgoquf00-odl-api-18310 
+/jihun-dreamzero-h100-gpu7 
+/doc-parser-layout 
+/genon-jev 
+/genguard-demo-api-1 
+/genguard-demo-admin-1 
+/genguard-demo-postgres-1 
+/gumin_psi0_gpu7 
+/gumin_vibe_gpu3 
+/jiyun-paddle-vl 
+/gumin_gr00t_pnp_gpu6 
+/etf-mariadb 
+## CPU busy over 10 s for 80-95,176-191
+per-cpu busy %: {80: 4.2, 81: 4.6, 82: 4.3, 83: 9.0, 84: 7.9, 85: 2.8, 86: 2.9, 87: 3.5, 88: 4.5, 89: 11.4, 90: 7.2, 91: 3.6, 92: 14.8, 93: 4.7, 94: 4.7, 95: 5.7, 176: 3.3, 177: 4.8, 178: 4.1, 179: 4.0, 180: 4.4, 181: 5.2, 182: 100.0, 183: 4.7, 184: 3.8, 185: 3.7, 186: 5.4, 187: 4.2, 188: 3.7, 189: 4.3, 190: 5.7, 191: 10.6}
+222 set 88-95,184-191 avg busy % 6.1
+224 set 80-87,176-183 avg busy % 10.6
+all 32 avg busy % 8.4
+## GPU 4
+index, name, memory.total [MiB], memory.used [MiB], memory.free [MiB], utilization.gpu [%]
+4, NVIDIA H100 80GB HBM3, 81559 MiB, 18906 MiB, 62090 MiB, 0 %
+pid, process_name, used_gpu_memory [MiB]
+1288535, python, 18896 MiB
+kube     1288535  4-00:19:20 python -m jev_server.app
+/gg-dev-bv-docs running 2026-11-30T15:52:51.22676903Z 88-95
+/gg-dev-bv-ocr running 2026-12-07T12:57:46.342209599Z 80-87
+root     182  100 /workspace/venvs/uocr2/bin/python -I data/hard_ex_gt/run_uocr2.py contracts
+root     182  0.0 [cpuhp/182]
+root     182  0.0 [idle_inject/182]

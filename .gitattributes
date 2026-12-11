@@ -47,3 +47,8 @@ docs/artifacts/g1_navigation_sonic_20261013/hardware/session-20261204-2/results.
 docs/artifacts/g1_multi_upstream_20261210/**/*.xml filter=lfs diff=lfs merge=lfs -text
 docs/artifacts/g1_multi_upstream_20261210/**/*.log filter=lfs diff=lfs merge=lfs -text
 docs/artifacts/g1_multi_upstream_20261210/s3/*/raw/*.jsonl filter=lfs diff=lfs merge=lfs -text
+# S4 fleet sim evidence: raw per-robot streams, socket samples, load samples and run logs.
+docs/artifacts/g1_multi_upstream_20261210/s4/**/raw/** filter=lfs diff=lfs merge=lfs -text
+docs/artifacts/g1_multi_upstream_20261210/s4/**/ss.jsonl filter=lfs diff=lfs merge=lfs -text
+docs/artifacts/g1_multi_upstream_20261210/s4/**/load.jsonl filter=lfs diff=lfs merge=lfs -text
+docs/artifacts/g1_multi_upstream_20261210/s4/**/root-a.log filter=lfs diff=lfs merge=lfs -text

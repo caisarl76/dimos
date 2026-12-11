@@ -1,0 +1,66 @@
+2026-12-11T07:04:44+00:00
+## containers and cpusets (ours: 32-39,48-55,128-135,144-151)
+/jihun-tipssup-vpp2sup-gpu3 
+/jihun-tipssup-pi05sup-gpu3 
+/jihun-tipssup-pi05-gpu3 
+/gg-dev-api-1 
+/jihun-tipssup-vpp2-gpu3 
+/genon-jev-3 
+/gksgoquf00-ovisapp-18766 
+/genon-jev-2 
+/jihun-robodojo-q0px-gpu3 
+/gksgoquf00-ovisapp18765-20261202 
+/jihun-robodojo-q0-gpu3 
+/gg-prod-ocr-c 
+/gg-dev-t2relay-1 
+/gg-dev-bv-api-newon 
+/gg-dev-bv-api-newoff 
+/gg-dev-bv-t2relay 
+/gg-dev-admin-1 
+/gg-dev-bv-api-old 
+/gg-dev-bv-docs 88-95
+/gg-dev-bv-ocr-tls 
+/gg-dev-bv-ocr 80-87
+/gg-dev-api-old-1 
+/gg-dev-tier1-1 
+/gg-dev-docs-1 64-71
+/gg-dev-postgres-1 
+/gg-dev-docs-old-1 72-79
+/gg-dev-vllm-c 
+/gksgoquf00-tb-jevpilot 
+/gg-prod-vllm-c 
+/gg-prod-tier1 
+/gg-prod-tunnel-ob 
+/gg-prod-tunnel-oa 
+/gg-prod-ocr 
+/gg-prod-tunnel-a 
+/gg-prod-tunnel-b 
+/gksgoquf00-odl-api-18310 
+/jihun-dreamzero-h100-gpu7 
+/doc-parser-layout 
+/genon-jev 
+/genguard-demo-api-1 
+/genguard-demo-admin-1 
+/genguard-demo-postgres-1 
+/gumin_psi0_gpu7 
+/gumin_vibe_gpu3 
+/jiyun-paddle-vl 
+/gumin_gr00t_pnp_gpu6 
+/etf-mariadb 
+## overlap check
+overlapping containers: none
+## CPU busy over 10 s
+per-cpu busy %: {48: 5.6, 49: 5.6, 50: 8.4, 51: 4.8, 52: 4.6, 53: 3.8, 54: 5.5, 55: 8.1, 144: 4.1, 145: 4.3, 146: 3.7, 147: 6.6, 148: 9.2, 149: 4.7, 150: 5.3, 151: 4.8, 32: 9.2, 33: 3.7, 34: 4.3, 35: 5.4, 36: 100.0, 37: 7.3, 38: 4.4, 39: 3.2, 128: 6.3, 129: 6.9, 130: 3.5, 131: 3.5, 132: 2.8, 133: 6.9, 134: 2.6, 135: 5.2}
+222 set 48-55,144-151 avg busy % 5.6 max 9.2
+224 set 32-39,128-135 avg busy % 11.0 max 100.0
+all 32 avg busy % 8.3 max 100.0
+## GPU 3
+index, name, memory.total [MiB], memory.used [MiB], memory.free [MiB], utilization.gpu [%]
+3, NVIDIA H100 80GB HBM3, 81559 MiB, 1 MiB, 80995 MiB, 0 %
+30f2ce289218 jihun-tipssup-vpp2sup-gpu3
+ae95fb8253e7 jihun-tipssup-pi05sup-gpu3
+f9bc7229fddc jihun-tipssup-pi05-gpu3
+0ffb96ad52bc jihun-tipssup-vpp2-gpu3
+f358e460d08a jihun-robodojo-q0px-gpu3
+5dc356378fa6 jihun-robodojo-q0-gpu3
+d6ab3b24b07d jihun-dreamzero-h100-gpu7
