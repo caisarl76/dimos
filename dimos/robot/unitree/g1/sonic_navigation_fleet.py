@@ -64,7 +64,12 @@ def fleet_robots(g: GlobalConfig) -> list[FleetRobot]:
     """One robot per ``ROBOT_IPS`` entry, in order; an empty list or an unknown IP raises."""
     ips = g.parsed_robot_ips
     if not ips:
-        raise ValueError("No robot IPs: set ROBOT_IPS (or --robot-ips) to the robots' pc2 IPs")
+        # Not --robot-ips: a root CLI flag is pinned into every hosted fragment, whose zenoh
+        # sessions would then also dial <robot ip>:7447.
+        raise ValueError(
+            "No robot IPs: set ROBOT_IPS to the robots' pc2 IPs in the root process environment "
+            "only (not --robot-ips)"
+        )
     if len(set(ips)) != len(ips):
         raise ValueError(f"ROBOT_IPS lists a robot twice: {', '.join(ips)}")
     path = hosts_file()
