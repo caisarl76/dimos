@@ -39,6 +39,7 @@ from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_peer import (
     peer_parts,
 )
+from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
 from dimos.robot.unitree.g1.sonic_navigation_readiness import INPUT_BUDGETS
 from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
 
@@ -71,14 +72,41 @@ def fleet_robots(g: GlobalConfig) -> list[FleetRobot]:
         profiles: dict[str, dict[str, Any]] = json.loads(path.read_text())
     except (OSError, ValueError) as error:
         raise ValueError(f"Cannot read the robot hosts file {path}: {error}") from error
-    by_ip = {profile["ip"]: (robot_id, profile) for robot_id, profile in profiles.items()}
+    by_ip: dict[str, tuple[str, dict[str, Any]]] = {}
+    for robot_id, profile in profiles.items():
+        missing = [key for key in ("ip", "peer_endpoint") if key not in profile]
+        if missing:
+            raise ValueError(f"Robot {robot_id} in {path} has no {', '.join(missing)}")
+        if profile["ip"] in by_ip:
+            other = by_ip[profile["ip"]][0]
+            raise ValueError(f"Robots {other} and {robot_id} in {path} share IP {profile['ip']}")
+        by_ip[profile["ip"]] = (robot_id, profile)
     robots = []
     for ip in ips:
         if ip not in by_ip:
             raise ValueError(f"Robot IP {ip} is not in {path} (known: {', '.join(sorted(by_ip))})")
         robot_id, profile = by_ip[ip]
+        # As assemble.py: a mount is either not yet accepted (null) or the nominal one.
+        mount = profile.get("torso_to_sensor")
+        if mount is not None and not _is_nominal_mount(mount):
+            raise ValueError(f"Robot {robot_id} torso_to_sensor {mount} is not the nominal mount")
         robots.append(FleetRobot(robot_id, ip, f"g1-{robot_id}", profile["peer_endpoint"], profile))
     return robots
+
+
+def _is_nominal_mount(given: Any) -> bool:
+    """Seven finite numbers, each within 1e-9 of torso_to_mid360() as xyz + xyzw."""
+    mount = torso_to_mid360()
+    t, q = mount.translation, mount.rotation
+    nominal = [t.x, t.y, t.z, q.x, q.y, q.z, q.w]
+    return (
+        isinstance(given, list)
+        and len(given) == len(nominal)
+        and all(
+            isinstance(a, int | float) and not isinstance(a, bool) and abs(a - b) <= 1e-9
+            for a, b in zip(given, nominal, strict=True)
+        )
+    )
 
 
 def robot_blueprint(robot: FleetRobot, *, skills: bool) -> MetaBlueprint:

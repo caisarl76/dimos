@@ -34,9 +34,12 @@ from dimos.core.coordination.module_coordinator import (
     run_validators,
 )
 from dimos.core.global_config import global_config
+from dimos.core.module import Module
+from dimos.core.stream import Out
 from dimos.hosted.deploy import deployed
 from dimos.hosted.fragment_compiler import resolve_hosted_assignments
 from dimos.hosted.machine import code_revision
+from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2 import (
     unitree_g1_sonic_navigation_pc2,
 )
@@ -50,12 +53,18 @@ from dimos.robot.unitree.g1.fleet_test_support import (  # noqa: F401
     load_public_blueprint,
     three_hosts,
 )
-from dimos.robot.unitree.g1.sonic_navigation_fleet import fleet_parts, fleet_robots
+from dimos.robot.unitree.g1.sonic_navigation_fleet import (
+    fleet_parts,
+    fleet_robots,
+    robot_blueprint,
+)
 from dimos.robot.unitree.g1.sonic_navigation_graph import (
+    explicit_interface,
     resolved_edges,
     validate_sonic_navigation_fleet,
     validate_sonic_navigation_fleet_placement,
 )
+from dimos.robot.unitree.g1.sonic_navigation_peer_module import SonicNavigationPeerModule
 from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
 from dimos.robot.unitree.g1.test_fleet_cross_host_skills import mcp_tools_list
 
@@ -423,7 +432,8 @@ def test_host_only_bad_config_refused_on_that_host(
     value: str,
     reason: str,
 ) -> None:
-    # Only the Host's environment has it: the root's validators see the blueprint's values.
+    # Set in this shared test process, so every Host and the root have it; only the namespaced
+    # name scopes it to g1_222. The root's validators see blueprint kwargs and root overrides only.
     monkeypatch.setenv(variable, value.format(tmp=tmp_path))
     monkeypatch.delenv("SIMULATION", raising=False)
     blueprint = load_public_blueprint(FLEET).solidify()
@@ -455,3 +465,131 @@ def test_hosts_file_override_is_read(fleet_runtime: FleetRuntime) -> None:
         ("224", "192.168.0.224", "g1-224"),
     ]
     assert json.loads(fleet_runtime.hosts_file.read_text())["224"]["ip"] == "192.168.0.224"
+
+
+def rewrite_hosts(runtime: FleetRuntime, robot: str, **changes: Any) -> None:
+    profiles = json.loads(runtime.hosts_file.read_text())
+    profiles[robot].update(changes)
+    for key in [k for k, v in changes.items() if v is ...]:
+        del profiles[robot][key]
+    runtime.hosts_file.write_text(json.dumps(profiles))
+
+
+def test_off_nominal_mount_is_refused(fleet_runtime: FleetRuntime) -> None:
+    mount = fleet_runtime.profile("224")["torso_to_sensor"]
+    rewrite_hosts(fleet_runtime, "224", torso_to_sensor=[mount[0] + 0.05, *mount[1:]])
+    with pytest.raises(ValueError, match="224 torso_to_sensor .* not the nominal mount"):
+        fleet_robots(global_config)
+    with pytest.raises(ValueError, match="nominal mount"):
+        run_validators(load_public_blueprint(FLEET).solidify(), {})
+
+
+def test_unaccepted_mount_keeps_the_peer_unready(fleet_runtime: FleetRuntime) -> None:
+    rewrite_hosts(fleet_runtime, "224", torso_to_sensor=None)
+    robot = fleet_robots(global_config)[1]
+    kwargs = {
+        atom.name: atom.kwargs
+        for atom in robot_blueprint(robot, skills=False).solidify().blueprints
+    }
+    assert kwargs["g1_224/sonicnavigationsensorreceiver"]["torso_to_sensor"] is None
+    peer_kwargs = kwargs["g1_224/sonicnavigationpeermodule"]
+    assert peer_kwargs["extrinsic_valid"] is False
+    peer = SonicNavigationPeerModule(
+        **{**peer_kwargs, "link_bind": "tcp://127.0.0.1:*", "require_root_heartbeat": False}
+    )
+    try:
+        snapshot = peer._monitor.snapshot(now=10.0)
+        assert not snapshot.ready and snapshot.fault == "extrinsic_unverified"
+    finally:
+        peer.stop()
+
+
+@pytest.mark.parametrize(
+    ("changes", "match"),
+    [({"ip": ...}, "222 .* has no ip"), ({"peer_endpoint": ...}, "222 .* has no peer_endpoint")],
+)
+def test_hosts_entry_without_required_keys_is_refused(
+    fleet_runtime: FleetRuntime, changes: dict[str, Any], match: str
+) -> None:
+    rewrite_hosts(fleet_runtime, "222", **changes)
+    with pytest.raises(ValueError, match=match):
+        fleet_robots(global_config)
+    load_public_blueprint(FLEET)  # still imports; the build refuses
+
+
+def test_two_hosts_entries_with_one_ip_are_refused(fleet_runtime: FleetRuntime) -> None:
+    rewrite_hosts(fleet_runtime, "224", ip="192.168.0.222")
+    with pytest.raises(ValueError, match="share IP 192.168.0.222"):
+        fleet_robots(global_config)
+
+
+class _OutsideCmdVel(Module):
+    cmd_vel: Out[Twist]
+
+
+def test_validator_refuses_a_producer_from_outside_the_namespace(fleet_222_224: Blueprint) -> None:
+    intruder = _OutsideCmdVel.blueprint().remappings(
+        [(_OutsideCmdVel, "cmd_vel", "g1_222/cmd_vel")]
+    )
+    graph = autoconnect(fleet_222_224, intruder).solidify()
+    with pytest.raises(ValueError) as refused:
+        validate_sonic_navigation_fleet(graph, {})
+    assert "_outsidecmdvel.cmd_vel connects to g1_222/cmd_vel" in str(refused.value)
+    assert "g1_222/cmd_vel has more than one producer" in str(refused.value)
+
+
+def _good_placement(blueprint: Blueprint) -> dict[str, str]:
+    pc2 = {"sonicnavigationsensorsender", "sonicnavigationrelaymodule", "sonicexecutionmodule"}
+    return {
+        atom.name: f"g1-{atom.name[3:6]}" if atom.name.split("/")[-1] in pc2 else "workstation"
+        for atom in blueprint.active_blueprints
+    }
+
+
+@pytest.mark.parametrize(
+    ("module", "host", "match"),
+    [
+        ("g1_222/sonicexecutionmodule", "g1-224", "g1_222/sonicexecutionmodule must run on g1-222"),
+        ("g1_224/sonicnavigationsensorsender", "workstation", "must run on g1-224"),
+        ("g1_222/sonicnavigationpeermodule", "lab", "root's Host"),
+        ("agent", "g1-222", "agent must not run on robot Host g1-222"),
+        ("g1_224/sonicnavigationskills", "lab", "must run beside mcpserver"),
+        ("mcpserver", None, "need exactly one McpServer"),
+    ],
+)
+def test_placement_rules(
+    fleet_222_224: Blueprint, module: str, host: str | None, match: str
+) -> None:
+    blueprint = fleet_222_224
+    good = _good_placement(blueprint)
+    validate_sonic_navigation_fleet_placement(blueprint, {}, good)
+    if host is None:
+        blueprint = blueprint.disabled_modules(McpServer)
+        placement = _good_placement(blueprint)
+    else:
+        placement = {**good, module: host}
+    with pytest.raises(ValueError, match=match):
+        validate_sonic_navigation_fleet_placement(blueprint, {}, placement)
+
+
+@pytest.mark.parametrize(
+    ("host", "ok"),
+    [
+        ("0", False),
+        ("0.0.0.0", False),
+        ("::", False),
+        ("", False),
+        (None, False),
+        ("example.lan", False),
+        ("127.0.0.1", True),
+        ("localhost", True),
+        ("192.168.0.62", True),
+    ],
+)
+def test_mcp_host_must_name_one_interface(
+    fleet_222_224: Blueprint, host: str | None, ok: bool
+) -> None:
+    assert explicit_interface(host) is ok
+    if not ok:
+        with pytest.raises(ValueError, match="mcpserver.host"):
+            validate_sonic_navigation_fleet(fleet_222_224, {"mcpserver": {"host": host}})

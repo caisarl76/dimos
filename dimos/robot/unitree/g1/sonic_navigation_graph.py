@@ -28,12 +28,14 @@ from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 import inspect
+import ipaddress
 import re
+import socket
 from typing import Any, Literal
 
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.agents.skills.observe_skill import ObserveSkill
-from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.blueprints import Blueprint, BlueprintAtom
 from dimos.core.coordination.module_coordinator import resolve_module_refs
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
@@ -134,17 +136,45 @@ ROLES: Mapping[Role, _RoleGraph] = {
 }
 
 
-def resolved_edges(blueprint: Blueprint) -> set[Edge]:
-    producers: dict[tuple[str, type], list[tuple[type[ModuleBase], str]]] = defaultdict(list)
-    consumers: dict[tuple[str, type], list[tuple[type[ModuleBase], str]]] = defaultdict(list)
+StreamEnds = dict[tuple[str, type], list[tuple[BlueprintAtom, str]]]
+
+
+def stream_ends(blueprint: Blueprint) -> tuple[StreamEnds, StreamEnds]:
+    """Producers and consumers, as (atom, stream name), of each resolved (name, type) key."""
+    producers: StreamEnds = defaultdict(list)
+    consumers: StreamEnds = defaultdict(list)
     for atom in blueprint.active_blueprints:
         for stream in atom.streams:
-            key = (blueprint.remapping_map.get((atom.name, stream.name), stream.name), stream.type)
+            name = blueprint.remapping_map.get((atom.name, stream.name), stream.name)
+            key = (name, stream.type)
             if stream.direction in ("out", "inout"):
-                producers[key].append((atom.module, stream.name))  # type: ignore[index]
+                producers[key].append((atom, stream.name))  # type: ignore[index]
             if stream.direction in ("in", "inout"):
-                consumers[key].append((atom.module, stream.name))  # type: ignore[index]
-    return {(*p, *c) for key, ps in producers.items() for p in ps for c in consumers.get(key, [])}
+                consumers[key].append((atom, stream.name))  # type: ignore[index]
+    return producers, consumers
+
+
+def resolved_edges(blueprint: Blueprint) -> set[Edge]:
+    producers, consumers = stream_ends(blueprint)
+    return {
+        (p.module, ps, c.module, cs)
+        for key, ends in producers.items()
+        for p, ps in ends
+        for c, cs in consumers.get(key, [])
+    }
+
+
+def explicit_interface(host: Any) -> bool:
+    """A numeric address of one interface (not 0.0.0.0 / :: / "0") or "localhost"."""
+    if host == "localhost":
+        return True
+    if not isinstance(host, str) or not host:
+        return False
+    try:
+        address = socket.getaddrinfo(host, None, flags=socket.AI_NUMERICHOST)[0][4][0]
+        return not ipaddress.ip_address(address).is_unspecified
+    except (OSError, ValueError):
+        return False
 
 
 def validate_sonic_navigation_graph(
@@ -212,7 +242,7 @@ def validate_sonic_navigation_graph(
         if kwargs.get(SonicExecutionModule, {}).get("navigation_enabled") is not True:
             problems.append("SonicExecutionModule navigation_enabled must be True")
         # The skills reach robot motion: serve them on one chosen interface only.
-        if McpServer in kwargs and kwargs[McpServer].get("host") in (None, "0.0.0.0", "::", ""):
+        if McpServer in kwargs and not explicit_interface(kwargs[McpServer].get("host")):
             problems.append("McpServer host must be an explicit interface address")
     if problems:
         raise ValueError(f"SONIC navigation {role} graph rejected: " + "; ".join(problems))
@@ -296,14 +326,41 @@ def validate_sonic_navigation_fleet(
         # An agent could otherwise re-open a session after a heartbeat expiry (no resume, 6.8).
         if atom.module is SonicNavigationSkills and values.get("auto_begin_navigation", False):
             problems.append(f"{atom.name}.auto_begin_navigation must be False in a fleet")
-        if atom.module is McpServer and values.get("host") in (None, "0.0.0.0", "::", ""):
+        if atom.module is McpServer and not explicit_interface(values.get("host")):
             problems.append(f"{atom.name}.host must be an explicit interface address")
+    problems.extend(_namespace_stream_problems(blueprint))
     for (consumer, reference), provider in sorted(resolve_module_refs(blueprint).items()):
         namespace = consumer.rsplit("/", 1)[0] if "/" in consumer else ""
         if namespace and not provider.startswith(f"{namespace}/"):
             problems.append(f"{consumer}.{reference} resolves to {provider}, outside {namespace}")
     if problems:
         raise ValueError("SONIC navigation fleet graph rejected: " + "; ".join(problems))
+
+
+def _robot_namespace(name: str) -> str:
+    """``g1_<id>`` of ``g1_<id>/...``; "" for anything else."""
+    head = name.split("/", 1)[0] if "/" in name else ""
+    return head if _FLEET_NAMESPACE.match(head) else ""
+
+
+def _namespace_stream_problems(blueprint: Blueprint) -> list[str]:
+    """Robot streams stay inside their namespace; one producer each (tf aside: two feed it)."""
+    producers, consumers = stream_ends(blueprint)
+    problems = []
+    for key in sorted({*producers, *consumers}, key=lambda k: (str(k[0]), str(k[1]))):
+        name = key[0]
+        stream_ns = _robot_namespace(name)
+        for atom, stream in [*producers.get(key, []), *consumers.get(key, [])]:
+            atom_ns = _robot_namespace(atom.name)
+            if (atom_ns or stream_ns) and atom_ns != stream_ns:
+                problems.append(
+                    f"{atom.name}.{stream} connects to {name}, across a robot namespace"
+                )
+        robot_producers = producers.get(key, [])
+        if stream_ns and not name.endswith("/tf") and len(robot_producers) > 1:
+            names = ", ".join(sorted(f"{atom.name}.{stream}" for atom, stream in robot_producers))
+            problems.append(f"{name} has more than one producer: {names}")
+    return problems
 
 
 def validate_sonic_navigation_fleet_placement(
