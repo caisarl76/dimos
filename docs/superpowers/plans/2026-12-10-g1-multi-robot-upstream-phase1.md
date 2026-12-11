@@ -6,7 +6,7 @@
 
 **Architecture:** Start from fork main `3832d343fe` (#41 upstream sync to `c1ff37f820`, #37 frontier) and merge upstream main `2e3d6a9508` into it. Add generic pieces to upstream code (qualified MCP tool names, a single-run Host, a root heartbeat, validators on the hosted entry point) and G1 pieces (namespaced frames, fleet-mode heartbeat in the SONIC modules, a fleet blueprint: per robot, pc2 half hosted on `g1-<id>`, peer half + skills local, all under `.namespace("g1_<id>", share_tf=False)`). Prove the S2 premises first (Hosts, cross-Host skills, DDS domains), then build the stop path and the fleet, then sim S3/S4, then hardware 222, 224, both.
 
-**Tech Stack:** Python 3.12, DimOS (blueprints, `dimos/hosted`), zenoh, ZMQ (`sonic_navigation_link.py`), CycloneDDS 11.1 (Python side; the native controller keeps its own `libddsc`), MuJoCo sim + native SONIC controller (C++), Docker on h100 and on pc2 (aarch64 Jetson), bash (pc2 launcher), pytest.
+**Tech Stack:** Python 3.12, dimOS (blueprints, `dimos/hosted`), zenoh, ZMQ (`sonic_navigation_link.py`), CycloneDDS 11.1 (Python side; the native controller keeps its own `libddsc`), MuJoCo sim + native SONIC controller (C++), Docker on h100 and on pc2 (aarch64 Jetson), bash (pc2 launcher), pytest.
 
 **Spec:** `docs/superpowers/specs/2026-12-08-g1-multi-robot-upstream-design.md` (approved 2026-12-10). Section numbers below (6.3, S3 (e), …) refer to it.
 

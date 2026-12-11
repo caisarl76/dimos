@@ -14,8 +14,8 @@
 
 ## 1. Intent
 
-We want one DimOS run to control two or more Unitree G1 robots, and one LLM agent to command them.
-We follow the upstream DimOS approach: one blueprint, one namespace per robot (`.namespace()`), and
+We want one dimOS run to control two or more Unitree G1 robots, and one LLM agent to command them.
+We follow the upstream dimOS approach: one blueprint, one namespace per robot (`.namespace()`), and
 each robot's part placed on that robot's pc2 (`.hosted()`, with `dimos host` on each machine).
 
 The user chose this over the alternative "independent stack per robot plus a fleet gateway"
@@ -191,7 +191,7 @@ Each step has a pass condition. A step starts only after the one before it passe
 - Workstation: a Host runs from this worktree's checkout. A container or a plain process is the
   builder's call; it must not disturb other sessions on the workstation (MCP port 9990, other
   `dimos run` stacks, the g1-demo compose project).
-- pc2 (222 and 224): a container image that holds a DimOS checkout at the run's revision and runs
+- pc2 (222 and 224): a container image that holds a dimOS checkout at the run's revision and runs
   `dimos host start -f`. Build on the existing small aarch64 base (`pc2/Dockerfile.base`) so the
   pc2 Python environment matches the provisioned navigation image. Host networking. Settings through
   environment variables: `HOST__NAME=g1-<id>`, `HOST__TAGS=g1,robot=<id>`,
