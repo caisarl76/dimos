@@ -9,6 +9,7 @@
 #       Only the workstation Host, listening on loopback and that LAN interface (never 0.0.0.0).
 set -euo pipefail
 
+iface_ok() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }  # one plain name, ASCII only
 usage() { echo 'Usage: stand_in_hosts.sh --robots <id,id,...> | --workstation-only --lan-iface <name> [--base-port N]' >&2; exit 2; }
 robots="" iface="" only=false port=7450
 while (($#)); do
@@ -21,7 +22,7 @@ while (($#)); do
     esac
 done
 [[ "$port" =~ ^[0-9]+$ ]] || usage
-if [[ $only == true ]]; then [[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && -z "$robots" ]] || usage; else [[ "$robots" =~ ^[0-9]+(,[0-9]+)*$ ]] || usage; fi
+if [[ $only == true ]]; then iface_ok "$iface" && [[ -z "$robots" ]] || usage; else [[ "$robots" =~ ^[0-9]+(,[0-9]+)*$ ]] || usage; fi
 
 run_root="${STAND_IN_ROOT:-$(mktemp -d)}"
 pids=()
@@ -59,8 +60,24 @@ if [[ $only == false ]]; then
     done
 fi
 
+# Startup check: every Host must stay up for 2 s before we report ready.
+for _ in {1..20}; do
+    for pid in "${pids[@]}"; do
+        if ! kill -0 "$pid" 2> /dev/null; then
+            code=0
+            wait "$pid" || code=$?
+            echo "A Host failed to start (exit $code); see $run_root/*/host.log" >&2
+            exit $((code == 0 ? 1 : code))
+        fi
+    done
+    sleep 0.1
+done
+
 echo "Hosts running; logs and state under $run_root"
 echo "Env for the root (workstation Host):"
 echo "export XDG_STATE_HOME=$run_root/workstation/state XDG_RUNTIME_DIR=$run_root/workstation/run"
 echo "export HOST__NAME=workstation HOST__LISTEN=$ws_listen HOST__AUTODISCOVERY=false"
-wait
+code=0
+wait -n || code=$?  # returns when the first Host exits; Ctrl-C/TERM run the trap instead
+echo "A Host exited (exit $code); stopping the rest" >&2
+exit $((code == 0 ? 1 : code))

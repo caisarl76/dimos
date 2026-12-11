@@ -48,6 +48,13 @@ class FakePc2:
         shutil.copy2(HERE / "checks.sh", task / "package/checks.sh")
         self.task_binary = task / "native/gear_sonic_deploy/target/release/g1_deploy_onnx_ref"
         self.pids = ""
+        ip = Path(env["PATH"].split(":")[0]) / "ip"  # `ip -4 -o addr show dev X`, from STUB_IP_ADDRS="if=addr ..."
+        ip.write_text(
+            "#!/usr/bin/env bash\ndev=${@: -1}\nfor e in $STUB_IP_ADDRS; do\n"
+            '[[ "${e%%=*}" == "$dev" ]] && echo "2: $dev    inet ${e#*=}/24 brd 192.168.0.255 scope global $dev"\n'
+            "done\nexit 0\n"
+        )
+        ip.chmod(0o755)
         (Path(env["SONIC_SYSFS_ROOT"]) / "class/net/wlan0").mkdir(parents=True)
 
     def controller(self, exe: str | Path) -> None:
@@ -61,7 +68,8 @@ class FakePc2:
         self.pids = f"{self.pids} {pid}".strip()
 
     def run(self, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
-        env = {**self.env, "STUB_SONIC_PIDS": self.pids, "FLEET_HOST_IMAGE": "host-img",
+        env = {**self.env, "STUB_SONIC_PIDS": self.pids,
+               "STUB_IP_ADDRS": "wlan0=192.168.0.223 eth0=192.168.123.164", "FLEET_HOST_IMAGE": "host-img",
                "FLEET_HOST_ROOT": str(self.root / "fleet"), **extra}
         return subprocess.run(["bash", str(HOST_START), *args], env=env, capture_output=True, text=True)
 
@@ -123,6 +131,7 @@ def test_host_container_is_checked_too(fake_pc2) -> None:
         ("--lan-iface", "."),
         ("--lan-iface", ".."),
         ("--lan-iface", "-wlan0"),
+        ("--lan-iface", "wlané"),
         ("--lan-iface", ":7447"),
         ("--lan-iface", "wlan0,tcp/0.0.0.0:7447"),
         ("--workstation", "192.168.0.62:7447,tcp/0.0.0.0:7447"),
@@ -142,6 +151,15 @@ def test_other_robot_or_missing_iface_refuses(fake_pc2) -> None:
     assert r.returncode == 1 and "robot 223" in r.stderr and fake_pc2.docker_runs() == []
     r = fake_pc2.run("--robot", "223", "--lan-iface", "nope0", *ARGS[4:])
     assert r.returncode == 1 and "No network interface" in r.stderr and fake_pc2.docker_runs() == []
+
+
+def test_payload_ip_must_be_on_the_chosen_iface(fake_pc2) -> None:
+    other = fake_pc2.run(*ARGS, STUB_IP_ADDRS="wlan0=10.0.0.5 eth0=192.168.0.223")  # IP on another iface
+    assert other.returncode == 1 and "not an address of interface wlan0" in other.stderr
+    prefix = fake_pc2.run(*ARGS, STUB_IP_ADDRS="wlan0=192.168.0.22 eth0=192.168.0.223")  # .22 is not .223
+    assert prefix.returncode == 1 and "not an address of interface wlan0" in prefix.stderr
+    assert fake_pc2.docker_runs() == []
+    assert fake_pc2.run(*ARGS).returncode == 0 and fake_pc2.docker_runs() == ["host"]
 
 
 def test_assembled_payload_launcher_loads_checks(host, tmp_path) -> None:  # noqa: F811
@@ -181,6 +199,39 @@ def test_stand_in_hosts_script_with_fake_dimos(tmp_path) -> None:
     assert "g1-224 tcp/127.0.0.1:7452 true" in logs["0:g1-224"]
     assert "workstation tcp/127.0.0.1:7450,iface/wlan0 false" in logs["1:workstation"]
     assert not any("0.0.0.0" in text for text in logs.values())
+
+
+def stand_in(tmp_path, stub_body: str, *args: str, timeout: int = 30):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "dimos").write_text("#!/usr/bin/env bash\n" + stub_body)
+    (bin_dir / "dimos").chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STAND_IN_ROOT": str(tmp_path / "r")}
+    return subprocess.run(["bash", str(STAND_IN), *args], env=env, capture_output=True, text=True, timeout=timeout)
+
+
+def test_stand_in_hosts_fail_when_every_host_fails_to_start(tmp_path) -> None:
+    r = stand_in(tmp_path, "exit 7\n", "--robots", "222,224")
+    assert r.returncode == 7 and "Hosts running" not in r.stdout and "failed to start" in r.stderr
+
+
+def test_stand_in_hosts_stop_the_rest_when_one_host_fails(tmp_path) -> None:
+    # the stub for g1-224 exits 7 after the startup window; the others sleep and record their pid
+    body = (
+        'echo $$ >> "$(dirname "$0")/pids"\n'
+        '[[ "$HOST__NAME" == g1-224 ]] && { sleep 3; exit 7; }\n'
+        "exec sleep 60\n"
+    )
+    r = stand_in(tmp_path, body, "--robots", "222,224")
+    assert r.returncode == 7 and "Hosts running" in r.stdout
+    for pid in (tmp_path / "bin/pids").read_text().split():
+        assert subprocess.run(["kill", "-0", pid], capture_output=True).returncode != 0, pid
+
+
+@pytest.mark.parametrize("iface", ["", "wlan0,tcp/0.0.0.0:7447", ".", "wlané"])
+def test_stand_in_hosts_refuse_bad_iface(tmp_path, iface) -> None:
+    r = stand_in(tmp_path, 'echo called > "$(dirname "$0")/called"\n', "--workstation-only", "--lan-iface", iface)
+    assert r.returncode == 2 and not (tmp_path / "bin/called").exists()
 
 
 ISO_DOCKER = """#!/usr/bin/env bash

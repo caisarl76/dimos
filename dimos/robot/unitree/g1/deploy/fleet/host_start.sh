@@ -13,6 +13,7 @@
 set -euo pipefail
 
 usage() { echo 'Usage: host_start.sh --robot <id> --lan-iface <name> --workstation <ip>:<port>' >&2; exit 2; }
+iface_ok() { local LC_ALL=C; [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; }  # one plain name, ASCII only
 robot="" iface="" workstation=""
 while (($#)); do
     case "$1" in
@@ -23,7 +24,7 @@ while (($#)); do
     esac
 done
 [[ "$robot" =~ ^[0-9]+$ ]] || usage
-[[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || usage  # one plain interface name: no commas, no endpoints
+iface_ok "$iface" || usage  # no commas, no endpoints
 [[ "$workstation" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]+$ && "${workstation%:*}" != 0.0.0.0 ]] || usage
 : "${FLEET_HOST_IMAGE:?FLEET_HOST_IMAGE is required}"
 
@@ -44,6 +45,10 @@ source "$package/host.env"
 [[ "$robot" == "$PC2_HOST_ID" ]] \
     || { echo "Host for robot $robot, but this install and host are robot $PC2_HOST_ID ($PC2_HOST_IP)" >&2; exit 1; }
 [[ -e "$sysfs_root/class/net/$iface" ]] || { echo "No network interface $iface on this host" >&2; exit 1; }
+# The payload's IP must be an IPv4 address of this LAN interface (whole address, not a prefix).
+iface_addrs=$(ip -4 -o addr show dev "$iface" 2> /dev/null | awk '{split($4, a, "/"); print a[1]}' || true)
+[[ " $(echo $iface_addrs) " == *" $PC2_HOST_IP "* ]] \
+    || { echo "$PC2_HOST_IP is not an address of interface $iface (has: $(echo $iface_addrs))" >&2; exit 1; }
 
 verify_package
 refuse_unaccepted_mount
