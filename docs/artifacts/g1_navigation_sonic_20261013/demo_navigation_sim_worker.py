@@ -34,6 +34,7 @@ def main() -> None:
     parser.add_argument("--host-netns", required=True)
     parser.add_argument("--pacing", choices=["relative", "absolute"], default="absolute")
     parser.add_argument("--max-seconds", type=float, default=240.0)
+    parser.add_argument("--dds-domain", type=int, default=0)
     args = parser.parse_args()
     # Fallback tunnel devices (tunl0, sit0) of a host with tunnel modules stay down: skip them.
     up = [
@@ -46,7 +47,8 @@ def main() -> None:
     if os.readlink("/proc/self/ns/net") == args.host_netns:
         raise RuntimeError("Refusing the host network namespace")
     config = SimLoopConfig(interface="sim", enable_onscreen=False).load_wbc_yaml()
-    assert config["INTERFACE"] == "lo" and config["DOMAIN_ID"] == 0
+    config["DOMAIN_ID"] = args.dds_domain  # BaseSimulator passes it to ChannelFactoryInitialize
+    assert config["INTERFACE"] == "lo" and config["DOMAIN_ID"] == args.dds_domain
     (args.output / "sim-config.json").write_text(json.dumps(config, indent=2, default=str))
     sim = BaseSimulator(config=config, onscreen=False, offscreen=False)
     env = sim.sim_env

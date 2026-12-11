@@ -271,6 +271,8 @@ def native_command(args: Any, binary: Path, assets: Path, feedback_port: int) ->
         str(args.output / "planner-motion.csv"),
         "--target-motion-logfile",
         str(args.output / "target-motion.csv"),
+        # Omitted on domain 0 so the default command still runs unpatched binaries.
+        *(["--dds-domain", str(args.dds_domain)] if args.dds_domain else []),
     ]
 
 
@@ -298,6 +300,12 @@ def main() -> None:
     parser.add_argument("--reference-port", type=int, required=True)
     parser.add_argument("--feedback-port", type=int, required=True)
     parser.add_argument("--pacing", choices=["relative", "absolute"], default="absolute")
+    parser.add_argument(
+        "--dds-domain",
+        type=int,
+        default=0,
+        help="DDS domain of the simulator and controller; non-zero needs native-dds-domain.patch",
+    )
     parser.add_argument(
         "--binary", type=Path, help="Explicit private native binary for a matched A/B trial"
     )
@@ -366,7 +374,7 @@ def main() -> None:
         "host_netns": args.host_netns,
         "interfaces": socket.if_nameindex(),
         "gpu": args.gpu,
-        "dds": "domain 0 isolated in this namespace",
+        "dds": f"domain {args.dds_domain} isolated in this namespace",
         "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
         "harness_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "worker_sha256": hashlib.sha256(
@@ -618,6 +626,8 @@ def main() -> None:
                         args.host_netns,
                         "--pacing",
                         args.pacing,
+                        "--dds-domain",
+                        str(args.dds_domain),
                     ],
                     cwd=args.groot,
                     env=env,

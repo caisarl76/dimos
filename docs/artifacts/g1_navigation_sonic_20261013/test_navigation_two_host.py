@@ -370,3 +370,16 @@ def test_corridor_geometry_for_obstacle_cases(monkeypatch):
     # Straight ahead along the centre line passes 0.12 m from the box's left edge.
     assert clearance([(1.0, 1.0 + d / 10) for d in range(40)], box) == pytest.approx(0.12)
     assert clearance([(1.0 + 0.5, 1.0 + 1.8)], box) == 0.0  # inside
+
+
+def test_native_command_passes_dds_domain_only_when_non_zero(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    monkeypatch.syspath_prepend(str(HERE))
+    from demo_navigation_sim import native_command
+
+    args = SimpleNamespace(groot=tmp_path, reference_port=18556, output=tmp_path, dds_domain=0)
+    default = native_command(args, tmp_path / "bin", tmp_path, 18557)
+    assert "--dds-domain" not in default  # unpatched binaries still run on domain 0
+    args.dds_domain = 1
+    assert native_command(args, tmp_path / "bin", tmp_path, 18557) == [*default, "--dds-domain", "1"]

@@ -1,0 +1,68 @@
+Sim controller DDS domain: adds --dds-domain <0..232> (default 0) to g1_deploy_onnx_ref and
+passes it to its only ChannelFactory::Init (Dex3Hands::initialize("") skips its own Init).
+Applies to the navigation runtime source (native-navigation*.patch already applied).
+Apply from <runtime>/source:  patch -p1 < native-dds-domain.patch
+Sim runtime only; never build pc2/hardware binaries from it.
+
+--- a/gear_sonic_deploy/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp
++++ b/gear_sonic_deploy/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp
+@@ -2206,7 +2206,8 @@
+       bool enable_dex3_hands = true,
+       Vr3PtSafetyFilter::Config vr3pt_filter_config = Vr3PtSafetyFilter::Config{},
+       int reference_timeout_ms = 0,
+-      bool guarded_planner = false)
++      bool guarded_planner = false,
++      int dds_domain = 0)
+       : time_(0.0),
+         publish_dt_(0.002),
+         control_dt_(0.02),
+@@ -2230,7 +2231,7 @@
+         planner_path(planner_file_path) {
+       
+       // Initialize ChannelFactory
+-      ChannelFactory::Instance()->Init(0, networkInterface);
++      ChannelFactory::Instance()->Init(dds_domain, networkInterface);
+ 
+       if (enable_dex3_hands_) {
+         // Initialize Dex3 hands (ChannelFactory already initialized above)
+@@ -4339,6 +4340,7 @@
+     std::cout << "  --zmq-port <port>: ZMQ server port (default: 5556)" << std::endl;
+     std::cout << "  --reference-timeout-ms <50..2000>: opt-in pose v4 guard; planner topic disabled unless --guarded-planner" << std::endl;
+     std::cout << "  --guarded-planner: opt-in sequenced planner lease; requires pose guard and zmq_manager" << std::endl;
++    std::cout << "  --dds-domain <0..232>: DDS domain id (default: 0)" << std::endl;
+     std::cout << "  --zmq-topic <topic>: ZMQ topic/prefix (default: pose)" << std::endl;
+     std::cout << "  --zmq-conflate: enable ZMQ CONFLATE (default: disabled)" << std::endl;
+     std::cout << "  --zmq-verbose: enable ZMQ subscriber verbose logs" << std::endl;
+@@ -4405,6 +4407,7 @@
+   Vr3PtSafetyFilter::Config vr3pt_filter_config;
+   int reference_timeout_ms = 0;
+   bool guarded_planner = false;
++  int dds_domain = 0;
+   for (int i = 4; i < argc; i++) {
+     if (std::string(argv[i]) == "--disable-crc-check") {
+       disableCrcCheck = true;
+@@ -4575,6 +4578,14 @@
+       if (i + 1 < argc) { zmq_port = std::stoi(argv[i + 1]); i++; }
+     } else if (std::string(argv[i]) == "--guarded-planner") {
+       guarded_planner = true;
++    } else if (std::string(argv[i]) == "--dds-domain") {
++      if (i + 1 >= argc) { std::cerr << "Missing DDS domain" << std::endl; return 1; }
++      try {
++        std::string value = argv[++i]; size_t consumed = 0;
++        dds_domain = std::stoi(value, &consumed);
++        if (consumed != value.size() || dds_domain < 0 || dds_domain > 232) throw std::invalid_argument("range");
++      } catch (...) { std::cerr << "DDS domain must be an integer 0..232" << std::endl; return 1; }
++      std::cout << "[INFO] DDS domain " << dds_domain << std::endl;
+     } else if (std::string(argv[i]) == "--reference-timeout-ms") {
+       if (i + 1 >= argc) { std::cerr << "Missing reference timeout" << std::endl; return 1; }
+       try {
+@@ -4724,7 +4735,8 @@
+     enable_dex3_hands,
+     vr3pt_filter_config,
+     reference_timeout_ms,
+-    guarded_planner
++    guarded_planner,
++    dds_domain
+   );
+   std::cout << "[DEBUG] G1Deploy object created successfully!" << std::endl;
+   

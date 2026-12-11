@@ -3,7 +3,8 @@
 # Usage: run_two_host.sh <run-name>   -> two-host-sim/<run-name>/ and <run-name>.runner.log
 # Needs build/sonic-navigation-runtime (native controller + assets), the PointLIO and
 # ray-map result/bin links, and a quiet host (one sim at a time).
-# SONIC_SIM_GPU picks the GPU index (default 1).
+# SONIC_SIM_GPU picks the GPU index (default 1); SONIC_SIM_DDS_DOMAIN the DDS domain of the
+# simulator and controller (default 0; non-zero needs a runtime built with native-dds-domain.patch).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -19,7 +20,7 @@ timeout --signal=TERM --kill-after=30s 900 unshare --user --map-root-user --net 
     cd "$ROOT"
     export PYTHONPATH="$ROOT:$GROOT"
     export PYTHONDONTWRITEBYTECODE=1
-    exec .venv/bin/python -u docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_sim.py --stage two-host --output "$1" --groot "$GROOT" --host-netns "$HOST_NETNS" --gpu "${SONIC_SIM_GPU:-1}" --reference-port 18556 --feedback-port 18557 --pacing absolute
+    exec .venv/bin/python -u docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_sim.py --stage two-host --output "$1" --groot "$GROOT" --host-netns "$HOST_NETNS" --gpu "${SONIC_SIM_GPU:-1}" --reference-port 18556 --feedback-port 18557 --pacing absolute --dds-domain "${SONIC_SIM_DDS_DOMAIN:-0}"
 ' two-host "$out" > "${out}.runner.log" 2>&1
 rc=$?
 echo "exit $rc" >> "${out}.runner.log"
