@@ -20,6 +20,7 @@ names models ``openai/<model>``; set ``OPENAI_BASE_URL=https://api.genon.ai/v1``
 ``--agent.model anthropic:claude-opus-5-5`` (or ``google_genai:...``, ``openai:...``).
 The real G1 walks with the SONIC stack, which is not ported yet, so the blueprint
 refuses to build without ``--simulation mujoco``.
+The ``unitree-g1-agentic-cockpit`` blueprint adds a cockpit (camera, map, chat, stats) to it.
 """
 
 from dimos.agents.agent import Agent

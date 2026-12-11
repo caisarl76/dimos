@@ -171,6 +171,7 @@ all_blueprints = {
     "teleop-webxr-xarm7-video": "dimos.teleop.webxr.blueprints:teleop_webxr_xarm7_video",
     "unitree-g1": "dimos.robot.unitree.g1.blueprints.unitree_g1:unitree_g1",
     "unitree-g1-agentic": "dimos.robot.unitree.g1.blueprints.unitree_g1_agentic:unitree_g1_agentic",
+    "unitree-g1-agentic-cockpit": "dimos.robot.unitree.g1.blueprints.agentic.unitree_g1_agentic_cockpit:unitree_g1_agentic_cockpit",
     "unitree-g1-groot": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_groot:unitree_g1_groot",
     "unitree-g1-groot-wbc": "dimos.robot.unitree.g1.blueprints.primitive.unitree_g1_groot_wbc:unitree_g1_groot_wbc",
     "unitree-g1-replay-mesh": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_replay_mesh:unitree_g1_replay_mesh",

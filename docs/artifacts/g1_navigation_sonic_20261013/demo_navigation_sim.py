@@ -297,6 +297,16 @@ def main() -> None:
     parser.add_argument("--gpu", required=True)
     parser.add_argument("--reference-port", type=int, required=True)
     parser.add_argument("--feedback-port", type=int, required=True)
+    parser.add_argument(
+        "--agentic",
+        action="store_true",
+        help="Two-host only: pc2 also serves the agent skills over MCP on 127.0.0.1",
+    )
+    parser.add_argument(
+        "--camera",
+        action="store_true",
+        help="Two-host only: --agentic plus the head camera graph, fed by a stand-in frame server",
+    )
     parser.add_argument("--pacing", choices=["relative", "absolute"], default="absolute")
     parser.add_argument(
         "--binary", type=Path, help="Explicit private native binary for a matched A/B trial"
@@ -338,6 +348,7 @@ def main() -> None:
         help="Run only the labelled constant-heading fixture or live-heading attribution proof",
     )
     args = parser.parse_args()
+    args.agentic = args.agentic or args.camera
     isolated(args.host_netns)
     if args.stage == "two-host":
         from demo_navigation_two_host import run_two_host
