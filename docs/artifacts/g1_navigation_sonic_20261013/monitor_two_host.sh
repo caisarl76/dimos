@@ -15,10 +15,13 @@ die() { echo "monitor_two_host: $*" >&2; exit 1; }
 run=$1 mode=$2 arg=${3:-}
 manifest="$here/two-host-sim/$run/manifest.json"
 [ -f "$manifest" ] || die "no manifest at $manifest"
-read -r pid netns router mcp < <(python3 -c '
+read -r pid netns router mcp camera_router < <(python3 -c '
 import json, sys
 m = json.load(open(sys.argv[1]))
-print(m.get("pid", ""), m.get("netns", ""), m.get("ports", {}).get("router_peer", ""), m.get("mcp_url", ""))
+ports = m.get("ports", {})
+# A --camera run: color_image is on the pc2 router, so the monitor also joins that one.
+camera = "tcp/127.0.0.1:%s" % ports["router_pc2"] if m.get("camera") else ""
+print(m.get("pid", ""), m.get("netns", ""), ports.get("router_peer", ""), m.get("mcp_url", ""), camera)
 ' "$manifest") || die "cannot read $manifest"
 [ -n "$mcp" ] || die "manifest has no mcp_url: run $run was not started with --agentic"
 [ -n "$pid" ] && [ -n "$router" ] && [ -n "$netns" ] || die "manifest lacks pid, netns or ports.router_peer"
@@ -76,6 +79,7 @@ fi
 # The simulator writes walk_agent-style native rows here (the native guard line).
 NATIVE_LOG="$here/two-host-sim/$run/native-sampler.jsonl"
 export MODE="$mode" ARG="$arg" ROOT="$root" ROUTER="$router" MCP="$mcp" SIM_PID="$pid" NATIVE_LOG
+export CAMERA_ROUTER="$camera_router"
 exec nsenter --target "$pid" --user --net --preserve-credentials /bin/bash -c '
     set -euo pipefail
     cd "$ROOT"
@@ -97,7 +101,7 @@ exec nsenter --target "$pid" --user --net --preserve-credentials /bin/bash -c '
     monitor)
         exec .venv/bin/python -m dimos.robot.unitree.g1.agent_monitor --profile sonic \
             --router "tcp/127.0.0.1:$ROUTER" --mcp-url "$MCP" --native-log "$NATIVE_LOG" \
-            --log "$ARG" ;;
+            --log "$ARG" ${CAMERA_ROUTER:+--camera-router "$CAMERA_ROUTER"} ;;
     ask)
         # Not `dimos agent-send`: that goes through the pc2 McpServer, which publishes on the
         # pc2 router. The agent listens on the peer router, so publish there directly.

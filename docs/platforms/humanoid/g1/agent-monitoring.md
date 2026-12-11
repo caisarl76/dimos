@@ -38,12 +38,18 @@ Verified on 2026-12-04 on the server h100_174 (real model; run `mon-llm-02`, log
 - Three questions "What is the navigation status? Only report it". Each time, the agent called only `navigation_status` and reported its result: active and idle, then faulted `readiness_expired` (an outage case was running), then active and `following_path`. The longest wait for the model on the monitor was 6.5 s. No `LLM_SLOW`.
 - The sampler stall came back in `publisher_restart`: `NATIVE_LOG_STALE` on 118 screens. This run was before the sampler fix.
 
+Verified on 2026-12-11 on the server h100_174 (camera path; fork main 3832d343fe, image `jihun/dimos-a2-sim:20261208`, run `mon-cam-03` with `--camera`, log `logs/monitor/h174-mon-cam-03.jsonl`):
+
+- The run passed all 101 cases with the camera graph and the stand-in frame server.
+- The monitor joined the peer router and, with `--camera-router`, the pc2 router. `color_image` was fresh on 330 of 331 screens.
+- `STALE color_image 2.8s` showed on 1 screen, in `publisher_restart`, together with `STALE` for the other inputs. The next screen had a fresh frame again.
+
 Not verified:
 
 - In the two-host `agent` mode the model is a scripted stub (`demo_slow_llm.py`). The `agent-llm` mode uses the real model (run `mon-llm-02` above).
 - On the workstation, the two-host run of 2026-12-02 ended with a failed assertion of its own (`unsupported/no resets required`). Runs without `--agentic` failed the same way that day, because the workstation was loaded. Use a quiet host for the verdict.
 - No hardware check of the monitor has been run.
-- The camera alert on hardware is not available yet (see Limits).
+- The camera alert on hardware has not been run (see Limits). In the simulator the topic path has (2026-12-11), with stand-in frames.
 - The native guard line has not been run on hardware. In the simulator it has (2026-12-04).
 
 ## Step 1: simulator
@@ -66,7 +72,7 @@ The two-host simulator is started with `run_two_host.sh <run-name> --agentic`. T
 
 ```bash skip
 cd docs/artifacts/g1_navigation_sonic_20261013
-./run_two_host.sh <run-name> --agentic
+./run_two_host.sh <run-name> --agentic   # or --camera: --agentic plus the head camera graph
 ./monitor_two_host.sh <run-name> monitor logs/monitor/$(date +%Y%m%d-%H%M%S).jsonl
 ./monitor_two_host.sh <run-name> agent        # or: agent-llm (real model)
 ./monitor_two_host.sh <run-name> ask "<text>"
@@ -78,6 +84,8 @@ Start the attachment once the run manifest exists. It waits up to three minutes 
 
 The simulator script cancels goals on purpose. In the SONIC profile a cancel does not count (see `WALK_REFUSALS`).
 
+With `--camera`, pc2 runs `unitree-g1-sonic-navigation-pc2-agentic-camera`. A stand-in frame server sends one gray 640x480 JPEG at 10 Hz on `127.0.0.1:5555`, as `g1_head_camera_server.py` does on pc2. MuJoCo renders no image here, so this checks the topic path, not the picture. `color_image` is on the pc2 router, as on the robot. The manifest says `camera`, and `monitor` mode then also joins the pc2 router with `--camera-router`.
+
 ### On the server h100_174
 
 The workstation is often too loaded for this simulator. The server has a docker setup in `/mnt/data01/jhkim/dimos_a2/`. Copy the code there first (see `run.sh` in that directory for the layout). Run one simulator at a time on GPU 2.
@@ -86,6 +94,8 @@ The workstation is often too loaded for this simulator. The server has a docker 
 ssh h100_174
 cd /mnt/data01/jhkim/dimos_a2
 ./run_monitoring.sh <run-name> &       # run_two_host.sh <run-name> --agentic in a container
+# Other code copy, image or flag: M=<copy path> IMG=<image> RUN_ARG=--camera ./run_monitoring.sh <run-name> &
+# and the same M for attach_monitoring.sh.
 ./attach_monitoring.sh <run-name>      # monitor, agent, and three questions
 ./attach_llm.sh <run-name>             # the same with agent-llm; reads the model key from stdin
 ```
@@ -108,6 +118,7 @@ python -m dimos.robot.unitree.g1.agent_monitor --profile sonic \
   --router tcp/127.0.0.1:17211 --mcp-url http://<pc2>:9990/mcp \
   --native-log logs/monitor/native.jsonl --log logs/monitor/$(date +%Y%m%d-%H%M%S).jsonl
 ssh pc2 'tail -n 0 -F <pc2 run directory>/walk-<session>.jsonl' > logs/monitor/native.jsonl
+ssh -N -L 17111:127.0.0.1:17111 pc2   # camera only: pc2's graph router, for --camera-router
 dimos agentspy
 ssh pc2 'tegrastats --interval 2000 & while sleep 2; do echo "loadavg $(cut -d" " -f1-3 /proc/loadavg) / $(nproc) cpus"; done'
 ```
@@ -170,7 +181,7 @@ Defaults are calibration knobs. On the real robot, the first action for every al
 ## Limits
 
 - **pc2 load limits are initial values.** They are: load average above the CPU count, or a `tegrastats` temperature within 10 °C of its trip point (`/sys/class/thermal/thermal_zone*/trip_point_0_temp`). To confirm on the first hardware run.
-- **Camera alert on hardware: not available yet.** The head camera is ported (`graph-agentic-camera`, `AGENT_CAMERA.md`), but `color_image` stays on pc2's own Zenoh router. The Step 3 monitor listens on the workstation peer router (`tcp/127.0.0.1:17211`), so `--watch color_image=2.0` there shows `WAITING color_image` even with a working camera. A path from the camera topic to the workstation monitor needs its own check first.
+- **Camera alert on hardware: not run yet.** With `graph-agentic-camera` (`AGENT_CAMERA.md`), `color_image` is on pc2's own Zenoh router (`127.0.0.1:17111` on pc2), not on the workstation peer router. Order: start the camera server on pc2, then the camera graph, then the ssh tunnel above, then add `--camera-router tcp/127.0.0.1:17111` to the monitor. The flag adds `color_image` with 2.0 s to the watch list and subscribes only to that key on the second router, so no other pc2 stream crosses the link. Each frame still crosses the LAN (640x480 at 10 Hz): measure that load on the first run. Without a camera graph, leave the flag off, or the monitor shows `WAITING color_image`.
 - **Native guard line.** It reads the walk-harness sampler log, so it works only while the harness runs. `<pc2 run directory>` is the host directory that `launch.sh` mounts at `/verification`. `<session>` is the harness output directory name. Rows arrive in bursts, because the file is buffered. Until `walk_agent.py` gets the simulator's sampler fix, one call into a frozen or dead execution worker stops its rows for 120 s. `unknown (samples stopped …)` for more than a few seconds means the sampler or the ssh tail stopped. Not yet run on hardware. Guard fields that the sampler does not record stay open until a pc2 re-provision.
 - **`WALK_REFUSALS`** sees only refusals. A goal that `walk_to` accepted and the planner then could not reach (for example no path) is not seen by the monitor.
 - **Stops.** The monitor sees only stops that the agent makes. An operator's native stop or a direct MCP call does not appear on `/agent`.

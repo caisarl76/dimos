@@ -524,6 +524,11 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--profile", choices=sorted(PROFILES), required=True)
     p.add_argument("--domain", default=global_config.zenoh_domain)
     p.add_argument("--router", default=None, help="Zenoh router endpoint; default: peer mode")
+    p.add_argument(
+        "--camera-router",
+        default=None,
+        help="Second Zenoh router that carries color_image (pc2's own router); only that topic",
+    )
     p.add_argument("--mcp-url", default=None, help="MCP URL to poll; default: no poll")
     p.add_argument("--watch", action="append", default=[], metavar="NAME=SECONDS")
     p.add_argument("--grace", type=float, default=5.0)
@@ -538,6 +543,8 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     args = p.parse_args(argv)
     try:
         args.watch = parse_watch(PROFILES[args.profile].watch, args.watch)
+        if args.camera_router:
+            args.watch.setdefault("color_image", 2.0)
     except argparse.ArgumentTypeError as e:
         p.error(str(e))
     return args
@@ -604,6 +611,7 @@ def main() -> None:
 
     # One wildcard subscription for this run's keys; run_topic drops the rest.
     # subscribe_all would join every domain.
+    camera_bus: ZenohPubSubBase | None = None
     if global_config.transport == "zenoh":
         bus: ZenohPubSubBase | LCMPubSubBase
         bus = (
@@ -614,7 +622,16 @@ def main() -> None:
         bus.start()
         prefix = f"dimos-domains/{args.domain}/" if args.domain else "dimos/"
         bus.subscribe(Topic(prefix + "**"), on_zenoh)
+        if args.camera_router:
+            # Only the camera key: a wildcard here would pull every pc2 stream over the link.
+            camera_bus = ZenohPubSubBase(
+                mode="client", connect=[args.camera_router], scouting=False, multicast=False
+            )
+            camera_bus.start()
+            camera_bus.subscribe(Topic(prefix + "color_image/**"), on_zenoh)
     else:
+        if args.camera_router:
+            sys.exit("--camera-router needs the zenoh transport")
         state.notes.append(
             "Transport is LCM: topics have no domain, so cross-run isolation is not available."
         )
@@ -679,6 +696,8 @@ def main() -> None:
         agent_transport.stop()
         idle_transport.stop()
         bus.stop()
+        if camera_bus is not None:
+            camera_bus.stop()
         if log_file is not None:
             log_file.close()
 

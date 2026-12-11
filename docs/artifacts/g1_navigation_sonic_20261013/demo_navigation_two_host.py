@@ -29,6 +29,7 @@ tests prove acceptance/rejection, not goal reaching.
 
 from __future__ import annotations
 
+import base64
 from collections import deque
 from dataclasses import asdict
 import hashlib
@@ -45,6 +46,7 @@ import threading
 import time
 from typing import Any
 
+import cv2
 from demo_navigation_blockers import blocker_cases
 from demo_navigation_sim import PhysicsProof, native_command, native_env, yaw
 import numpy as np
@@ -64,6 +66,9 @@ from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc
 )
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic import (
     unitree_g1_sonic_navigation_pc2_agentic,
+)
+from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic_camera import (
+    unitree_g1_sonic_navigation_pc2_agentic_camera,
 )
 from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools.walk_agent import (
     SAMPLE_PERIOD_S,
@@ -385,9 +390,30 @@ def sampler_client(execution: RPCClient, **backend: Any) -> RPCClient:
     return RPCClient.remote(SonicExecutionModule, execution.remote_name, rpc=rpc)
 
 
-def build_pc2(output: Path, agentic: bool = False) -> ModuleCoordinator:
+def serve_camera_frames(endpoint: str = "tcp://127.0.0.1:5555", hz: float = 10.0) -> None:
+    """Stand-in for pc2's g1_head_camera_server.py: one gray 640x480 JPEG, resent at 10 Hz.
+
+    It checks the topic path (pc2 router -> monitor), not the image: MuJoCo renders nothing here.
+    """
+    _, jpeg = cv2.imencode(".jpg", np.full((480, 640, 3), 128, np.uint8))
+    image = base64.b64encode(jpeg.tobytes()).decode("ascii")
+    socket_ = zmq.Context.instance().socket(zmq.PUB)
+    socket_.bind(endpoint)
+    while True:
+        stamp = time.time()
+        socket_.send_string(
+            json.dumps({"timestamps": {"egocentric": stamp}, "images": {"egocentric": image}})
+        )
+        time.sleep(1.0 / hz)
+
+
+def build_pc2(output: Path, agentic: bool = False, camera: bool = False) -> ModuleCoordinator:
     blueprint = (
-        unitree_g1_sonic_navigation_pc2_agentic if agentic else unitree_g1_sonic_navigation_pc2
+        unitree_g1_sonic_navigation_pc2_agentic_camera
+        if camera
+        else unitree_g1_sonic_navigation_pc2_agentic
+        if agentic
+        else unitree_g1_sonic_navigation_pc2
     ).solidify()
     parsed = BlueprintConfigParser(blueprint).parse(
         environ={},
@@ -517,6 +543,7 @@ def run_two_host(args: Any) -> None:
         "ports": PORTS,
         "pid": os.getpid(),
         **({"mcp_url": mcp_url(MCP_HOST, DEFAULT_MCP_PORT)} if args.agentic else {}),
+        **({"camera": True} if args.camera else {}),
         "peer_clock_offsets_s": PEER_CLOCK_OFFSETS,
         "binary_sha256": sha(binary),
         "peer_native_sha256": {name: sha(path) for name, path in natives.items()},
@@ -787,7 +814,7 @@ def run_two_host(args: Any) -> None:
 
     def attach_pc2() -> None:
         nonlocal pc2, execution, sampler
-        pc2 = build_pc2(args.output, args.agentic)
+        pc2 = build_pc2(args.output, args.agentic, args.camera)
         execution = pc2.get_instance(SonicExecutionModule)
         sampler = sampler_client(execution)
         unsubscribe.append(
@@ -950,6 +977,8 @@ def run_two_host(args: Any) -> None:
             # Start both hosts while the support band still holds the robot: process
             # startup on this shared workstation stalls physics steps (observed 130-270 ms).
             routers.append(open_router(PORTS["router_pc2"]))
+            if args.camera:
+                threading.Thread(target=serve_camera_frames, daemon=True).start()
             attach_pc2()
             assert pc2 is not None
             case(

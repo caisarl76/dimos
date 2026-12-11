@@ -17,13 +17,20 @@
 from collections.abc import Iterator
 import json
 import math
+import os
 from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
 from types import SimpleNamespace
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 import pytest
 import requests
+import zenoh
 
 from dimos.agents.agent import Agent
 from dimos.agents.mcp.constants import DEFAULT_MCP_URL
@@ -606,6 +613,60 @@ def test_unknown_flag_is_an_argparse_error() -> None:
     with pytest.raises(SystemExit):
         _parse_args(["--profile", "sim", "--mcp_url", "x"])
     assert _parse_args(["--profile", "sim", "--transport", "lcm"]).profile == "sim"
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _router(port: int) -> Any:
+    config = zenoh.Config()
+    config.insert_json5("mode", '"router"')
+    config.insert_json5("listen/endpoints", f'["tcp/127.0.0.1:{port}"]')
+    config.insert_json5("scouting/multicast/enabled", "false")
+    return zenoh.open(config)
+
+
+def test_camera_router_brings_only_color_image(tmp_path: Path) -> None:
+    peer, pc2 = _free_port(), _free_port()
+    routers = [_router(peer), _router(pc2)]
+    pub_config = zenoh.Config()
+    pub_config.insert_json5("mode", '"client"')
+    pub_config.insert_json5("connect/endpoints", f'["tcp/127.0.0.1:{pc2}"]')
+    publisher = zenoh.open(pub_config)
+    domain, log = f"cam{pc2}", tmp_path / "monitor.jsonl"
+    env = {**os.environ, "ZENOH_MODE": "client", "ZENOH_CONNECT": f"tcp/127.0.0.1:{peer}"}
+    env |= {"ZENOH_SCOUTING": "false", "ZENOH_MULTICAST": "false"}
+    monitor = subprocess.Popen(
+        [
+            *(sys.executable, "-m", "dimos.robot.unitree.g1.agent_monitor", "--profile", "sonic"),
+            *("--domain", domain, "--router", f"tcp/127.0.0.1:{peer}"),
+            *("--camera-router", f"tcp/127.0.0.1:{pc2}", "--log", str(log)),
+        ],
+        env=env,
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 20
+        topics: dict[str, Any] = {}
+        while time.monotonic() < deadline and not (topics.get("color_image") or {}).get("age_s"):
+            # On the pc2 router: the camera and a stream the monitor must not pull over.
+            publisher.put(f"dimos-domains/{domain}/color_image/sensor_msgs.Image", b"x")
+            publisher.put(f"dimos-domains/{domain}/lidar_raw/sensor_msgs.PointCloud2", b"x")
+            time.sleep(0.1)
+            lines = log.read_text().splitlines() if log.exists() else []
+            topics = json.loads(lines[-1])["topics"] if lines else {}
+        assert topics["color_image"]["age_s"] is not None
+        assert topics["color_image"]["budget_s"] == 2.0
+        assert topics["lidar_raw"]["age_s"] is None
+    finally:
+        monitor.send_signal(signal.SIGINT)
+        monitor.wait(timeout=10)
+        publisher.close()
+        for router in routers:
+            router.close()
 
 
 def test_render_shows_notes_and_callback_errors() -> None:
