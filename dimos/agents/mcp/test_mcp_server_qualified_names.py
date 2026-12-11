@@ -21,7 +21,6 @@ from typing import Any
 
 import pytest
 
-from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import (
     McpServer,
     app,
@@ -56,6 +55,13 @@ def _register(modules: list[Any]) -> FakeRpc:
     fake_rpc = FakeRpc()
     McpServer.on_system_modules(SimpleNamespace(rpc=fake_rpc), modules)  # type: ignore[arg-type]
     return fake_rpc
+
+
+@pytest.fixture(autouse=True)
+def _restore_app_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Re-setting each attribute registers it with monkeypatch, which restores it after the test.
+    for name in ("skills", "skills_by_name", "rpc_calls"):
+        monkeypatch.setattr(app.state, name, getattr(app.state, name))
 
 
 @pytest.fixture
@@ -112,8 +118,6 @@ def test_qualified_call_reaches_own_module(
     fake_modules: list[Any], robot: str, other: str
 ) -> None:
     fake_rpc = _register(fake_modules)
-    app.state.cap_registry = CapabilityRegistry()
-    app.state.cap_acquire_timeout = 1.0
     remote = {"g1_222": "runs/a/222", "g1_224": "runs/a/224"}
 
     response = asyncio.run(
