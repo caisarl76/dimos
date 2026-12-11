@@ -304,6 +304,7 @@ def main() -> None:
         "--dds-domain",
         type=int,
         default=0,
+        choices=range(233),
         help="DDS domain of the simulator and controller; non-zero needs native-dds-domain.patch",
     )
     parser.add_argument(

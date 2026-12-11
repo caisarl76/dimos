@@ -34,7 +34,7 @@ def main() -> None:
     parser.add_argument("--host-netns", required=True)
     parser.add_argument("--pacing", choices=["relative", "absolute"], default="absolute")
     parser.add_argument("--max-seconds", type=float, default=240.0)
-    parser.add_argument("--dds-domain", type=int, default=0)
+    parser.add_argument("--dds-domain", type=int, default=0, choices=range(233))
     args = parser.parse_args()
     # Fallback tunnel devices (tunl0, sit0) of a host with tunnel modules stay down: skip them.
     up = [
