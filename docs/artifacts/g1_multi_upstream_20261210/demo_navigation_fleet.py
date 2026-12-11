@@ -2126,12 +2126,12 @@ class Fleet:
     # Diagnostic run 01 (no session begun before the trials) showed no stall in any trial.
     # Run 02 first does what S4 does before (a): case (0), with its recorders and 222's walk
     # (which leaves 222's pc2 polling peer status after the session).
+    # Run 02 stalled only in the first trial (Python stacks all idle or waiting on zenoh
+    # replies); events runs 01-02 (each event alone) never stalled. Run 03: the same first
+    # trial and a control, recording the workstation Host (zenoh router) threads instead.
     DIAG_TRIALS = (
         ("224-3.5s-as-case-a", "224", 3.5, True),
         ("none-6s", None, 6.0, True),
-        ("224-6s", "224", 6.0, True),
-        ("222-6s", "222", 6.0, True),
-        ("224-6s-again", "224", 6.0, True),
     )
 
     def spy_loop(self, folder: Path, start: float, until: float) -> None:
@@ -2204,8 +2204,8 @@ class Fleet:
             spy = None
             if dumps:
                 spy = threading.Thread(
-                    target=self.spy_loop,
-                    args=(self.out / "diag" / name, start + 1.5, start + 6.5),
+                    target=self.host_spy,
+                    args=(self.out / "diag" / name, start + 0.3, start + 8.0),
                     daemon=True,
                 )
                 spy.start()
@@ -2216,7 +2216,7 @@ class Fleet:
                 flag.unlink()
             end = time.monotonic()
             self.mark(f"trial {name} end")
-            self.pump(3.0)
+            self.pump(max(3.0, start + 8.5 - time.monotonic()))
             if spy is not None:
                 spy.join(timeout=30.0)
             trials.append(
