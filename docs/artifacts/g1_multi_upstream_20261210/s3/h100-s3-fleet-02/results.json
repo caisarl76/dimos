@@ -1,0 +1,399 @@
+{
+  "status": "passed",
+  "cases": [
+    {
+      "name": "frames_base_odometry",
+      "pass": true,
+      "evidence": {
+        "edge": [
+          "g1_222/odom",
+          "g1_222/base_link"
+        ],
+        "tf_edges_seen": 86,
+        "tf_edges_last_second": 10,
+        "readiness_base_tf": [
+          0.0686,
+          0.0774,
+          true
+        ],
+        "readiness_ready": true,
+        "sensors": "replayed MID360 through real PointLIO (before the truth stand-in)"
+      }
+    },
+    {
+      "name": "goal_1m",
+      "pass": true,
+      "evidence": {
+        "reply": "Walking to 1.00 m ahead, 0.00 m left.",
+        "reached_s": 6.428828738629818,
+        "limit_s": 20.0,
+        "final_error_m": 0.2912274172069096,
+        "tolerance_m": 0.3,
+        "navigation_status": "Navigation phase active, fault None; planner state following_path, fault None.",
+        "latched": false,
+        "settled": true,
+        "settle_s": 0.4913170523941517
+      }
+    },
+    {
+      "name": "agent_session",
+      "pass": true,
+      "evidence": {
+        "tools": [
+          "agent_send",
+          "g1_222__navigation_status",
+          "g1_222__stop_walking",
+          "g1_222__walk_to",
+          "list_modules",
+          "server_status"
+        ],
+        "refusal_before_begin": "Not walking: no active navigation session (phase disarmed). The operator must begin one first.",
+        "reply": "Walking to 2.00 m ahead, 0.00 m left.",
+        "reached_s": 12.021346498280764,
+        "navigation_status": "Navigation phase active, fault None; planner state following_path, fault None.",
+        "stop_reply": "Stopping: navigation phase stopping.",
+        "phase_after_stop": "disarmed",
+        "settled_after_walk": {
+          "settled": true,
+          "settle_s": 0.5118230059742928
+        },
+        "settled_after_stop": {
+          "settled": true,
+          "settle_s": 0.4912041760981083
+        },
+        "latched": false
+      }
+    },
+    {
+      "name": "pc2_only_stop",
+      "pass": true,
+      "evidence": {
+        "reply": "Walking to 2.00 m ahead, 0.00 m left.",
+        "pc2_fault": "root heartbeat expired",
+        "expiry_after_drop_s": 0.9898231588304043,
+        "last_unfaulted_status_after_drop_s": 0.9370780140161514,
+        "last_walk_after_drop_s": 0.9830020181834698,
+        "limit_s": 2.0,
+        "peer_inputs_until_expiry": 10,
+        "peer_ready_and_unfaulted_until_expiry": true,
+        "peer_inputs_not_ready_until_expiry": [],
+        "peer_inputs_around_expiry": [
+          {
+            "monotonic": 23054335.580876887,
+            "session": "a",
+            "ready": false,
+            "fault": "cancellation_pending",
+            "vx": 0.2,
+            "wz": -0.01598798311178018,
+            "source_sequence": 427,
+            "after_drop_s": 0.9897401295602322
+          },
+          {
+            "monotonic": 23054335.60095013,
+            "session": "a",
+            "ready": true,
+            "fault": null,
+            "vx": 0.0,
+            "wz": -0.0003826080143997425,
+            "source_sequence": 430,
+            "after_drop_s": 1.0098133720457554
+          }
+        ],
+        "peer_last_twist_before_expiry": [
+          0.2,
+          -0.01598798311178018
+        ],
+        "walk_commands_in_last_0_3s_before_expiry": true,
+        "root_heartbeats_drop_to_expiry": 15,
+        "root_heartbeat_max_gap_s": 0.10034382715821266,
+        "walk_commands_after_stop_until_next_begin": 0,
+        "settled": true,
+        "settle_s": 0.49189164116978645
+      }
+    },
+    {
+      "name": "latch_same_run",
+      "pass": true,
+      "evidence": {
+        "reply": "Walking to 2.00 m ahead, 0.00 m left.",
+        "walk_commands_in_0_5s_before_sigstop": true,
+        "sigstop_s": 1.5061621330678463,
+        "last_walk_after_sigstop_s": 0.9007181413471699,
+        "limit_s": 2.0,
+        "pc2_fault": "root heartbeat expired",
+        "pc2_expiry_after_sigstop_s": 0.9436841085553169,
+        "old_request_id": "bba9fc507c9348b4bca7ee760ff7cf83",
+        "old_request_goal": "refused: ValueError: goal belongs to an inactive navigation request",
+        "agent_walk_to_after_sigcont": "Not walking: no active navigation session (phase fault). The operator must begin one first.",
+        "idle_after_sigcont": true,
+        "new_request_reply": "Walking to 1.00 m ahead, 0.00 m left.",
+        "walked_after_new_request_m": 0.3039992124898664,
+        "settled_after_latch": {
+          "settled": true,
+          "settle_s": 0.4904777929186821
+        },
+        "settled_after_new_request": {
+          "settled": true,
+          "settle_s": 1.3098332025110722
+        }
+      }
+    },
+    {
+      "name": "root_sigkill_stop",
+      "pass": true,
+      "evidence": {
+        "reply": "Walking to 2.00 m ahead, 0.00 m left.",
+        "walk_commands_in_0_5s_before_kill": true,
+        "last_walk_after_kill_s": 0.9534459747374058,
+        "limit_s": 2.0,
+        "pc2_fault": "root heartbeat expired",
+        "pc2_expiry_after_kill_s": 0.9873106107115746
+      }
+    },
+    {
+      "name": "fragment_cleanup",
+      "pass": true,
+      "evidence": {
+        "after_kill_s": {
+          "workstation": {
+            "first_poll_root_absent": 4.277551174163818,
+            "stop_run_start": 34.27942728996277,
+            "fragment_tree_gone": 35.497407995164394
+          },
+          "g1-222": {
+            "first_poll_root_absent": 0.21575427055358887,
+            "stop_run_start": 30.21768307685852,
+            "fragment_tree_gone": 30.695835776627064
+          }
+        },
+        "fragment_tree_pids": {
+          "workstation": [
+            331,
+            381,
+            406,
+            407,
+            408,
+            409,
+            410,
+            411,
+            412,
+            413,
+            414,
+            415,
+            416,
+            832,
+            825
+          ],
+          "g1-222": [
+            329,
+            351,
+            373,
+            374,
+            375,
+            376
+          ]
+        },
+        "limit_s": 90.0,
+        "walk_commands_after_stop": 0,
+        "standing_at_end": true
+      }
+    },
+    {
+      "name": "workstation_lost_stop",
+      "pass": true,
+      "evidence": {
+        "reply": "Walking to 2.00 m ahead, 0.00 m left.",
+        "walk_commands_in_0_5s_before_kill": true,
+        "last_walk_after_kill_s": 0.18015704676508904,
+        "limit_s": 2.0,
+        "pc2_fault": "root heartbeat expired",
+        "pc2_expiry_after_kill_s": 0.9269126057624817
+      }
+    },
+    {
+      "name": "single_robot_path",
+      "pass": true,
+      "evidence": {
+        "require_root_heartbeat": false,
+        "zenoh_domain": "",
+        "ready_s": 0.43145201727747917,
+        "accepted": true,
+        "reached_s": 5.991959277540445,
+        "limit_s": 20.0,
+        "tolerance_m": 0.3,
+        "latched": false,
+        "settled": true,
+        "settle_s": 0.6367023140192032
+      }
+    }
+  ],
+  "error": null,
+  "runs": {
+    "a": {
+      "run_id": "20261211-051453-9051-unitree-g1-sonic-navigation-fleet-agentic",
+      "host_ids": {
+        "workstation": "f7e4e759f421475f9dc90b043b924285",
+        "g1-222": "0da20f0729774b6c8af3f1f9317bef4b"
+      },
+      "ports": {
+        "workstation": 7450,
+        "g1-222": 7451
+      },
+      "root_command": [
+        "/home/jihun/work/dimos-g1-multi-upstream/.venv/bin/dimos",
+        "--simulation",
+        "mujoco",
+        "run",
+        "unitree-g1-sonic-navigation-fleet-agentic",
+        "--disable",
+        "agent",
+        "--g1_222/sonicexecutionmodule.heartbeat_drop_flag",
+        "/home/jihun/g1-fleet-evidence/s3/s3-fleet-02/r222/heartbeat-drop"
+      ],
+      "deploy_s": 13.758976805955172,
+      "execution_rpc": "runs/20261211-051453-9051-unitree-g1-sonic-navigation-fleet-agentic/hosts/0da20f0729774b6c8af3f1f9317bef4b/modules/g1_222/sonicexecutionmodule",
+      "ready_s": 0.4311966150999069,
+      "truth_setup": {
+        "paused": {
+          "pointlio_native": 825,
+          "CostMapper": 410
+        },
+        "workers": {
+          "375": [
+            "SonicNavigationRelayModule"
+          ],
+          "376": [
+            "SonicExecutionModule"
+          ],
+          "413": [
+            "SonicNavigationPeerModule"
+          ],
+          "412": [
+            "MovementManager"
+          ],
+          "374": [
+            "SonicNavigationSensorSender"
+          ],
+          "409": [
+            "RayTracingVoxelMap"
+          ],
+          "408": [
+            "PointLio"
+          ],
+          "415": [
+            "McpServer"
+          ],
+          "410": [
+            "CostMapper"
+          ],
+          "414": [
+            "SonicNavigationSkills"
+          ],
+          "407": [
+            "SonicNavigationSensorReceiver"
+          ],
+          "411": [
+            "ReplanningAStarPlanner"
+          ]
+        },
+        "settled": true,
+        "settle_s": 0.49241987988352776
+      }
+    },
+    "b": {
+      "run_id": "20261211-051702-3f19-unitree-g1-sonic-navigation-fleet-agentic",
+      "host_ids": {
+        "workstation": "5761055a80b34c9d8e959e792fe5d2cf",
+        "g1-222": "007ee7e1b73649b38aa75ac8299e2780"
+      },
+      "ports": {
+        "workstation": 7460,
+        "g1-222": 7461
+      },
+      "root_command": [
+        "/home/jihun/work/dimos-g1-multi-upstream/.venv/bin/dimos",
+        "--simulation",
+        "mujoco",
+        "run",
+        "unitree-g1-sonic-navigation-fleet-agentic",
+        "--disable",
+        "agent",
+        "--g1_222/sonicexecutionmodule.heartbeat_drop_flag",
+        "/home/jihun/g1-fleet-evidence/s3/s3-fleet-02/r222/heartbeat-drop"
+      ],
+      "deploy_s": 14.763697396963835,
+      "execution_rpc": "runs/20261211-051702-3f19-unitree-g1-sonic-navigation-fleet-agentic/hosts/007ee7e1b73649b38aa75ac8299e2780/modules/g1_222/sonicexecutionmodule",
+      "ready_s": 0.41227061301469803,
+      "truth_setup": {
+        "paused": {
+          "pointlio_native": 7432,
+          "CostMapper": 7004
+        },
+        "workers": {
+          "6969": [
+            "SonicNavigationRelayModule"
+          ],
+          "6970": [
+            "SonicExecutionModule"
+          ],
+          "6968": [
+            "SonicNavigationSensorSender"
+          ],
+          "7007": [
+            "SonicNavigationPeerModule"
+          ],
+          "7003": [
+            "RayTracingVoxelMap"
+          ],
+          "7002": [
+            "PointLio"
+          ],
+          "7009": [
+            "McpServer"
+          ],
+          "7006": [
+            "MovementManager"
+          ],
+          "7008": [
+            "SonicNavigationSkills"
+          ],
+          "7001": [
+            "SonicNavigationSensorReceiver"
+          ],
+          "7005": [
+            "ReplanningAStarPlanner"
+          ],
+          "7004": [
+            "CostMapper"
+          ]
+        },
+        "settled": true,
+        "settle_s": 0.4917667731642723
+      }
+    }
+  },
+  "load": {
+    "walking_goal_1m": {
+      "sim": 60.7,
+      "native": 14.8,
+      "root": 0.3,
+      "harness": 14.3,
+      "host_workstation": 68.0,
+      "host_g1-222": 20.9,
+      "total_percent_of_one_cpu": 179.0,
+      "cpus_in_cpuset": 16,
+      "loadavg_host": [
+        31.59423828125,
+        23.419921875,
+        19.392578125
+      ]
+    },
+    "physics_after_release": {
+      "max_scheduler_lateness_s": 0.09522774070501328,
+      "p99_scheduler_lateness_s": 0.013969503715634246,
+      "missed_step_deadlines": 557,
+      "automatic_resets": 0
+    }
+  },
+  "failed_cases": []
+}
