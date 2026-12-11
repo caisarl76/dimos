@@ -590,6 +590,7 @@ class Fleet:
         self.mcp = McpAdapter(MCP_URL, timeout=30)
         self.first_session = True
         self.recorders: list[subprocess.Popen[Any]] = []
+        self.dumped = False
 
     # ---- recording -------------------------------------------------------------------
     def case(self, name: str, passed: bool, **evidence: Any) -> bool:
@@ -636,6 +637,8 @@ class Fleet:
                     )
                 except Exception as exc:  # a frozen or gone fragment: record and go on
                     row["error"] = f"{type(exc).__name__}: {exc}"
+                    if not self.sim.stopped:
+                        self.stall_dump(f"r{self.id} status RPC: {row['error']}")
                 self.samples.append(row)
                 log.write(json.dumps(row, default=str) + "\n")
                 log.flush()
@@ -762,6 +765,7 @@ class Fleet:
         self.tele_value = None
 
     def begin(self, name: str) -> None:
+        self.mark(f"r{self.id} begin {name}")
         self.execution.begin_navigation()
         self.wait(lambda: self.nav()["phase"] == "active", 1.5, name + " begin")
 
@@ -1126,6 +1130,77 @@ class Fleet:
             for fleet in self.group:
                 fleet.hosts = None
         default_session_pool.close_all()
+
+    # ---- diagnosis -------------------------------------------------------------------
+    def mark(self, name: str) -> None:
+        """A harness step with its time, to line up with load.jsonl and the logs."""
+        with (self.out / "marks.jsonl").open("a") as log:
+            log.write(
+                json.dumps({"mark": name, "monotonic": time.monotonic(), "wall": time.time()})
+                + "\n"
+            )
+
+    def stall_dump(self, reason: str) -> None:
+        """Once per run, on the first failed status RPC: py-spy stacks of the root and of every
+        Python process under the Hosts, in the background (diagnosis only)."""
+        lead = self.group[0]
+        spy = Path(sys.executable).with_name("py-spy")
+        if lead.dumped or lead.hosts is None or lead.root is None or not spy.exists():
+            return
+        lead.dumped = True
+        hosts, root = lead.hosts, lead.root
+
+        def dump() -> None:
+            procs = [psutil.Process(root.pid)]
+            for name, process in hosts.processes.items():
+                procs += [psutil.Process(process.pid), *hosts.descendants(name)]
+            with (self.out / "stall-dump.txt").open("w") as log:
+                log.write(f"{reason}\nmonotonic {time.monotonic()} wall {time.time()}\n")
+                for proc in procs:
+                    try:
+                        if "python" not in proc.name() and "dimos" not in proc.name():
+                            continue
+                        result = subprocess.run(
+                            [str(spy), "dump", "--pid", str(proc.pid)],
+                            capture_output=True,
+                            text=True,
+                            timeout=20,
+                        )
+                        log.write(
+                            f"== {proc.pid} {proc.cmdline()[-3:]}\n{result.stdout}{result.stderr}\n"
+                        )
+                    except (psutil.Error, subprocess.TimeoutExpired) as exc:
+                        log.write(f"== {proc.pid}: {exc!r}\n")
+                    log.flush()
+
+        threading.Thread(target=dump, daemon=True).start()
+
+    def sample_load(self) -> None:
+        """Every second until the run ends: CPU per group, and the busiest processes under the
+        workstation Host (with their modules from the pid files)."""
+        groups = self.cpu_groups()
+        assert self.hosts is not None
+        hosts, stop = self.hosts, self.session_stop
+        pids = self.out / f"pids-{self.session}"
+        with (self.out / "load.jsonl").open("a") as log:
+            while not stop.wait(1.0):
+                row: dict[str, Any] = {"monotonic": time.monotonic(), **self.cpu_read(groups)}
+                modules: dict[int, list[str]] = {}
+                for path in pids.iterdir():
+                    pid, _, module = path.name.partition("-")
+                    modules.setdefault(int(pid), []).append(module)
+                top = []
+                for proc in hosts.descendants("workstation"):
+                    try:
+                        top.append((proc.cpu_percent(None), proc.pid, proc.name()))
+                    except psutil.Error:
+                        continue
+                row["workstation_top"] = [
+                    [round(c, 1), pid, name, modules.get(pid, [])]
+                    for c, pid, name in sorted(top, reverse=True)[:8]
+                ]
+                log.write(json.dumps(row) + "\n")
+                log.flush()
 
     # ---- load ------------------------------------------------------------------------
     def cpu_groups(self) -> dict[str, list[psutil.Process]]:
@@ -1762,6 +1837,7 @@ class Fleet:
         flag.parent.mkdir(exist_ok=True)
         flag.touch()
         t_block = time.monotonic()
+        self.mark("tf block")
         self.pump(1.5)  # over the 0.35 s base_tf budget
         edges = {f.id: f.tf_edges for f in self.group}
         t_from = time.monotonic()
@@ -1773,6 +1849,7 @@ class Fleet:
         }
         flag.unlink()
         t_restore = time.monotonic()
+        self.mark("tf restore")
 
         def restored() -> bool:
             rows = blocked.readiness_rows(t_restore, math.inf)
@@ -1989,17 +2066,23 @@ class Fleet:
             fleet.sim.start(self)
         self.start_recorders()
         self.start_session("a")
+        threading.Thread(target=self.sample_load, daemon=True).start()
         for fleet in self.group:
             fleet.await_ready()
         for fleet in self.group:
             fleet.check_affinity()
         for fleet in self.group:
             fleet.robot_run()["truth_setup"] = fleet.truth_setup()
-        self.case_dds_isolation()
-        self.case_tf_isolation()
-        self.case_two_goals()
-        self.case_stop_one()
-        self.case_sim_one_down()
+        for case in (
+            self.case_dds_isolation,
+            self.case_tf_isolation,
+            self.case_two_goals,
+            self.case_stop_one,
+            self.case_sim_one_down,
+        ):
+            self.mark(case.__name__)
+            case()
+        self.mark("end")
         self.end_session()
         failed = [c["name"] for c in self.results["cases"] if not c["pass"]]
         self.results["status"] = "failed" if failed else "passed"
