@@ -623,6 +623,7 @@ class Fleet:
         self.first_session = True
         self.recorders: list[subprocess.Popen[Any]] = []
         self.dumped = False
+        self.costmap_ts = 0.0  # newest global_costmap stamp seen in this robot's namespace
 
     # ---- recording -------------------------------------------------------------------
     def case(self, name: str, passed: bool, **evidence: Any) -> bool:
@@ -941,6 +942,7 @@ class Fleet:
         """This robot's harness links into the run: execution RPC, topics, observer, teleop."""
         self.session = tag
         self.session_stop = threading.Event()
+        self.costmap_ts = 0.0  # a new run's stamps may start lower
         name = run_module_rpc_name(
             self.run_id, ids[f"g1-{self.id}"], f"{self.ns}/sonicexecutionmodule"
         )
@@ -1031,6 +1033,11 @@ class Fleet:
             self.undo.append(
                 topic(name, kind).subscribe(lambda msg, name=name: self.latest.update({name: msg}))
             )
+
+        def costmap(msg: OccupancyGrid) -> None:
+            self.costmap_ts = max(self.costmap_ts, msg.ts)
+
+        self.undo.append(topic("global_costmap", OccupancyGrid).subscribe(costmap))
         self.publish = {
             "tele": topic("tele_cmd_vel", Twist),
             "lio": topic("lio_odometry", Odometry),
@@ -1069,11 +1076,14 @@ class Fleet:
 
     def publish_synthetic(self) -> None:
         """Stand-in for the paused CostMapper: free around the robot plus the case's boxes,
-        stamped with the latest real map stamp (the two-host stand-in)."""
+        stamped with the latest real map stamp (the two-host stand-in). Never below the newest
+        costmap already seen: a real CostMapper costmap from just before its pause can carry a
+        newer stamp than the map the harness has, and the peer latches a stamp rollback
+        (source_stamp_rollback:global_costmap, diagnostic runs ev-01 and tf-04)."""
         stop = self.session_stop
         while not stop.wait(0.2):
             cloud, odom = self.latest.get("global_map"), self.latest.get("odometry")
-            if not self.synthetic or cloud is None or odom is None:
+            if not self.synthetic or cloud is None or odom is None or cloud.ts < self.costmap_ts:
                 continue
             grid = synthetic_grid(odom.position.x, odom.position.y, list(self.obstacles), cloud.ts)
             grid.frame_id = f"{self.ns}/odom"
