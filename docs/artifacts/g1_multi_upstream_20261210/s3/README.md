@@ -20,3 +20,25 @@ Files per run: `results.json` (cases with evidence, CPU load), `manifest.json`, 
 (the run's hosts file), `runner.log`, `root-{a,b}.log` (root `dimos run` of each Host set),
 `host-{a,b}-<host>.jsonl` (each Host's own structured log: the (f) times). The full run folders
 (physics, references, inputs, execution samples) stay in `~/g1-fleet-evidence/s3/`.
+
+Idle after each stop, run 02: verified after the run by the task review from the raw files in
+`h100-s3-fleet-02/raw/` (`references.jsonl`: time and planner mode of each packet at the
+reference port; `execution-*.jsonl`: the pc2 status samples). From the event to the next operator
+begin (or to the end of the run's Host set), planner packets per stop:
+
+| Stop | Mode 1 (last after the event) | Mode 0 (last) | Any planner packet from +2.0 s on |
+|---|---|---|---|
+| (g) drop | 47 (0.98 s) | 0 | 0, up to 4.4 s |
+| (e) SIGSTOP | 43 (0.90 s) | 0 | 0, up to 5.0 s |
+| (c) root SIGKILL | 45 (0.95 s) | 0 | 0, up to 35.2 s |
+| (d) root + workstation Host | 9 (0.18 s) | 34 (0.89 s) | 0, up to 4.1 s |
+
+The run-02 harness only counted mode-1 packets. From S4 on, the harness logs every planner field
+and the `end` command. Each stop case then requires idle from the limit to the next begin: no
+planner packet, or only IDLE packets (mode 0, zero movement and speed) holding one heading
+(facing within 0.02 rad). A turn in place, which is mode 0 with a moving facing, fails.
+
+Robot IPs: give the root `ROBOT_IPS=` in its own environment only. A `--robot-ips` flag on the
+root command line is pinned into every hosted fragment. The fragments' zenoh sessions then also
+dial `<robot ip>:7447` (`zenohservice._default_connect_endpoints`), and a client-mode start fails
+("zenoh client mode needs a reachable router").
