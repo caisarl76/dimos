@@ -255,7 +255,7 @@ def test_tf_block_drops_only_the_flagged_namespace(tmp_path: Path) -> None:
 
 
 WALK_222 = ("g1_222__walk_to", {"forward_m": 1.0, "left_m": 0})
-WALK_224 = ("g1_224__walk_to", {"forward_m": 1, "left_m": 0.5})
+WALK_224 = ("g1_224__walk_to", {"forward_m": 0, "left_m": 0.5})
 
 
 def test_llm_choice_needs_exactly_the_two_calls() -> None:
@@ -265,7 +265,7 @@ def test_llm_choice_needs_exactly_the_two_calls() -> None:
     assert passes([("g1_222__walk_to", {"forward_m": 1.0000005, "left_m": 0}), WALK_224])
     assert not passes([("g1_222__walk_to", {"forward_m": 1.00001, "left_m": 0}), WALK_224])
     assert not passes([("g1_224__walk_to", {"left_m": 0.5}), WALK_222])  # forward_m has no default
-    assert not passes([WALK_222, ("g1_224__walk_to", {"forward_m": 1.0})])  # 224's left dropped
+    assert not passes([WALK_222, ("g1_224__walk_to", {"forward_m": 0.0})])  # 224's left dropped
     # Each robot's arguments on the other robot's tool.
     assert not passes([("g1_222__walk_to", WALK_224[1]), ("g1_224__walk_to", WALK_222[1])])
     assert not passes([WALK_222])
@@ -384,10 +384,10 @@ def test_s4_cases_act_on_the_right_robot(monkeypatch: pytest.MonkeyPatch) -> Non
     two, stop, down = results["cases"]
     assert [c["pass"] for c in results["cases"]] == [True, True, True]
     walks = [e for e in log if e[0] == "walk"]
-    assert walks[:2] == [("walk", "222", 1.0, 0.0), ("walk", "224", 1.0, 0.5)]
+    assert walks[:2] == [("walk", "222", 1.0, 0.0), ("walk", "224", 0.0, 0.5)]
     assert two["evidence"]["robots"]["224"]["call"] == [
         "g1_224__walk_to",
-        {"forward_m": 1.0, "left_m": 0.5},
+        {"forward_m": 0.0, "left_m": 0.5},
     ]
     # (c): the stop goes to 222's own tool; 222 is judged stopped, 224 kept walking.
     assert [e for e in log if e[:3] == ("tool", "222", "stop_walking")]
@@ -398,6 +398,16 @@ def test_s4_cases_act_on_the_right_robot(monkeypatch: pytest.MonkeyPatch) -> Non
     assert [e for e in log if e[0] == "sim_stop"] == [("sim_stop", "224")]
     assert down["evidence"]["kept_walking"] == {"222": {"robot": "222", "pass": True}}
     assert down["evidence"]["stopped"] == {"224": {"robot": "224", "pass": True}}
+
+    # The extra diagonal case: 224 gets (1.0, 0.5); reported apart, never in the verdict cases.
+    lead.case_two_goals_diagonal()
+    assert len(results["cases"]) == 3
+    (extra,) = results["extra_cases"]
+    assert extra["name"] == "two_goals_diagonal" and extra["pass"]
+    assert [e for e in log if e[0] == "walk"][-2:] == [
+        ("walk", "222", 1.0, 0.0),
+        ("walk", "224", 1.0, 0.5),
+    ]
 
 
 def test_s4_not_both_walking_is_a_failing_case_not_an_abort(
@@ -485,20 +495,30 @@ def test_costmap_switch_drops_only_the_flagged_namespace(
 
     site.block_costmap(SimpleNamespace(CostMapper=CostMapper), tmp_path)
     a, b = CostMapper(namespace="g1_222"), CostMapper(namespace="g1_224")
+    one, two = SimpleNamespace(ts=1.0), SimpleNamespace(ts=2.0)
     (tmp_path / "g1_222").touch()
     for mapper in (a, b):
-        mapper.global_costmap.publish(1)
-    assert (a.global_costmap.sent, b.global_costmap.sent) == ([], [1])
+        mapper.global_costmap.publish(one)
+    assert (a.global_costmap.sent, b.global_costmap.sent) == ([], [one])
+    # The dropped output is counted: the worker keeps consuming its input.
+    dropped = json.loads((tmp_path / "g1_222.dropped").read_text())
+    assert dropped["dropped"] == 1 and dropped["stamp"] == 1.0
     (tmp_path / "g1_222").unlink()
-    a.global_costmap.publish(2)
-    assert a.global_costmap.sent == [2]
+    a.global_costmap.publish(two)
+    assert a.global_costmap.sent == [two]
 
 
 def test_truth_stand_in_pauses_no_zenoh_session() -> None:
-    """Only the root latch (S3 (e)) and the S3 (h) two-host path (its own private router) may
-    SIGSTOP; the fleet truth stand-in must not (S4 Finding 2)."""
+    """Only the root latch (S3 (e)), the S3 (h) two-host path (its own private router) and the
+    fault-injection diagnostic may SIGSTOP; the fleet truth stand-in must not (S4 Finding 2)."""
     source = (HERE / "demo_navigation_fleet.py").read_text()
     calls = [line.strip() for line in source.splitlines() if "signal.SIGSTOP)" in line]
-    assert calls == ["os.kill(self.root.pid, signal.SIGSTOP)", "os.kill(pid, signal.SIGSTOP)"]
+    assert calls == [
+        "os.kill(self.root.pid, signal.SIGSTOP)",
+        "os.kill(pid, signal.SIGSTOP)",
+        "os.kill(cost[0], signal.SIGSTOP)",
+    ]
+    fault = source[source.index("def run_diag_fault") : source.index("def run(self)")]
+    assert "os.kill(cost[0], signal.SIGSTOP)" in fault
     truth = source[source.index("def truth_setup") : source.index("def resume_paused")]
     assert "SIGSTOP)" not in truth and "signal.SIGTERM" in truth

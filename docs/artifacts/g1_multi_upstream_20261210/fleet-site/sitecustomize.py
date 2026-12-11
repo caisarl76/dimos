@@ -33,9 +33,11 @@ hooks come in here instead:
 
 import importlib.machinery
 import importlib.util
+import json
 import os
 from pathlib import Path
 import sys
+import time
 
 _TWO_HOST = Path(__file__).resolve().parents[2] / "g1_navigation_sonic_20261013"
 _WORKER = "dimos.core.coordination.python_worker"
@@ -106,10 +108,22 @@ def block_costmap(module, folder):  # type: ignore[no-untyped-def]
         init(self, **kwargs)
         out = self.global_costmap
         publish, flag = out.publish, Path(folder) / self.namespace
+        record = Path(folder) / f"{self.namespace}.dropped"
+        dropped = [0]
 
         def maybe_publish(message):  # type: ignore[no-untyped-def]
             if not flag.exists():
                 publish(message)
+                return
+            # Evidence that the worker keeps consuming: count, time and stamp of each drop.
+            dropped[0] += 1
+            partial = record.with_suffix(".tmp")
+            partial.write_text(
+                json.dumps(
+                    {"dropped": dropped[0], "monotonic": time.monotonic(), "stamp": message.ts}
+                )
+            )
+            os.replace(partial, record)
 
         out.publish = maybe_publish
 

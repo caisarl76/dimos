@@ -112,11 +112,12 @@ PLANNER = struct.Struct("<i8f")  # mode, movement xyz, facing xyz, speed, height
 COMMAND = struct.Struct("<BBBi")  # start, stop, planner, navigation_control (1 rearm, 2 end)
 IDLE_FACING_RAD = 0.02  # a held heading; a turn in place is mode 0 with a moving facing
 S4_ROBOTS = ["222", "224"]
-# S4 (b): each robot's own scripted goal (forward_m, left_m), as the LLM check's prompt.
-# 224's goal is about 27 deg off its heading (user, 2026-12-11): a 90 deg goal makes the
-# local planner turn in place at 0.8 rad/s, above the commissioned 0.2 rad/s, so the
-# execution module rejects it (a single-robot limit, tracked separately).
-TWO_GOALS = {"222": (1.0, 0.0), "224": (1.0, 0.5)}
+# S4 (b): each robot's own scripted goal (forward_m, left_m), as the success scene and the LLM
+# check's prompt. 224's 90 deg goal needs the Task 11b planner fix (e38fc8b18b): before it the
+# local planner turned in place at 0.8 rad/s, which the execution module rejects.
+TWO_GOALS = {"222": (1.0, 0.0), "224": (0.0, 0.5)}
+# Extra diagnostic case, not part of the S4 verdict: 224's goal about 27 deg off its heading.
+DIAGONAL_GOALS = {"222": (1.0, 0.0), "224": (1.0, 0.5)}
 TWO_GOALS_LIMIT_S = 40.0  # the agent_session arrival limit
 # S4 (c)(d): the other robot keeps walking across the event: mode-1 packets at its reference
 # port with no gap over WALKING_GAP_S (planner packets come at 50 Hz), and its pelvis moves.
@@ -1914,6 +1915,7 @@ class Fleet:
             restored_s: float | None = self.wait(restored, 6.0, name + " restore")
         except TimeoutError:
             restored_s = None
+        series_end = time.monotonic() + 2.0
         try:  # before (b): the harness's own link view of 224 ready again
             link_s: float | None = self.wait(blocked.link_ready, 6.0, name + " link ready")
         except TimeoutError:
@@ -1949,7 +1951,34 @@ class Fleet:
             },
             restored_after_s=restored_s,
             link_ready_after_restore_s=link_s,
+            # 224's own base_tf entry, [after_block_s, age_s, valid, ready, fault], from 1 s
+            # before the block to 2 s after the restore.
+            base_tf_224_entry=[
+                [
+                    round(r["monotonic"] - t_block, 3),
+                    r["inputs"]["base_tf"][0],
+                    r["inputs"]["base_tf"][2],
+                    r["ready"],
+                    r["fault"],
+                ]
+                for r in blocked.readiness_rows(t_block - 1.0, max(series_end, time.monotonic()))
+                if "base_tf" in r["inputs"]
+            ],
+            restore_after_block_s=t_restore - t_block,
+            costmap_switch=self.costmap_switch_counts(),
         )
+
+    def costmap_switch_counts(self) -> dict[str, Any]:
+        """Per robot: the CostMapper outputs the sim-only switch dropped so far and when the
+        last one came (its worker keeps consuming the map while its output is replaced)."""
+        counts = {}
+        for fleet in self.group:
+            path = self.out / "costmap-block" / f"{fleet.ns}.dropped"
+            try:
+                counts[fleet.id] = json.loads(path.read_text())
+            except (OSError, ValueError):
+                counts[fleet.id] = None
+        return counts
 
     def stop_check(self, event: float) -> dict[str, Any]:
         """A stopped robot: walking just before the event, last walk command within the limit,
@@ -2008,13 +2037,17 @@ class Fleet:
             )
             return None
 
-    def case_two_goals(self) -> None:
-        """S4 (b): scripted g1_222__walk_to(1.0, 0) and g1_224__walk_to(1.0, 0.5); both arrive."""
-        name, mark = "two_goals", time.monotonic()
+    def case_two_goals(
+        self, name: str = "two_goals", plan: dict[str, tuple[float, float]] = TWO_GOALS
+    ) -> None:
+        """S4 (b): scripted g1_222__walk_to(1.0, 0) and g1_224__walk_to(0, 0.5); both arrive.
+        With ``name="two_goals_diagonal"`` and DIAGONAL_GOALS: the extra diagnostic case,
+        recorded under results["extra_cases"], not in the verdict."""
+        mark = time.monotonic()
         for fleet in self.group:
             fleet.begin(name)
         groups = self.cpu_groups()
-        goals = {f.id: f.walk(*TWO_GOALS[f.id]) for f in self.group}
+        goals = {f.id: f.walk(*plan[f.id]) for f in self.group}
         started, reached = time.monotonic(), dict.fromkeys(goals)
         while None in reached.values() and time.monotonic() - started < TWO_GOALS_LIMIT_S:
             self.pump(0.1)
@@ -2025,7 +2058,7 @@ class Fleet:
                     and math.dist(f.proof.latest["pelvis"][:2], target) < GOAL_TOLERANCE_M
                 ):
                     reached[f.id] = time.monotonic() - started
-        self.results["load"]["walking_two_goals"] = self.cpu_read(groups)
+        self.results["load"][f"walking_{name}"] = self.cpu_read(groups)
         robots = {}
         for f in self.group:
             reply, target, _ = goals[f.id]
@@ -2035,7 +2068,7 @@ class Fleet:
             robots[f.id] = {
                 "call": [
                     f"{f.ns}__walk_to",
-                    dict(zip(("forward_m", "left_m"), TWO_GOALS[f.id], strict=True)),
+                    dict(zip(("forward_m", "left_m"), plan[f.id], strict=True)),
                 ],
                 "reply": reply,
                 "reached_s": reached[f.id],
@@ -2044,19 +2077,26 @@ class Fleet:
                 "latched": f.latched_since(mark),
                 **settled,
             }
-        self.case(
-            name,
-            all(
-                "Walking" in r["reply"]
-                and r["reached_s"] is not None
-                and r["settled"]
-                and not r["latched"]
-                for r in robots.values()
-            ),
-            robots=robots,
-            limit_s=TWO_GOALS_LIMIT_S,
-            tolerance_m=GOAL_TOLERANCE_M,
+        passed = all(
+            "Walking" in r["reply"]
+            and r["reached_s"] is not None
+            and r["settled"]
+            and not r["latched"]
+            for r in robots.values()
         )
+        evidence = {"robots": robots, "limit_s": TWO_GOALS_LIMIT_S, "tolerance_m": GOAL_TOLERANCE_M}
+        if plan is TWO_GOALS:
+            self.case(name, passed, **evidence)
+        else:  # extra diagnostic case: reported, not part of the verdict
+            row = {"name": name, "pass": passed, "evidence": evidence}
+            self.results.setdefault("extra_cases", []).append(row)
+            print(
+                f"EXTRA {name}: {'PASS' if passed else 'FAIL'} {json.dumps(evidence, default=str)}"
+            )
+
+    def case_two_goals_diagonal(self) -> None:
+        """Extra diagnostic (not in the verdict): 224's goal (1.0, 0.5), about 27 deg off."""
+        self.case_two_goals("two_goals_diagonal", DIAGONAL_GOALS)
 
     def case_stop_one(self) -> None:
         """S4 (c): g1_222__stop_walking stops 222 (idle); 224 keeps walking."""
@@ -2132,6 +2172,7 @@ class Fleet:
             self.case_dds_isolation,
             self.case_tf_isolation,
             self.case_two_goals,
+            self.case_two_goals_diagonal,
             self.case_stop_one,
             self.case_sim_one_down,
         ):
@@ -2513,6 +2554,125 @@ class Fleet:
         self.results["status"] = "diagnostic"
         self.end_session()
 
+    def run_diag_fault(self) -> None:
+        """Diagnostic only (fault injection, after the S4 verdict; zenoh config unchanged):
+        both robots walk 3 m; 224's CostMapper worker, a live zenoh session on the shared
+        workstation router, is SIGSTOPped for 30 s, then SIGCONTed. Measured for 222: root
+        heartbeats as its stand-in Host's router delivers them (a second harness session on
+        that router) and as the harness sees them, its pc2's fault, walk packets and the first
+        idle at its reference port, inputs, and the router's TCP queues (ss)."""
+        self.dumped = True
+        for fleet in self.group:
+            threading.Thread(target=fleet.read_refs, daemon=True).start()
+        for fleet in self.group:
+            fleet.sim.start(self)
+        self.start_session("a")
+        threading.Thread(target=self.sample_load, daemon=True).start()
+        for fleet in self.group:
+            fleet.await_ready()
+        for fleet in self.group:
+            fleet.check_affinity()
+        for fleet in self.group:
+            fleet.robot_run()["truth_setup"] = fleet.truth_setup()
+        assert self.hosts is not None
+        walker, frozen = self.group
+        pc2_beats: list[float] = []
+        pc2_view = global_config.model_copy(
+            update={"zenoh_connect": f"tcp/127.0.0.1:{self.hosts.ports['g1-' + walker.id]}"}
+        )
+        self.undo.append(
+            subscribe_root_heartbeat(
+                self.run_id, pc2_view, lambda seq: pc2_beats.append(time.monotonic())
+            )
+        )
+        ss_stop = threading.Event()
+        threading.Thread(
+            target=self.ss_loop, args=(self.out / "ss.jsonl", ss_stop), daemon=True
+        ).start()
+        pids = self.out / f"pids-{self.session}"
+        cost = [
+            int(f.name.partition("-")[0])
+            for f in pids.iterdir()
+            if f.name.endswith(f"-CostMapper-{frozen.ns}")
+        ]
+        assert len(cost) == 1, cost
+        self.pump(3.0)
+        for fleet in self.group:
+            fleet.begin("fault")
+        walks = {f.id: f.walk(3.0) for f in self.group}
+        self.wait(
+            lambda: all(f.walked(walks[f.id][2]) >= 0.3 and f.moving() for f in self.group),
+            20.0,
+            "fault both walking",
+        )
+        t_stop = time.monotonic()
+        self.mark(f"SIGSTOP {frozen.ns} CostMapper {cost[0]}")
+        os.kill(cost[0], signal.SIGSTOP)
+        try:
+            self.pump(30.0)
+        finally:
+            os.kill(cost[0], signal.SIGCONT)
+        t_cont = time.monotonic()
+        self.mark("SIGCONT")
+        self.pump(6.0)
+        ss_stop.set()
+        start, end = t_stop - 2.0, t_cont + 6.0
+
+        def gaps(times: list[float]) -> dict[str, Any]:
+            inside = [t for t in times if start <= t <= end]
+            pairs = list(itertools.pairwise([start, *inside, end]))
+            worst = max(pairs, key=lambda ab: ab[1] - ab[0])
+            return {
+                "received": len(inside),
+                "max_gap_s": worst[1] - worst[0],
+                "max_gap_from_stop_s": worst[0] - t_stop,
+                "gaps_over_0_5s": [
+                    [round(a - t_stop, 3), round(b - a, 3)] for a, b in pairs if b - a > 0.5
+                ],
+            }
+
+        walk_times = walker.walks(start, end)
+        last_walk = max(walk_times, default=None)
+        idle_after = [
+            r["monotonic"]
+            for r in list(walker.refs)
+            if last_walk is not None
+            and r["monotonic"] > last_walk
+            and (r.get("action") == "end" or (r["topic"] == "planner" and r["mode"] == 0))
+        ]
+        per_second = [
+            len(walker.walks(t_stop + k, t_stop + k + 1.0)) for k in range(-2, int(end - t_stop))
+        ]
+        t_fault, fault = walker.first_fault_since(t_stop)
+        result = {
+            "frozen": f"{frozen.ns} CostMapper worker pid {cost[0]}",
+            "sigstop_s": t_cont - t_stop,
+            "walker": walker.id,
+            "walker_reply": walks[walker.id][0],
+            "heartbeats_at_walker_host_router": gaps(pc2_beats),
+            "heartbeats_at_harness": gaps([t for t, _ in self.beats]),
+            "walker_pc2_fault": fault,
+            "walker_pc2_fault_after_stop_s": None if t_fault is None else t_fault - t_stop,
+            "walker_last_walk_packet_after_stop_s": None
+            if last_walk is None
+            else last_walk - t_stop,
+            "walker_first_idle_after_last_walk_s": None
+            if not idle_after
+            else idle_after[0] - t_stop,
+            "walker_walk_packets_per_second_from_minus_2s": per_second,
+            "walker_inputs": stall_summary(list(walker.samples), list(walker.inputs), start, end),
+            "walker_walked_m": walker.walked(walks[walker.id][2]),
+        }
+        print(f"FAULT {json.dumps(result, default=str)}")
+        self.results["diagnostic_fault"] = result
+        self.results["status"] = "diagnostic"
+        for fleet in self.group:
+            try:
+                fleet.recover("fault")
+            except Exception as exc:  # a faulted robot may not settle; the record is written
+                print(f"recover {fleet.id}: {type(exc).__name__}: {exc}")
+        self.end_session()
+
     # ---- the session -----------------------------------------------------------------
     def run(self) -> None:
         threading.Thread(target=self.read_refs, daemon=True).start()
@@ -2590,6 +2750,11 @@ def main() -> None:
         help="S4 robots only: which part of case (0) sets off the stall (diagnostic)",
     )
     parser.add_argument(
+        "--diagnose-fault",
+        action="store_true",
+        help="S4 robots only: SIGSTOP 224's CostMapper worker while both walk (diagnostic)",
+    )
+    parser.add_argument(
         "--diagnose-events",
         action="store_true",
         help="S4 robots only: one event at a time with stall summaries (diagnostic)",
@@ -2637,7 +2802,10 @@ def main() -> None:
         "robots": robots,
         "stage": (
             "S4 diagnostic (not a verdict)"
-            if args.diagnose_tf or args.diagnose_events or args.diagnose_trigger
+            if args.diagnose_tf
+            or args.diagnose_events
+            or args.diagnose_trigger
+            or args.diagnose_fault
             else "S4"
         )
         if robots == S4_ROBOTS
@@ -2675,7 +2843,9 @@ def main() -> None:
     results = lead.results
     try:
         if robots == S4_ROBOTS:
-            if args.diagnose_trigger:
+            if args.diagnose_fault:
+                lead.run_diag_fault()
+            elif args.diagnose_trigger:
                 lead.run_diag_trigger(args.diagnose_trigger)
             elif args.diagnose_events:
                 lead.run_diag_events()

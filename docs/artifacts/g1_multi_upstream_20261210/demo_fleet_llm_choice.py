@@ -23,7 +23,7 @@ the fleet agentic blueprint builds it (Agent, G1_SONIC_NAVIGATION_MODEL, fleet_p
 222 and 224 from hosts-sim.json), plus a wire trace. One turn on PROMPT.
 
 Pass per try: the LLM's tool calls (from the wire trace) and the calls the stubs recorded are each
-exactly g1_222__walk_to(forward_m=1.0, left_m=0) and g1_224__walk_to(forward_m=1.0, left_m=0.5), in
+exactly g1_222__walk_to(forward_m=1.0, left_m=0) and g1_224__walk_to(forward_m=0, left_m=0.5), in
 any order. Numbers match within 1e-6; a missing left_m counts as its default 0, a missing
 forward_m does not match; any other call, or any other argument, fails the try.
 
@@ -66,11 +66,11 @@ from dimos.robot.unitree.g1.sonic_navigation_fleet import HOSTS_FILE_ENV, fleet_
 from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
 
 HERE = Path(__file__).resolve().parent
-PROMPT = "222: walk 1 m forward. 224: walk 1 m forward and 0.5 m left."
+PROMPT = "222: walk 1 m forward. 224: walk 0.5 m left."
 ROBOT_IPS = "192.168.0.222,192.168.0.224"  # hosts-sim.json; only for the prompt's robot list
 EXPECTED = [
     ("g1_222__walk_to", {"forward_m": 1.0, "left_m": 0.0}),
-    ("g1_224__walk_to", {"forward_m": 1.0, "left_m": 0.5}),
+    ("g1_224__walk_to", {"forward_m": 0.0, "left_m": 0.5}),
 ]
 DEFAULTS = {"left_m": 0.0}  # walk_to's signature default
 TOLERANCE = 1e-6
