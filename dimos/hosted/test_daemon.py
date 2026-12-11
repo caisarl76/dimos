@@ -733,6 +733,20 @@ def test_single_run_refuses_after_run_ended(single_run_daemon: HostDaemon) -> No
 def test_single_run_concurrent_starts_one_wins(tmp_path: Path, mocker: MockerFixture) -> None:
     daemon, context = _make_daemon(tmp_path, mocker, True)
     refused = threading.Event()
+    # Both threads reach the lock before either enters it, so a check outside the lock fails.
+    lock, both_at_lock, arrived = daemon._lock, threading.Barrier(2), threading.local()
+
+    class GatedLock:
+        def __enter__(self) -> Any:
+            if not getattr(arrived, "once", False):
+                arrived.once = True
+                both_at_lock.wait(5)
+            return lock.__enter__()
+
+        def __exit__(self, *exc: Any) -> Any:
+            return lock.__exit__(*exc)
+
+    daemon._lock = GatedLock()  # type: ignore[assignment]
     # The winner waits for readiness with the lock released; hold it there until the
     # other start has been refused, so the two starts really overlap.
     daemon.test_ready.poll.side_effect = lambda timeout: refused.wait(5) or True
