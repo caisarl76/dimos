@@ -34,6 +34,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.robot.unitree.g1.sonic_navigation_frames import namespaced_frame
 from dimos.spec.utils import Spec
 
 # Bounds for one agent goal: about what an operator watches at once.
@@ -109,7 +110,7 @@ class SonicNavigationSkills(Module):
                 "The operator must begin one first."
             )
         goal = PoseStamped(
-            frame_id="base_link",
+            frame_id=namespaced_frame(self, "base_link"),
             position=Vector3(forward_m, left_m, 0.0),
             orientation=Quaternion.from_euler(Vector3(0.0, 0.0, math.atan2(left_m, forward_m))),
         )

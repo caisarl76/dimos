@@ -843,3 +843,24 @@ def test_relay_gives_up_on_a_peer_that_stays_busy(relays, mocker):
     assert relay.set_navigation_goal("request-1", goal) is False
     assert 2 <= control.call_count <= 12
     assert "control_busy" in refusal_reasons(logger)[-1]
+
+
+def test_peer_namespace_readiness_uses_only_own_namespaced_tf(clock, mocker):
+    peer = SonicNavigationPeerModule(
+        instance_name="g1_222/sonicnavigationpeermodule",
+        link_bind="tcp://127.0.0.1:*",
+        extrinsic_valid=True,
+        clock_domains={n: "sensor" for n in INPUT_BUDGETS},
+    )
+
+    def tf(frame: str, child: str) -> TFMessage:
+        return TFMessage(Transform(frame_id=frame, child_frame_id=child, ts=100.0))
+
+    try:
+        for frames in [("odom", "base_link"), ("g1_224/odom", "g1_224/base_link")]:
+            peer.observe_tf(tf(*frames))
+            assert "base_tf" not in peer._monitor._sources
+        peer.observe_tf(tf("g1_222/odom", "g1_222/base_link"))
+        assert "base_tf" in peer._monitor._sources
+    finally:
+        peer.stop()

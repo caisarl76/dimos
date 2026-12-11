@@ -44,6 +44,7 @@ from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.module_spec import ReplanningAStarPlannerSpec
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
+from dimos.robot.unitree.g1.sonic_navigation_frames import namespaced_frame
 from dimos.robot.unitree.g1.sonic_navigation_link import (
     MAX_FRAME_BYTES,
     NavigationPollReply,
@@ -240,10 +241,10 @@ class SonicNavigationPeerModule(Module):
             )
 
     def observe_tf(self, msg: TFMessage) -> None:
+        odom_frame = namespaced_frame(self, self.config.odom_frame)
+        base_frame = namespaced_frame(self, self.config.base_frame)
         matching = [
-            t
-            for t in msg.transforms
-            if t.frame_id == self.config.odom_frame and t.child_frame_id == self.config.base_frame
+            t for t in msg.transforms if t.frame_id == odom_frame and t.child_frame_id == base_frame
         ]
         # Unrelated static/waist messages cannot invalidate or refresh a base edge.
         if not matching:
@@ -264,8 +265,8 @@ class SonicNavigationPeerModule(Module):
         p, q = msg.position, msg.orientation
         values = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
         valid = (
-            msg.frame_id == self.config.odom_frame
-            and msg.child_frame_id == self.config.base_frame
+            msg.frame_id == namespaced_frame(self, self.config.odom_frame)
+            and msg.child_frame_id == namespaced_frame(self, self.config.base_frame)
             and all(math.isfinite(v) for v in values)
             and abs(math.hypot(*values[3:]) - 1) < 1e-3
         )
@@ -349,8 +350,9 @@ class SonicNavigationPeerModule(Module):
             return "empty request id"
         if request_id in self._retired_requests:
             return "retired request"
-        if goal.frame_id != self.config.odom_frame:
-            return f"goal frame {goal.frame_id!r} is not {self.config.odom_frame!r}"
+        odom_frame = namespaced_frame(self, self.config.odom_frame)
+        if goal.frame_id != odom_frame:
+            return f"goal frame {goal.frame_id!r} is not {odom_frame!r}"
         snapshot = self._monitor.snapshot(now=monotonic())
         if not snapshot.ready:
             return f"not ready ({snapshot.fault})"
@@ -360,7 +362,7 @@ class SonicNavigationPeerModule(Module):
 
     def _in_odom(self, goal: PoseStamped) -> PoseStamped | None:
         """A base-relative goal (an agent's "2 m ahead") in odom from the latest pose."""
-        if goal.frame_id != self.config.base_frame:
+        if goal.frame_id != namespaced_frame(self, self.config.base_frame):
             return goal
         if not self._poses:
             return None
@@ -369,7 +371,7 @@ class SonicNavigationPeerModule(Module):
         dx, dy = goal.position.x, goal.position.y
         return PoseStamped(
             ts=goal.ts,
-            frame_id=self.config.odom_frame,
+            frame_id=namespaced_frame(self, self.config.odom_frame),
             position=Vector3(x + c * dx - s * dy, y + s * dx + c * dy, 0.0),
             orientation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw + goal.orientation.euler[2])),
         )
