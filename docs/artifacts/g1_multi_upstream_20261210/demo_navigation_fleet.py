@@ -444,17 +444,18 @@ class Fleet:
                 log.flush()
 
     def record_input(self, value: NavigationInput) -> None:
-        self.inputs.append(
-            {
-                "monotonic": time.monotonic(),
-                "session": self.session,
-                "ready": value.ready,
-                "fault": value.fault,
-                "vx": value.twist.linear.x,
-                "wz": value.twist.angular.z,
-                "source_sequence": value.source_sequence,
-            }
-        )
+        row = {
+            "monotonic": time.monotonic(),
+            "session": self.session,
+            "ready": value.ready,
+            "fault": value.fault,
+            "vx": value.twist.linear.x,
+            "wz": value.twist.angular.z,
+            "source_sequence": value.source_sequence,
+        }
+        self.inputs.append(row)
+        with (self.out / "inputs.jsonl").open("a") as log:
+            log.write(json.dumps(row) + "\n")
 
     # ---- waiting ---------------------------------------------------------------------
     def pump(self, seconds: float) -> None:
@@ -969,13 +970,28 @@ class Fleet:
         self.drop.unlink()
         last = max(self.walks(t_drop - 5.0), default=None)
         idle_s = None if last is None else last - t_drop
-        window = [r for r in self.inputs if t_drop <= r["monotonic"] <= (t_expiry or t_drop)]
-        before = [r for r in self.inputs if r["monotonic"] <= (t_expiry or t_drop)]
+        # A status row's time is taken before its RPC, so the pc2 declared expiry after the
+        # last row that still showed no fault (t_clear) and before the first that did.
+        t_clear = max(
+            (
+                r["monotonic"]
+                for r in list(self.samples)
+                if t_drop <= r["monotonic"] < (t_expiry or t_drop) and "error" not in r
+            ),
+            default=t_drop,
+        )
+        window = [r for r in self.inputs if t_drop <= r["monotonic"] <= t_clear]
+        around = [
+            {**r, "after_drop_s": r["monotonic"] - t_drop}
+            for r in self.inputs
+            if t_clear < r["monotonic"] <= (t_expiry or t_drop) + 0.1
+        ]
+        before = [r for r in self.inputs if r["monotonic"] <= t_clear]
         beats = [t for t, _ in self.beats if t_drop - 0.5 <= t <= (t_expiry or t_drop)]
         beat_gap = max(np.diff(beats), default=math.inf) if len(beats) > 1 else math.inf
         peer_valid = bool(window) and all(r["ready"] and r["fault"] is None for r in window)
         peer_walking = bool(before) and (before[-1]["vx"] != 0.0 or before[-1]["wz"] != 0.0)
-        walks_to_expiry = bool(self.walks((t_expiry or t_drop) - 0.3, t_expiry or t_drop))
+        walks_to_expiry = bool(self.walks(t_clear - 0.3, t_clear))
         settled = self.recover(name)
         resumed = self.walks(t_drop + STOP_LIMIT_S)
         self.case(
@@ -991,14 +1007,22 @@ class Fleet:
             reply=walk["reply"],
             pc2_fault=fault,
             expiry_after_drop_s=None if t_expiry is None else t_expiry - t_drop,
+            last_unfaulted_status_after_drop_s=t_clear - t_drop,
             last_walk_after_drop_s=idle_s,
             limit_s=STOP_LIMIT_S,
             peer_inputs_until_expiry=len(window),
             peer_ready_and_unfaulted_until_expiry=peer_valid,
+            peer_inputs_not_ready_until_expiry=[
+                {**r, "after_drop_s": r["monotonic"] - t_drop}
+                for r in window
+                if not (r["ready"] and r["fault"] is None)
+            ],
+            peer_inputs_around_expiry=around,
             peer_last_twist_before_expiry=None
             if not before
             else [before[-1]["vx"], before[-1]["wz"]],
             walk_commands_in_last_0_3s_before_expiry=walks_to_expiry,
+            root_heartbeats_drop_to_expiry=len(beats),
             root_heartbeat_max_gap_s=beat_gap,
             walk_commands_after_stop_until_next_begin=len(resumed),
             **settled,
@@ -1193,7 +1217,7 @@ class Fleet:
         router = two_host.open_router(ports["router_pc2"])
         single = self.out / "single"
         single.mkdir()
-        pc2 = peer = None
+        pc2 = peer = peer_log = None
         try:
             pc2 = two_host.build_pc2(single)
             self.execution = pc2.get_instance(SonicExecutionModule)
@@ -1204,70 +1228,70 @@ class Fleet:
             )
             self.undo.append(undo)
             threading.Thread(target=self.sample, daemon=True).start()
-            with (single / "peer.log").open("w") as peer_log:
-                peer = two_host.PeerHost(self.r, two_host.PEER_CLOCK_OFFSETS[0], peer_log)
-                threading.Thread(
-                    target=two_host.observe_peer,
-                    args=(single, self.session_stop, [name], self.peer_seen),
-                    daemon=True,
-                ).start()
-                peer.call("tele", vx=0.0, wz=0.0)
-                self.wait(lambda: self.execution.get_status()["subscriptions_ready"], 30.0, "subs")
-                ready_s = self.wait(self.relayed_ready, 90.0, "single-robot readiness")
-                pids = peer.call("pids")
-                lio = pids["natives"]["pointlio_native"]
-                cost = next(w["pid"] for w in pids["workers"] if "CostMapper" in w["modules"])
-                for pid in (lio, cost):
-                    os.kill(pid, signal.SIGSTOP)
-                    self.paused.append(pid)
-                peer.call("truth_lio", on=True)
-                peer.call("synthetic_obstacles", obstacles=[])
-                peer.call("synthetic_costmap")
-                self.settle(name + "_setup")
-                self.wait(self.link_ready, 30.0, "truth pose readiness")
-                mark = time.monotonic()
-                self.begin(name)
-                x, y, h = start = self.pelvis()
-                peer.call("synthetic_obstacles", obstacles=corridor(start))
-                self.pump(1.0)
-                target = (x + GOAL_M * math.cos(h), y + GOAL_M * math.sin(h))
-                peer.call("tele_stop")
-                accepted = self.execution.set_navigation_goal(
-                    self.nav()["request_id"],
-                    PoseStamped(
-                        position=Vector3(*target, 0.0),
-                        orientation=Quaternion.from_euler(Vector3(0.0, 0.0, h)),
-                        frame_id="odom",
-                    ),
-                )
-                started, reached = time.monotonic(), None
-                while accepted and time.monotonic() - started < GOAL_S:
-                    self.pump(0.1)
-                    if math.dist(self.proof.latest["pelvis"][:2], target) < GOAL_TOLERANCE_M:
-                        reached = time.monotonic() - started
-                        break
-                self.execution.end_navigation()
-                peer.call("tele", vx=0.0, wz=0.0)
-                self.wait(lambda: self.nav()["pose_ready"], 6.0, name + " cancel")
-                settled = self.settle(name)
-                latched = self.latched_since(mark)
-                self.case(
-                    name,
-                    config["require_root_heartbeat"] is False
-                    and accepted is True
-                    and reached is not None
-                    and settled["settled"]
-                    and not latched,
-                    require_root_heartbeat=config["require_root_heartbeat"],
-                    zenoh_domain="",
-                    ready_s=ready_s,
-                    accepted=accepted,
-                    reached_s=reached,
-                    limit_s=GOAL_S,
-                    tolerance_m=GOAL_TOLERANCE_M,
-                    latched=latched,
-                    **settled,
-                )
+            peer_log = (single / "peer.log").open("w")
+            peer = two_host.PeerHost(self.r, two_host.PEER_CLOCK_OFFSETS[0], peer_log)
+            threading.Thread(
+                target=two_host.observe_peer,
+                args=(single, self.session_stop, [name], self.peer_seen),
+                daemon=True,
+            ).start()
+            peer.call("tele", vx=0.0, wz=0.0)
+            self.wait(lambda: self.execution.get_status()["subscriptions_ready"], 30.0, "subs")
+            ready_s = self.wait(self.relayed_ready, 90.0, "single-robot readiness")
+            pids = peer.call("pids")
+            lio = pids["natives"]["pointlio_native"]
+            cost = next(w["pid"] for w in pids["workers"] if "CostMapper" in w["modules"])
+            for pid in (lio, cost):
+                os.kill(pid, signal.SIGSTOP)
+                self.paused.append(pid)
+            peer.call("truth_lio", on=True)
+            peer.call("synthetic_obstacles", obstacles=[])
+            peer.call("synthetic_costmap")
+            self.settle(name + "_setup")
+            self.wait(self.link_ready, 30.0, "truth pose readiness")
+            mark = time.monotonic()
+            self.begin(name)
+            x, y, h = start = self.pelvis()
+            peer.call("synthetic_obstacles", obstacles=corridor(start))
+            self.pump(1.0)
+            target = (x + GOAL_M * math.cos(h), y + GOAL_M * math.sin(h))
+            peer.call("tele_stop")
+            accepted = self.execution.set_navigation_goal(
+                self.nav()["request_id"],
+                PoseStamped(
+                    position=Vector3(*target, 0.0),
+                    orientation=Quaternion.from_euler(Vector3(0.0, 0.0, h)),
+                    frame_id="odom",
+                ),
+            )
+            started, reached = time.monotonic(), None
+            while accepted and time.monotonic() - started < GOAL_S:
+                self.pump(0.1)
+                if math.dist(self.proof.latest["pelvis"][:2], target) < GOAL_TOLERANCE_M:
+                    reached = time.monotonic() - started
+                    break
+            self.execution.end_navigation()
+            peer.call("tele", vx=0.0, wz=0.0)
+            self.wait(lambda: self.nav()["pose_ready"], 6.0, name + " cancel")
+            settled = self.settle(name)
+            latched = self.latched_since(mark)
+            self.case(
+                name,
+                config["require_root_heartbeat"] is False
+                and accepted is True
+                and reached is not None
+                and settled["settled"]
+                and not latched,
+                require_root_heartbeat=config["require_root_heartbeat"],
+                zenoh_domain="",
+                ready_s=ready_s,
+                accepted=accepted,
+                reached_s=reached,
+                limit_s=GOAL_S,
+                tolerance_m=GOAL_TOLERANCE_M,
+                latched=latched,
+                **settled,
+            )
         finally:
             self.session_stop.set()
             self.resume_paused()
@@ -1279,6 +1303,8 @@ class Fleet:
             self.sampling = None
             if peer is not None:
                 peer.stop()
+            if peer_log is not None:
+                peer_log.close()
             if pc2 is not None:
                 pc2.stop()
             for proxy in proxies:
