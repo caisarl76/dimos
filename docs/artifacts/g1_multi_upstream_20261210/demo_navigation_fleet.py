@@ -2120,13 +2120,15 @@ class Fleet:
         self.results["failed_cases"] = failed
 
     # ---- diagnosis of the S4 (a) stall (not a verdict run) --------------------------
+    # Diagnostic run 01 (no session begun before the trials) showed no stall in any trial.
+    # Run 02 first does what S4 does before (a): case (0), with its recorders and 222's walk
+    # (which leaves 222's pc2 polling peer status after the session).
     DIAG_TRIALS = (
-        ("224-1.5s", "224", 1.5, False),
-        ("224-6s", "224", 6.0, False),
-        ("222-6s", "222", 6.0, False),
-        ("none-6s", None, 6.0, False),
-        ("224-6s-dumps", "224", 6.0, True),
-        ("224-6s-dumps-2", "224", 6.0, True),
+        ("224-3.5s-as-case-a", "224", 3.5, True),
+        ("none-6s", None, 6.0, True),
+        ("224-6s", "224", 6.0, True),
+        ("222-6s", "222", 6.0, True),
+        ("224-6s-again", "224", 6.0, True),
     )
 
     def spy_loop(self, folder: Path, start: float, until: float) -> None:
@@ -2169,13 +2171,14 @@ class Fleet:
     def run_diag_tf(self) -> None:
         """Diagnostic only: both robots up in the truth stand-in, then TF block trials (one
         robot's receiver TF dropped for a while, or nothing for a control), each followed by
-        8 s of recovery, with per-robot stall summaries; some trials with py-spy rounds from
-        +2.0 s to +5.5 s after the block."""
+        8 s of recovery, with per-robot stall summaries; py-spy rounds from +1.5 s to +6.5 s
+        after the block start. Case (0) runs first, as in S4."""
         self.dumped = True  # no blocking one-shot dump: it would pause processes mid-trial
         for fleet in self.group:
             threading.Thread(target=fleet.read_refs, daemon=True).start()
         for fleet in self.group:
             fleet.sim.start(self)
+        self.start_recorders()
         self.start_session("a")
         threading.Thread(target=self.sample_load, daemon=True).start()
         for fleet in self.group:
@@ -2184,11 +2187,14 @@ class Fleet:
             fleet.check_affinity()
         for fleet in self.group:
             fleet.robot_run()["truth_setup"] = fleet.truth_setup()
+        self.mark("case_dds_isolation")
+        self.case_dds_isolation()
         folder = self.out / "tf-block"
         folder.mkdir(exist_ok=True)
         trials = []
-        for name, robot, seconds, dumps in self.DIAG_TRIALS:
-            self.pump(8.0)
+        for i, (name, robot, seconds, dumps) in enumerate(self.DIAG_TRIALS):
+            if i:  # the first trial starts right after (0), as (a) does
+                self.pump(8.0)
             flag = None if robot is None else folder / f"g1_{robot}"
             start = time.monotonic()
             self.mark(f"trial {name} start")
@@ -2196,7 +2202,7 @@ class Fleet:
             if dumps:
                 spy = threading.Thread(
                     target=self.spy_loop,
-                    args=(self.out / "diag" / name, start + 2.0, start + 5.5),
+                    args=(self.out / "diag" / name, start + 1.5, start + 6.5),
                     daemon=True,
                 )
                 spy.start()
