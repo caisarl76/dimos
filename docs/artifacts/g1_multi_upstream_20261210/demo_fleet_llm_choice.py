@@ -76,6 +76,27 @@ DEFAULTS = {"left_m": 0.0}  # walk_to's signature default
 TOLERANCE = 1e-6
 TRIES = 5
 SCOUT_ADDR = "224.0.0.224:7491"  # not zenoh's default 7446
+ROBOT_TOOLS = ("walk_to", "stop_walking", "navigation_status")
+FLEET_TOOLS = {
+    "agent_send",
+    "list_modules",
+    "server_status",
+    *(f"g1_{r}__{f}" for r in ("222", "224") for f in ROBOT_TOOLS),
+}
+
+
+def tool_list_problems(tools: list[dict[str, Any]]) -> list[str]:
+    """The McpServer's list against the fleet's: the same names, and each robot tool's
+    description starting with ``[robot g1_<id>] ``."""
+    names = {t["name"] for t in tools}
+    problems = [f"missing {n}" for n in sorted(FLEET_TOOLS - names)]
+    problems += [f"extra {n}" for n in sorted(names - FLEET_TOOLS)]
+    for tool in tools:
+        namespace, sep, _ = tool["name"].partition("__")
+        prefix = f"[robot {namespace}] "
+        if sep and not (tool.get("description") or "").startswith(prefix):
+            problems.append(f"{tool['name']} description does not start with {prefix!r}")
+    return problems
 
 
 def _number(value: Any) -> bool:
@@ -202,6 +223,10 @@ def one_try(folder: Path, model: str, prompt: str) -> dict[str, Any]:
     coordinator = ModuleCoordinator.build(blueprint)
     try:
         tools = McpAdapter(f"http://127.0.0.1:{mcp_port}/mcp", timeout=30).list_tools()
+        listed = [{"name": t["name"], "description": t.get("description")} for t in tools]
+        (folder / "tools.json").write_text(json.dumps(listed, indent=2) + "\n")
+        if problems := tool_list_problems(listed):  # before the LLM sees it
+            raise SystemExit(f"tool list differs from the fleet's: {problems}")
         started = time.monotonic()
         answer = coordinator.get_instance(Agent).infer(HumanMessage(PROMPT))
         seconds = time.monotonic() - started
@@ -211,7 +236,7 @@ def one_try(folder: Path, model: str, prompt: str) -> dict[str, Any]:
     stub_calls = [(r["tool"], r["arguments"]) for r in recorded]
     llm_calls = trace_tool_calls(trace)
     result = {
-        "tools": [{"name": t["name"], "description": t.get("description")} for t in tools],
+        "tools": listed,
         "llm_tool_calls": [[n, a] for n, a in llm_calls],
         "stub_calls": [[n, a] for n, a in stub_calls],
         "answer": answer.text,
@@ -238,6 +263,9 @@ def main() -> None:
         raise SystemExit("the fleet prompt does not list robots 222 and 224")
     args.output.mkdir(parents=True, exist_ok=False)
     summary: dict[str, Any] = {
+        "tries_requested": args.tries,
+        # A verdict needs the spec's 5 tries; fewer is a plumbing run only.
+        "verdict_valid": args.tries >= TRIES,
         "model": args.model,
         "base_url": os.environ.get("OPENAI_BASE_URL"),
         "prompt": PROMPT,
@@ -246,21 +274,8 @@ def main() -> None:
         "rule": "order-free; exactly these calls; numbers within 1e-6; missing left_m = 0",
         "tries": [],
     }
-    expected_tools = {
-        "agent_send",
-        "list_modules",
-        "server_status",
-        *(
-            f"g1_{r}__{f}"
-            for r in ("222", "224")
-            for f in ("walk_to", "stop_walking", "navigation_status")
-        ),
-    }
     for n in range(1, args.tries + 1):
         result = one_try(args.output / f"try-{n}", args.model, prompt)
-        tools = {t["name"] for t in result["tools"]}
-        if tools != expected_tools:
-            raise SystemExit(f"tool list differs from the fleet's: {sorted(tools)}")
         summary["tries"].append(
             {k: result[k] for k in ("pass", "llm_tool_calls", "stub_calls", "answer", "turn_s")}
         )
@@ -273,7 +288,9 @@ def main() -> None:
     summary["passed"] = sum(t["pass"] for t in summary["tries"])
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(f"{summary['passed']}/{args.tries} tries passed")
-    sys.exit(0 if summary["passed"] == args.tries else 1)
+    if not summary["verdict_valid"]:
+        print(f"not a verdict: {args.tries} tries requested, the check needs {TRIES}")
+    sys.exit(0 if summary["verdict_valid"] and summary["passed"] == args.tries else 1)
 
 
 if __name__ == "__main__":

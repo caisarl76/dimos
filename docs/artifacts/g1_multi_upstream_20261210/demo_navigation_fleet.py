@@ -776,6 +776,7 @@ class Fleet:
         self, forward: float, left: float = 0.0
     ) -> tuple[str, tuple[float, float], tuple[float, float, float]]:
         """Corridor along the heading, then the agent's walk_to through the MCP server."""
+        self.pump(0.05)  # fresh physics, also right after another robot's blocking MCP call
         start = self.pelvis()
         self.obstacles = corridor(start)
         self.pump(1.0)  # the planner sees the costmap the case just set
@@ -868,6 +869,7 @@ class Fleet:
             "ports": hosts.ports,
             "root_command": command,
             "root_robot_ips": env["ROBOT_IPS"],
+            "harness_dials": "workstation" if len(robots) > 1 else f"g1-{robots[0]}",
             "deploy_s": time.monotonic() - started,
             "pinned_cpus": {
                 name: sorted(psutil.Process(process.pid).cpu_affinity())
@@ -875,11 +877,14 @@ class Fleet:
             },
             "robots": {},
         }
-        # The harness dials each robot's stand-in Host (as S3: the pc2 side).
+        # A zenoh client keeps one router. S3 (one robot) dials the stand-in Host, the pc2 side,
+        # which outlives the workstation in (d); S4 dials the workstation Host, so the harness
+        # rides neither robot's pinned Host.
+        dial = "workstation" if len(robots) > 1 else f"g1-{robots[0]}"
         global_config.update(
             transport="zenoh",
             zenoh_mode="client",
-            zenoh_connect=",".join(f"tcp/127.0.0.1:{hosts.ports[f'g1-{r}']}" for r in robots),
+            zenoh_connect=f"tcp/127.0.0.1:{hosts.ports[dial]}",
             zenoh_multicast=False,
             zenoh_scouting=False,
             zenoh_gossip=True,
@@ -919,6 +924,37 @@ class Fleet:
         threading.Thread(target=self.publish_teleop, daemon=True).start()
         threading.Thread(target=self.publish_synthetic, daemon=True).start()
         self.tele(0.0, 0.0)
+
+    def check_affinity(self) -> None:
+        """This robot's pinned processes (sim worker, controller, its stand-in Host and every
+        process under it), read once running (taskset has exec'd); any outside the set raises."""
+        if self.cpus is None:
+            return
+        assert self.hosts is not None
+        want = set(cpu_list(self.cpus))
+        host = f"g1-{self.id}"
+        groups = {
+            "sim_worker": [self.sim.processes[0].pid],
+            "controller": [self.sim.processes[1].pid],
+            host: [self.hosts.processes[host].pid, *(p.pid for p in self.hosts.descendants(host))],
+        }
+        masks: dict[str, dict[str, list[int]]] = {}
+        for key, pids in groups.items():
+            masks[key] = {}
+            for pid in pids:
+                try:
+                    masks[key][str(pid)] = sorted(psutil.Process(pid).cpu_affinity())
+                except psutil.NoSuchProcess:
+                    continue
+        self.robot_run()["affinity"] = {"set": self.cpus, "processes": masks}
+        outside = [
+            f"{key} {pid}"
+            for key, m in masks.items()
+            for pid, cpus in m.items()
+            if not set(cpus) <= want
+        ]
+        if outside or not masks[host] or not masks["sim_worker"] or not masks["controller"]:
+            raise RuntimeError(f"robot {self.id} processes outside {self.cpus}: {outside or masks}")
 
     def robot_run(self) -> dict[str, Any]:
         return self.results["runs"][self.session]["robots"][self.id]  # type: ignore[no-any-return]
@@ -1746,6 +1782,10 @@ class Fleet:
             restored_s: float | None = self.wait(restored, 6.0, name + " restore")
         except TimeoutError:
             restored_s = None
+        try:  # before (b): the harness's own link view of 224 ready again
+            link_s: float | None = self.wait(blocked.link_ready, 6.0, name + " link ready")
+        except TimeoutError:
+            link_s = None
         b, k = views[blocked.id], views[kept.id]
         blocked_ok = bool(b) and all(
             not v["blocked_valid"] and v["others_valid"] and not v["ready"] for v in b
@@ -1757,7 +1797,8 @@ class Fleet:
             and kept_ok
             and edges[blocked.id] == 0
             and edges[kept.id] > 0
-            and restored_s is not None,
+            and restored_s is not None
+            and link_s is not None,
             blocked_robot=blocked.id,
             mechanism="fleet-site/sitecustomize.py drops SonicNavigationSensorReceiver TF "
             f"publication in namespace {blocked.ns} while {flag} exists (sim-only)",
@@ -1775,6 +1816,7 @@ class Fleet:
                 for robot, v in views.items()
             },
             restored_after_s=restored_s,
+            link_ready_after_restore_s=link_s,
         )
 
     def stop_check(self, event: float) -> dict[str, Any]:
@@ -1805,17 +1847,34 @@ class Fleet:
             "pass": through["walking"] and moved >= WALKING_MIN_M,
         }
 
-    def both_walking(self, name: str) -> dict[str, Any]:
-        """Operator begin and a 2 m walk_to on every robot, then both moving."""
+    def both_walking(self, name: str) -> dict[str, str] | None:
+        """Operator begin and a 2 m walk_to on every robot, then both moving. If not both moving
+        within 20 s: a failing case row with what each robot did, recovery, and None."""
         for fleet in self.group:
             fleet.begin(name)
         walks = {f.id: f.walk(WALK_M) for f in self.group}
-        self.wait(
-            lambda: all(f.walked(walks[f.id][2]) >= 0.3 and f.moving() for f in self.group),
-            20.0,
-            name + " both walking",
-        )
-        return {robot: w[0] for robot, w in walks.items()}
+        replies = {robot: w[0] for robot, w in walks.items()}
+        try:
+            self.wait(
+                lambda: all(f.walked(walks[f.id][2]) >= 0.3 and f.moving() for f in self.group),
+                20.0,
+                name + " both walking",
+            )
+            return replies
+        except TimeoutError:
+            evidence = {
+                f.id: {
+                    "reply": replies[f.id],
+                    "walked_m": f.walked(walks[f.id][2]),
+                    "moving": f.moving(),
+                }
+                for f in self.group
+            }
+            settled = {f.id: f.recover(name) for f in self.group}
+            self.case(
+                name, False, error="not both walking within 20 s", robots=evidence, settled=settled
+            )
+            return None
 
     def case_two_goals(self) -> None:
         """S4 (b): scripted g1_222__walk_to(1.0, 0) and g1_224__walk_to(0, 0.5); both arrive."""
@@ -1872,6 +1931,8 @@ class Fleet:
         name = "stop_one"
         stopped, other = self.group
         replies = self.both_walking(name)
+        if replies is None:
+            return
         pelvis = list(other.proof.latest["pelvis"])
         event = time.monotonic()
         stop_reply = stopped.tool("stop_walking")
@@ -1899,6 +1960,8 @@ class Fleet:
         name = "sim_one_down"
         kept, down = self.group
         replies = self.both_walking(name)
+        if replies is None:
+            return
         pelvis = list(kept.proof.latest["pelvis"])
         event = time.monotonic()
         down.sim.stop()
@@ -1928,6 +1991,8 @@ class Fleet:
         self.start_session("a")
         for fleet in self.group:
             fleet.await_ready()
+        for fleet in self.group:
+            fleet.check_affinity()
         for fleet in self.group:
             fleet.robot_run()["truth_setup"] = fleet.truth_setup()
         self.case_dds_isolation()
@@ -2015,6 +2080,8 @@ def main() -> None:
     if set(cpus) - set(robots):
         raise SystemExit(f"--cpus for a robot not in --robots: {sorted(set(cpus) - set(robots))}")
     sets = [set(cpu_list(c)) for c in cpus.values()]
+    if any(0 in s for s in sets):
+        raise SystemExit("--cpus must not include CPU 0")
     if any(a & b for i, a in enumerate(sets) for b in sets[i + 1 :]):
         raise SystemExit(f"--cpus sets overlap: {cpus}")
     if any(not s <= os.sched_getaffinity(0) for s in sets):
@@ -2088,14 +2155,6 @@ def main() -> None:
             lead.close()
         finally:
             manifest["sim"] = {f.id: f.sim.manifest for f in fleets}
-            manifest["sim_pids_affinity"] = {
-                f.id: [
-                    sorted(psutil.Process(p.pid).cpu_affinity())
-                    for p in f.sim.processes
-                    if psutil.pid_exists(p.pid)
-                ]
-                for f in fleets
-            }
             (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")
             (out / "results.json").write_text(json.dumps(results, indent=2, default=str) + "\n")
 

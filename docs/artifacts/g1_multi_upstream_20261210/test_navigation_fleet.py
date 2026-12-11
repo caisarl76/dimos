@@ -308,3 +308,107 @@ def test_llm_stubs_carry_the_real_skill_docstrings() -> None:
             getattr(llm_choice.RecordingSkills, name).__doc__
             == getattr(SonicNavigationSkills, name).__doc__
         )
+
+
+def test_llm_tool_list_needs_the_fleet_names_and_robot_prefixes() -> None:
+    good = [
+        {"name": n, "description": (f"[robot {n.partition('__')[0]}] x" if "__" in n else "x")}
+        for n in sorted(llm_choice.FLEET_TOOLS)
+    ]
+    assert llm_choice.tool_list_problems(good) == []
+    unprefixed = [{**t, "description": "x"} if t["name"] == "g1_224__walk_to" else t for t in good]
+    assert llm_choice.tool_list_problems(unprefixed) == [
+        "g1_224__walk_to description does not start with '[robot g1_224] '"
+    ]
+    swapped = [
+        {**t, "description": "[robot g1_222] x"} if t["name"] == "g1_224__walk_to" else t
+        for t in good
+    ]
+    assert llm_choice.tool_list_problems(swapped)
+    assert llm_choice.tool_list_problems([*good, {"name": "walk_to", "description": ""}]) == [
+        "extra walk_to"
+    ]
+
+
+def s4_pair(monkeypatch: pytest.MonkeyPatch) -> tuple:
+    """Two stubbed robots in one group, recording which robot each step acts on."""
+    log: list = []
+    results: dict = {"cases": [], "load": {}}
+    fleets = []
+    for robot in ("222", "224"):
+        f = object.__new__(fleet_module.Fleet)
+        f.id, f.ns, f.results = robot, f"g1_{robot}", results
+        f.proof = SimpleNamespace(latest={"pelvis": [0.0, 0.0, 0.8]})
+        f.sim = SimpleNamespace(stop=lambda r=robot: log.append(("sim_stop", r)))
+
+        def tool(name: str, r: str = robot, **arguments: object) -> str:
+            log.append(("tool", r, name, arguments))
+            return {"walk_to": "Walking", "stop_walking": "Stopping"}.get(name, "status")
+
+        stubs = {
+            "tool": tool,
+            "begin": lambda name, r=robot: log.append(("begin", r)),
+            "walk": lambda forward, left=0.0, r=robot: (
+                log.append(("walk", r, forward, left)) or ("Walking", (forward, left), (0, 0, 0))
+            ),
+            "walked": lambda start: 1.0,
+            "moving": lambda: True,
+            "pump": lambda seconds: None,
+            "wait": lambda condition, timeout, name: 0.0,
+            "recover": lambda name: {"settled": True},
+            "operator_end": lambda name: {"settled": True},
+            "latched_since": lambda mark: False,
+            "cpu_groups": lambda: {},
+            "cpu_read": lambda groups: {},
+            "stop_check": lambda event, r=robot: {"robot": r, "pass": True},
+            "keeps_walking": lambda event, pelvis, r=robot: {"robot": r, "pass": True},
+            "first_fault_since": lambda mark: (None, None),
+        }
+        for name, stub in stubs.items():
+            setattr(f, name, stub)
+        fleets.append(f)
+    for f in fleets:
+        f.group = fleets
+    monkeypatch.setattr(fleet_module, "GOAL_TOLERANCE_M", 10.0)  # "arrived" at once
+    return fleets, log, results
+
+
+def test_s4_cases_act_on_the_right_robot(monkeypatch: pytest.MonkeyPatch) -> None:
+    (lead, other), log, results = s4_pair(monkeypatch)
+    lead.case_two_goals()
+    lead.case_stop_one()
+    lead.case_sim_one_down()
+    two, stop, down = results["cases"]
+    assert [c["pass"] for c in results["cases"]] == [True, True, True]
+    walks = [e for e in log if e[0] == "walk"]
+    assert walks[:2] == [("walk", "222", 1.0, 0.0), ("walk", "224", 0.0, 0.5)]
+    assert two["evidence"]["robots"]["224"]["call"] == [
+        "g1_224__walk_to",
+        {"forward_m": 0.0, "left_m": 0.5},
+    ]
+    # (c): the stop goes to 222's own tool; 222 is judged stopped, 224 kept walking.
+    assert [e for e in log if e[:3] == ("tool", "222", "stop_walking")]
+    assert not [e for e in log if e[:3] == ("tool", "224", "stop_walking")]
+    assert stop["evidence"]["stopped"] == {"222": {"robot": "222", "pass": True}}
+    assert stop["evidence"]["kept_walking"] == {"224": {"robot": "224", "pass": True}}
+    # (d): 224's sim is the one stopped; 222 kept walking, 224 judged stopped.
+    assert [e for e in log if e[0] == "sim_stop"] == [("sim_stop", "224")]
+    assert down["evidence"]["kept_walking"] == {"222": {"robot": "222", "pass": True}}
+    assert down["evidence"]["stopped"] == {"224": {"robot": "224", "pass": True}}
+
+
+def test_s4_not_both_walking_is_a_failing_case_not_an_abort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (lead, other), log, results = s4_pair(monkeypatch)
+
+    def timeout(condition: object, limit: float, name: str) -> float:
+        raise TimeoutError(name)
+
+    lead.wait = timeout
+    other.moving = lambda: False
+    lead.case_sim_one_down()
+    (case,) = results["cases"]
+    assert case["name"] == "sim_one_down" and not case["pass"]
+    assert case["evidence"]["robots"]["224"]["moving"] is False
+    assert not [e for e in log if e[0] == "sim_stop"]
