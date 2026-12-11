@@ -41,6 +41,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -2393,6 +2394,111 @@ class Fleet:
         self.results["status"] = "diagnostic"
         self.end_session()
 
+    def ss_loop(self, path: Path, stop: threading.Event) -> None:
+        """Every 0.25 s until ``stop``: the namespace's TCP sockets (``ss -tnp``) summed per
+        process (links, Recv-Q, Send-Q, the five fullest sockets), with each process's
+        modules from the pid files."""
+        pids = self.out / f"pids-{self.session}"
+        with path.open("w") as log:
+            while not stop.wait(0.25):
+                t = time.monotonic()
+                out = subprocess.run(["ss", "-tnpH"], capture_output=True, text=True).stdout
+                per: dict[str, dict[str, Any]] = {}
+                for line in out.splitlines():
+                    parts = line.split()
+                    if len(parts) < 5:
+                        continue
+                    state, recvq, sendq, local, peer = parts[:5]
+                    found = re.search(r'\(\("([^"]+)",pid=(\d+)', line)
+                    key = f"{found.group(2)} {found.group(1)}" if found else "?"
+                    row = per.setdefault(key, {"links": 0, "recvq": 0, "sendq": 0, "top": []})
+                    row["links"] += 1
+                    row["recvq"] += int(recvq)
+                    row["sendq"] += int(sendq)
+                    if int(recvq) or int(sendq):
+                        row["top"].append([int(recvq), int(sendq), state, local, peer])
+                for row in per.values():
+                    row["top"] = sorted(row["top"], key=lambda r: -(r[0] + r[1]))[:5]
+                modules: dict[str, list[str]] = {}
+                for f in pids.iterdir():
+                    pid, _, module = f.name.partition("-")
+                    modules.setdefault(pid, []).append(module)
+                for key, row in per.items():
+                    row["modules"] = modules.get(key.split()[0], [])
+                log.write(json.dumps({"monotonic": t, "processes": per}) + "\n")
+                log.flush()
+
+    def walk_end_222(self, name: str) -> None:
+        """What (0) does with 222: begin, walk_to 1 m, walk on 2 s past 0.3 m, operator end."""
+        walker = self.group[0]
+        walker.begin(name)
+        _, _, at = walker.walk(GOAL_M)
+        walker.wait(lambda: walker.walked(at) >= 0.3, 20.0, name + " walking")
+        walker.pump(2.0)
+        walker.operator_end(name)
+
+    def run_diag_trigger(self, variant: str) -> None:
+        """Diagnostic only: which part of (0) sets off the stall. ``as-case-0``: case (0)
+        itself (recorders run through 222's walk and stop right after its session ends).
+        ``no-recorders``: no recorder at all, the same walk and end. ``recorders-before``:
+        the recorders stop, 4 s pass, then the same walk and end. Then at once the first
+        (a) trial (224 TF blocked 3.5 s), watched to +8.5 s. TCP sockets per process
+        (ss) every 0.25 s from before the walk to the end."""
+        self.dumped = True
+        for fleet in self.group:
+            threading.Thread(target=fleet.read_refs, daemon=True).start()
+        for fleet in self.group:
+            fleet.sim.start(self)
+        if variant != "no-recorders":
+            self.start_recorders()
+        self.start_session("a")
+        threading.Thread(target=self.sample_load, daemon=True).start()
+        for fleet in self.group:
+            fleet.await_ready()
+        for fleet in self.group:
+            fleet.check_affinity()
+        for fleet in self.group:
+            fleet.robot_run()["truth_setup"] = fleet.truth_setup()
+        ss_stop = threading.Event()
+        threading.Thread(
+            target=self.ss_loop, args=(self.out / "ss.jsonl", ss_stop), daemon=True
+        ).start()
+        if variant == "recorders-before":
+            self.pump(2.0)
+            self.mark("recorders stop")
+            self.stop_recorders()
+            self.pump(4.0)
+        walk_start = time.monotonic()
+        self.mark(f"{variant} walk start")
+        if variant == "as-case-0":
+            self.case_dds_isolation()
+        else:
+            self.walk_end_222(variant)
+        walk_end = time.monotonic()
+        self.mark(f"{variant} walk end")
+        flag = self.out / "tf-block" / "g1_224"
+        flag.parent.mkdir(exist_ok=True)
+        start = time.monotonic()
+        self.mark("trial start")
+        flag.touch()
+        self.pump(3.5)
+        flag.unlink()
+        self.mark("trial end")
+        self.pump(max(0.0, start + 8.5 - time.monotonic()))
+        ss_stop.set()
+        result = {
+            "variant": variant,
+            "walk_s": walk_end - walk_start,
+            "from_walk_end": {
+                f.id: stall_summary(list(f.samples), list(f.inputs), walk_end, start + 8.5)
+                for f in self.group
+            },
+        }
+        print(f"TRIGGER {json.dumps(result)}")
+        self.results["diagnostic_trigger"] = result
+        self.results["status"] = "diagnostic"
+        self.end_session()
+
     # ---- the session -----------------------------------------------------------------
     def run(self) -> None:
         threading.Thread(target=self.read_refs, daemon=True).start()
@@ -2465,6 +2571,11 @@ def main() -> None:
         help="S4 robots only: TF block trials with stall summaries (diagnostic, not a verdict)",
     )
     parser.add_argument(
+        "--diagnose-trigger",
+        choices=["as-case-0", "no-recorders", "recorders-before"],
+        help="S4 robots only: which part of case (0) sets off the stall (diagnostic)",
+    )
+    parser.add_argument(
         "--diagnose-events",
         action="store_true",
         help="S4 robots only: one event at a time with stall summaries (diagnostic)",
@@ -2511,7 +2622,9 @@ def main() -> None:
     manifest = {
         "robots": robots,
         "stage": (
-            "S4 diagnostic (not a verdict)" if args.diagnose_tf or args.diagnose_events else "S4"
+            "S4 diagnostic (not a verdict)"
+            if args.diagnose_tf or args.diagnose_events or args.diagnose_trigger
+            else "S4"
         )
         if robots == S4_ROBOTS
         else "S3",
@@ -2548,7 +2661,9 @@ def main() -> None:
     results = lead.results
     try:
         if robots == S4_ROBOTS:
-            if args.diagnose_events:
+            if args.diagnose_trigger:
+                lead.run_diag_trigger(args.diagnose_trigger)
+            elif args.diagnose_events:
                 lead.run_diag_events()
             elif args.diagnose_tf:
                 lead.run_diag_tf()
