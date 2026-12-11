@@ -2129,9 +2129,13 @@ class Fleet:
     # Run 02 stalled only in the first trial (Python stacks all idle or waiting on zenoh
     # replies); events runs 01-02 (each event alone) never stalled. Run 03: the same first
     # trial and a control, recording the workstation Host (zenoh router) threads instead.
+    # Run 03 (Host threads recorded) did not stall. Run 04: the (0) walk-and-end of 222
+    # followed at once by a 224 block, three times; Python stacks of every workstation
+    # process and of this harness, plus the Host threads. Last field: walk 222 first.
     DIAG_TRIALS = (
-        ("224-3.5s-as-case-a", "224", 3.5, True),
-        ("none-6s", None, 6.0, True),
+        ("after-case-0", "224", 3.5, True, False),
+        ("after-walk-2", "224", 3.5, True, True),
+        ("after-walk-3", "224", 3.5, True, True),
     )
 
     def spy_loop(self, folder: Path, start: float, until: float) -> None:
@@ -2141,7 +2145,12 @@ class Fleet:
         assert self.hosts is not None and self.root is not None
         spy = Path(sys.executable).with_name("py-spy")
         host = psutil.Process(self.hosts.processes["workstation"].pid)
-        procs = [psutil.Process(self.root.pid), host, *self.hosts.descendants("workstation")]
+        procs = [
+            psutil.Process(),  # this harness: its zenoh callbacks run on zenoh's threads
+            psutil.Process(self.root.pid),
+            host,
+            *self.hosts.descendants("workstation"),
+        ]
         procs = [p for p in procs if "python" in p.name() or "dimos" in p.name()]
         folder.mkdir(parents=True)
         while time.monotonic() < start:
@@ -2195,9 +2204,16 @@ class Fleet:
         folder = self.out / "tf-block"
         folder.mkdir(exist_ok=True)
         trials = []
-        for i, (name, robot, seconds, dumps) in enumerate(self.DIAG_TRIALS):
+        for i, (name, robot, seconds, dumps, walk_first) in enumerate(self.DIAG_TRIALS):
             if i:  # the first trial starts right after (0), as (a) does
                 self.pump(8.0)
+            if walk_first:  # as (0) does with 222
+                walker = self.group[0]
+                walker.begin(name)
+                _, _, at = walker.walk(GOAL_M)
+                walker.wait(lambda w=walker, a=at: w.walked(a) >= 0.3, 20.0, name + " walking")
+                walker.pump(2.0)
+                walker.operator_end(name)
             flag = None if robot is None else folder / f"g1_{robot}"
             start = time.monotonic()
             self.mark(f"trial {name} start")
@@ -2205,10 +2221,15 @@ class Fleet:
             if dumps:
                 spy = threading.Thread(
                     target=self.host_spy,
-                    args=(self.out / "diag" / name, start + 0.3, start + 8.0),
+                    args=(self.out / "diag" / name / "host", start + 0.3, start + 8.0),
                     daemon=True,
                 )
                 spy.start()
+                threading.Thread(
+                    target=self.spy_loop,
+                    args=(self.out / "diag" / name / "python", start + 0.5, start + 7.0),
+                    daemon=True,
+                ).start()
             if flag is not None:
                 flag.touch()
             self.pump(seconds)
