@@ -24,7 +24,7 @@ case $robots in
   *) echo "robots: 222 or 222,224" >&2; exit 2 ;;
 esac
 exec docker run --rm --name dimos-a2-$name --privileged --gpus device=$GPU \
-  --user $(id -u):$(id -g) -e HOME=/tmp/home -e SONIC_SIM_GPU=0 -e SONIC_SIM_PROFILE=h100 -e GROOT=$G -e FLEET_SIM_OUT=$O "${pin[@]}" -e LD_LIBRARY_PATH=/home/jihun/TensorRT/TensorRT-10.13.0.35/targets/x86_64-linux-gnu/lib:/opt/onnxruntime/lib \
+  --user $(id -u):$(id -g) -e HOME=/tmp/home -e SONIC_SIM_GPU=0 -e SONIC_SIM_PROFILE=h100 -e GROOT=$G -e FLEET_SIM_OUT=$O -e FLEET_ARGS="${FLEET_ARGS:-}" "${pin[@]}" -e LD_LIBRARY_PATH=/home/jihun/TensorRT/TensorRT-10.13.0.35/targets/x86_64-linux-gnu/lib:/opt/onnxruntime/lib \
   --shm-size 8g --ulimit memlock=-1:-1 --cpuset-cpus $cpuset \
   -v $B/home/jihun:/home/jihun -v $B/opt/onnxruntime:/opt/onnxruntime:ro \
   -w $M "$@" ${IMG:-jihun/dimos-a2-sim:20261210b} \

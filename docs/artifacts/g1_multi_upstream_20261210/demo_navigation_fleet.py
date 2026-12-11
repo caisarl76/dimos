@@ -244,6 +244,35 @@ def cpu_list(spec: str) -> list[int]:
     return cpus
 
 
+def stall_summary(
+    samples: list[dict[str, Any]], inputs: list[dict[str, Any]], start: float, end: float
+) -> dict[str, Any]:
+    """One robot over [start, end]: failed status RPCs, the longest gap between status samples
+    (taken every 0.05 s) and between relayed navigation inputs (50 Hz when flowing), and the
+    first moment either gap began."""
+
+    def gaps(rows: list[dict[str, Any]]) -> tuple[float, float | None]:
+        times = [r["monotonic"] for r in rows if start <= r["monotonic"] <= end]
+        pairs = list(itertools.pairwise([start, *times, end]))
+        worst = max(pairs, key=lambda ab: ab[1] - ab[0], default=(start, start))
+        return worst[1] - worst[0], (worst[0] - start if pairs else None)
+
+    errors = [
+        r["monotonic"] - start for r in samples if start <= r["monotonic"] <= end and "error" in r
+    ]
+    sample_gap, sample_at = gaps(samples)
+    input_gap, input_at = gaps(inputs)
+    return {
+        "rpc_errors": len(errors),
+        "first_rpc_error_s": errors[0] if errors else None,
+        "max_status_gap_s": sample_gap,
+        "max_status_gap_from_s": sample_at,
+        "max_input_gap_s": input_gap,
+        "max_input_gap_from_s": input_at,
+        "stalled": bool(errors) or sample_gap > 0.3 or input_gap > 0.3,
+    }
+
+
 def pinned(command: list[str], cpus: str | None) -> list[str]:
     return command if cpus is None else ["taskset", "-c", cpus, *command]
 
@@ -1182,6 +1211,7 @@ class Fleet:
         assert self.hosts is not None
         hosts, stop = self.hosts, self.session_stop
         pids = self.out / f"pids-{self.session}"
+        seen: dict[int, psutil.Process] = {}  # cpu_percent needs the same object across rounds
         with (self.out / "load.jsonl").open("a") as log:
             while not stop.wait(1.0):
                 row: dict[str, Any] = {"monotonic": time.monotonic(), **self.cpu_read(groups)}
@@ -1191,6 +1221,7 @@ class Fleet:
                     modules.setdefault(int(pid), []).append(module)
                 top = []
                 for proc in hosts.descendants("workstation"):
+                    proc = seen.setdefault(proc.pid, proc)
                     try:
                         top.append((proc.cpu_percent(None), proc.pid, proc.name()))
                     except psutil.Error:
@@ -2088,6 +2119,114 @@ class Fleet:
         self.results["status"] = "failed" if failed else "passed"
         self.results["failed_cases"] = failed
 
+    # ---- diagnosis of the S4 (a) stall (not a verdict run) --------------------------
+    DIAG_TRIALS = (
+        ("224-1.5s", "224", 1.5, False),
+        ("224-6s", "224", 6.0, False),
+        ("222-6s", "222", 6.0, False),
+        ("none-6s", None, 6.0, False),
+        ("224-6s-dumps", "224", 6.0, True),
+        ("224-6s-dumps-2", "224", 6.0, True),
+    )
+
+    def spy_loop(self, folder: Path, start: float, until: float) -> None:
+        """py-spy stacks, every 0.25 s from ``start`` to ``until`` (monotonic), of the root and of
+        every Python process under the workstation Host, all at once per round (nonblocking;
+        the Host process itself with --native for its zenoh router threads)."""
+        assert self.hosts is not None and self.root is not None
+        spy = Path(sys.executable).with_name("py-spy")
+        host = psutil.Process(self.hosts.processes["workstation"].pid)
+        procs = [psutil.Process(self.root.pid), host, *self.hosts.descendants("workstation")]
+        procs = [p for p in procs if "python" in p.name() or "dimos" in p.name()]
+        folder.mkdir(parents=True)
+        while time.monotonic() < start:
+            time.sleep(0.01)
+        n = 0
+        while time.monotonic() < until:
+            t = time.monotonic()
+            runs = {
+                p.pid: subprocess.Popen(
+                    [str(spy), "dump", "--nonblocking", "--pid", str(p.pid)]
+                    + (["--native"] if p.pid == host.pid else []),
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+                for p in procs
+            }
+            with (folder / f"dump-{n:02d}.txt").open("w") as log:
+                log.write(f"monotonic {t} after_block_s {t - start}\n")
+                for pid, run in runs.items():
+                    try:
+                        out, _ = run.communicate(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        run.kill()
+                        out = "py-spy timed out"
+                    log.write(f"== {pid}\n{out}\n")
+            n += 1
+            time.sleep(max(0.0, t + 0.25 - time.monotonic()))
+
+    def run_diag_tf(self) -> None:
+        """Diagnostic only: both robots up in the truth stand-in, then TF block trials (one
+        robot's receiver TF dropped for a while, or nothing for a control), each followed by
+        8 s of recovery, with per-robot stall summaries; some trials with py-spy rounds from
+        +2.0 s to +5.5 s after the block."""
+        self.dumped = True  # no blocking one-shot dump: it would pause processes mid-trial
+        for fleet in self.group:
+            threading.Thread(target=fleet.read_refs, daemon=True).start()
+        for fleet in self.group:
+            fleet.sim.start(self)
+        self.start_session("a")
+        threading.Thread(target=self.sample_load, daemon=True).start()
+        for fleet in self.group:
+            fleet.await_ready()
+        for fleet in self.group:
+            fleet.check_affinity()
+        for fleet in self.group:
+            fleet.robot_run()["truth_setup"] = fleet.truth_setup()
+        folder = self.out / "tf-block"
+        folder.mkdir(exist_ok=True)
+        trials = []
+        for name, robot, seconds, dumps in self.DIAG_TRIALS:
+            self.pump(8.0)
+            flag = None if robot is None else folder / f"g1_{robot}"
+            start = time.monotonic()
+            self.mark(f"trial {name} start")
+            spy = None
+            if dumps:
+                spy = threading.Thread(
+                    target=self.spy_loop,
+                    args=(self.out / "diag" / name, start + 2.0, start + 5.5),
+                    daemon=True,
+                )
+                spy.start()
+            if flag is not None:
+                flag.touch()
+            self.pump(seconds)
+            if flag is not None:
+                flag.unlink()
+            end = time.monotonic()
+            self.mark(f"trial {name} end")
+            self.pump(3.0)
+            if spy is not None:
+                spy.join(timeout=30.0)
+            trials.append(
+                {
+                    "trial": name,
+                    "blocked": robot,
+                    "block_s": seconds,
+                    "py_spy": dumps,
+                    "robots": {
+                        f.id: stall_summary(list(f.samples), list(f.inputs), start, end + 3.0)
+                        for f in self.group
+                    },
+                }
+            )
+            print(f"TRIAL {name}: {json.dumps(trials[-1])}")
+        self.results["diagnostic_tf_trials"] = trials
+        self.results["status"] = "diagnostic"
+        self.end_session()
+
     # ---- the session -----------------------------------------------------------------
     def run(self) -> None:
         threading.Thread(target=self.read_refs, daemon=True).start()
@@ -2154,6 +2293,11 @@ def main() -> None:
         metavar="ID=LIST",
         help="pin robot ID's sim pair and stand-in Host to a CPU list, e.g. 222=88-95,184-191",
     )
+    parser.add_argument(
+        "--diagnose-tf",
+        action="store_true",
+        help="S4 robots only: TF block trials with stall summaries (diagnostic, not a verdict)",
+    )
     args = parser.parse_args()
     isolated(args.host_netns)
     robots = args.robots.split(",")
@@ -2195,7 +2339,9 @@ def main() -> None:
         fleet.results = lead.results
     manifest = {
         "robots": robots,
-        "stage": "S4" if robots == S4_ROBOTS else "S3",
+        "stage": ("S4 TF diagnostic (not a verdict)" if args.diagnose_tf else "S4")
+        if robots == S4_ROBOTS
+        else "S3",
         "netns": os.readlink("/proc/self/ns/net"),
         "host_netns": args.host_netns,
         "interfaces": socket.if_nameindex(),
@@ -2228,7 +2374,10 @@ def main() -> None:
     }
     results = lead.results
     try:
-        lead.run_s4() if robots == S4_ROBOTS else lead.run()
+        if robots == S4_ROBOTS:
+            lead.run_diag_tf() if args.diagnose_tf else lead.run_s4()
+        else:
+            lead.run()
     except Exception as exc:
         results["status"] = "failed"
         results["error"] = f"{type(exc).__name__}: {exc}"

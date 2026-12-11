@@ -412,3 +412,20 @@ def test_s4_not_both_walking_is_a_failing_case_not_an_abort(
     assert case["name"] == "sim_one_down" and not case["pass"]
     assert case["evidence"]["robots"]["224"]["moving"] is False
     assert not [e for e in log if e[0] == "sim_stop"]
+
+
+def test_stall_summary_finds_rpc_errors_and_gaps() -> None:
+    samples = [{"monotonic": 10.0 + 0.05 * i} for i in range(100)]  # 10.0 .. 14.95
+    inputs = [{"monotonic": 10.0 + 0.02 * i} for i in range(250)]
+    calm = fleet_module.stall_summary(samples, inputs, 10.0, 14.95)
+    assert not calm["stalled"] and calm["rpc_errors"] == 0
+    hole = [r for r in inputs if not 13.2 < r["monotonic"] < 13.9]
+    stalled = fleet_module.stall_summary(
+        [*samples, {"monotonic": 13.3, "error": "TimeoutError"}], hole, 10.0, 14.95
+    )
+    assert stalled["stalled"] and stalled["rpc_errors"] == 1
+    assert math.isclose(stalled["first_rpc_error_s"], 3.3)
+    assert stalled["max_input_gap_s"] > 0.6
+    assert math.isclose(stalled["max_input_gap_from_s"], 3.2, abs_tol=0.03)
+    # Nothing at all in the window is one gap over the whole window.
+    assert fleet_module.stall_summary([], [], 0.0, 2.0)["max_input_gap_s"] == 2.0
