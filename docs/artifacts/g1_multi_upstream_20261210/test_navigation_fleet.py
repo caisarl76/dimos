@@ -17,9 +17,14 @@
 import math
 from pathlib import Path
 import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+import demo_navigation_fleet as fleet_module
 from demo_navigation_fleet import decode_reference, idle_rows
 
 from dimos.robot.unitree.g1.sonic_navigation import (
@@ -65,3 +70,52 @@ def test_idle_is_silence_or_idle_packets_holding_one_heading() -> None:
     assert math.isclose(turn["facing_spread_rad"], 0.1, rel_tol=1e-3)
     # Across +-pi the spread is the short way round.
     assert idle_rows([planner(0, math.pi - 0.005), planner(0, -math.pi + 0.005)])["idle"]
+
+
+def test_latch_evidence_keeps_the_idle_result(monkeypatch: pytest.MonkeyPatch) -> None:
+    """(e) evidence: after_stop_until_new_begin is the idle check, not the later settle."""
+    idle = {
+        "end_command_after_event_s": 0.95,
+        "planner_packets": 0,
+        "walk_packets": 0,
+        "idle": True,
+    }
+    settle = {"settled": True, "settle_s": 0.5}
+    fleet = object.__new__(fleet_module.Fleet)
+    fleet.results = {"cases": []}
+    fleet.ns = "g1_222"
+    fleet.root = SimpleNamespace(pid=-1)
+    fleet.beats = []
+    fleet.execution = SimpleNamespace(
+        set_navigation_goal=Mock(
+            side_effect=ValueError("goal belongs to an inactive navigation request")
+        )
+    )
+    stubs = {
+        "walk_until_moving": lambda name: {"reply": "Walking to 2.00 m ahead"},
+        "nav": lambda: {"request_id": "old"},
+        "walks": lambda start, end=math.inf: [start + 0.1] if start < 0 else [],
+        "pump": lambda seconds: None,
+        "first_fault_since": lambda mark: (1.0, "root heartbeat expired"),
+        "wait": lambda condition, timeout, name: 0.0,
+        "pelvis": lambda: (0.0, 0.0, 0.0),
+        "tool": lambda name, **arguments: "Not walking: no active navigation session",
+        "moving": lambda: False,
+        "recover": lambda name: settle,
+        "after_stop": lambda event, end: idle,
+        "begin": lambda name: None,
+        "walk": lambda forward: ("Walking to 1.00 m ahead", (1.0, 0.0), (0.0, 0.0, 0.0)),
+        "walked": lambda start: 0.4,
+        "operator_end": lambda name: settle,
+    }
+    for name, stub in stubs.items():
+        setattr(fleet, name, stub)
+    monkeypatch.setattr(fleet_module.os, "kill", lambda pid, sig: None)
+    clock = iter(range(-10, 1000))
+    monkeypatch.setattr(fleet_module.time, "monotonic", lambda: float(next(clock)))
+
+    fleet.case_latch_same_run()
+
+    (case,) = fleet.results["cases"]
+    assert case["evidence"]["after_stop_until_new_begin"] == idle
+    assert case["evidence"]["settled_after_new_request"] == settle

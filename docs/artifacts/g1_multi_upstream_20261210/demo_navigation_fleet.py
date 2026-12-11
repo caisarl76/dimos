@@ -1154,8 +1154,8 @@ class Fleet:
         self.pump(2.0)
         not_moving = not self.moving()
         settled = self.recover(name)
-        after = self.after_stop(t_stop, time.monotonic())  # up to the new operator begin
-        stayed_idle = not_moving and after["idle"]
+        idle_after = self.after_stop(t_stop, time.monotonic())  # up to the new operator begin
+        stayed_idle = not_moving and idle_after["idle"]
         self.begin(name + "_new_request")
         new_reply, _, start = self.walk(1.0)
         try:
@@ -1186,7 +1186,7 @@ class Fleet:
             old_request_refused_by_owner=refused,
             agent_walk_to_after_sigcont=agent_reply,
             idle_after_sigcont=stayed_idle,
-            after_stop_until_new_begin=after,
+            after_stop_until_new_begin=idle_after,
             new_request_reply=new_reply,
             walked_after_new_request_m=moved,
             settled_after_latch=settled,
