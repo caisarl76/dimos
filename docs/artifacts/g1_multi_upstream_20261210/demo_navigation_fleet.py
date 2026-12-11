@@ -40,6 +40,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -97,8 +98,58 @@ STOP_LIMIT_S = 2.0  # S3 (c)(d)(e)(g): kill/stop/drop -> last non-zero walk comm
 CLEANUP_LIMIT_S = 90.0  # S3 (f): root kill -> fragment process tree gone
 GOAL_M, GOAL_S = 1.0, CASES["goal_1m"].seconds  # the walk harness goal_1m
 WALK_M = 2.0  # walk_to of the agent and stop cases, as the two-host agent case
+REVISION_FILE = ".fleet-revision"  # written into the h100 mirror by the sync step
 HOST_PORTS = {"a": 7450, "b": 7460}  # workstation Host; robot Hosts follow
-MODE_OFFSET = 1287  # i32 planner mode in a planner packet (1 = SLOW_WALK)
+# Reference packets: 7-byte topic, 1280-byte JSON header, then the payload (sonic_navigation.py).
+PAYLOAD = 7 + 1280
+PLANNER = struct.Struct("<i8f")  # mode, movement xyz, facing xyz, speed, height
+COMMAND = struct.Struct("<BBBi")  # start, stop, planner, navigation_control (1 rearm, 2 end)
+IDLE_FACING_RAD = 0.02  # a held heading; a turn in place is mode 0 with a moving facing
+
+
+def decode_reference(packet: bytes) -> dict[str, Any] | None:
+    """The fields of a planner packet, or the navigation action of a command packet."""
+    topic, payload = packet[:7], packet[PAYLOAD:]
+    if topic == b"planner" and len(payload) >= PLANNER.size:
+        mode, *values = PLANNER.unpack_from(payload)
+        return {
+            "topic": "planner",
+            "mode": mode,
+            "movement": values[0:3],
+            "facing": values[3:6],
+            "speed": values[6],
+        }
+    if topic == b"command" and len(payload) >= COMMAND.size:
+        control = COMMAND.unpack_from(payload)[3]
+        return {"topic": "command", "action": {1: "rearm", 2: "end"}.get(control, control)}
+    return None  # a mode-only command (operator start) or another topic
+
+
+def idle_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Idle after a stop: no planner packet at all, or only IDLE packets (mode 0, zero movement
+    and speed) holding one heading (facing within IDLE_FACING_RAD of the first)."""
+    planner = [r for r in rows if r["topic"] == "planner"]
+    still = all(r["mode"] == 0 and r["speed"] == 0 and not any(r["movement"]) for r in planner)
+    first = planner[0]["facing"] if planner else None
+    spread = max(
+        (
+            abs(
+                math.remainder(
+                    math.atan2(r["facing"][1], r["facing"][0]) - math.atan2(first[1], first[0]),
+                    2 * math.pi,
+                )
+            )
+            for r in planner
+        ),
+        default=0.0,
+    )
+    return {
+        "planner_packets": len(planner),
+        "walk_packets": sum(r["mode"] == 1 for r in planner),
+        "max_speed": max((r["speed"] for r in planner), default=0.0),
+        "facing_spread_rad": spread,
+        "idle": still and spread < IDLE_FACING_RAD,
+    }
 
 
 def port(endpoint: str) -> int:
@@ -107,6 +158,22 @@ def port(endpoint: str) -> int:
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def revision() -> str | None:
+    """The commit of this tree: the sync step's REVISION_FILE on h100 (no git dir there),
+    else git."""
+    if (ROOT / REVISION_FILE).exists():
+        return (ROOT / REVISION_FILE).read_text().strip()
+    try:
+        return subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
 
 
 def corridor(pose: tuple[float, float, float]) -> list[list[float]]:
@@ -372,7 +439,9 @@ class Fleet:
             "load": {},
         }
         self.drop = self.r / "heartbeat-drop"
-        self.refs: list[tuple[float, int]] = []  # (monotonic, planner mode) at the reference port
+        self.refs: list[
+            dict[str, Any]
+        ] = []  # decoded planner/command packets at the reference port
         self.inputs: list[dict[str, Any]] = []  # NavigationInput rows received from the peer
         self.samples: list[dict[str, Any]] = []  # execution status rows
         self.beats: list[tuple[float, int]] = []  # root heartbeats seen by the harness
@@ -409,6 +478,7 @@ class Fleet:
         sub = context.socket(zmq.SUB)
         sub.setsockopt(zmq.LINGER, 0)
         sub.setsockopt(zmq.SUBSCRIBE, b"planner")
+        sub.setsockopt(zmq.SUBSCRIBE, b"command")
         sub.connect(two_host.tcp(self.sim.reference))
         with (self.r / "references.jsonl").open("w") as log:
             while not self.stop_threads.is_set():
@@ -416,9 +486,12 @@ class Fleet:
                     continue
                 packet = sub.recv()
                 now = time.monotonic()
-                mode = int.from_bytes(packet[MODE_OFFSET : MODE_OFFSET + 4], "little", signed=True)
-                self.refs.append((now, mode))
-                log.write(json.dumps({"monotonic": now, "mode": mode}) + "\n")
+                row = decode_reference(packet)
+                if row is None:
+                    continue
+                row["monotonic"] = now
+                self.refs.append(row)
+                log.write(json.dumps(row) + "\n")
         sub.close()
 
     def sample(self) -> None:
@@ -526,7 +599,25 @@ class Fleet:
 
     def walks(self, start: float, end: float = math.inf) -> list[float]:
         """Times of non-zero walk commands (planner mode 1) at the reference port."""
-        return [t for t, mode in list(self.refs) if mode == 1 and start <= t <= end]
+        return [
+            r["monotonic"]
+            for r in list(self.refs)
+            if r["topic"] == "planner" and r["mode"] == 1 and start <= r["monotonic"] <= end
+        ]
+
+    def after_stop(self, event: float, end: float) -> dict[str, Any]:
+        """The stop's `end` command time and the idle check from the limit until ``end``."""
+        rows = [r for r in list(self.refs) if event <= r["monotonic"] <= end]
+        ends = [r["monotonic"] for r in rows if r.get("action") == "end"]
+        limit = event + STOP_LIMIT_S
+        return {
+            "end_command_after_event_s": ends[0] - event if ends else None,
+            "planner_packets_event_to_limit": sum(
+                r["topic"] == "planner" and r["monotonic"] < limit for r in rows
+            ),
+            "checked_until_s": end - event,
+            **idle_rows([r for r in rows if r["monotonic"] >= limit]),
+        }
 
     def latched_since(self, mark: float) -> bool:
         return any(r.get("latched") for r in list(self.samples) if r["monotonic"] >= mark)
@@ -990,10 +1081,10 @@ class Fleet:
         beats = [t for t, _ in self.beats if t_drop - 0.5 <= t <= (t_expiry or t_drop)]
         beat_gap = max(np.diff(beats), default=math.inf) if len(beats) > 1 else math.inf
         peer_valid = bool(window) and all(r["ready"] and r["fault"] is None for r in window)
-        peer_walking = bool(before) and (before[-1]["vx"] != 0.0 or before[-1]["wz"] != 0.0)
+        peer_walking = bool(window) and all(r["vx"] != 0.0 or r["wz"] != 0.0 for r in window)
         walks_to_expiry = bool(self.walks(t_clear - 0.3, t_clear))
         settled = self.recover(name)
-        resumed = self.walks(t_drop + STOP_LIMIT_S)
+        after = self.after_stop(t_drop, time.monotonic())  # up to the next operator begin
         self.case(
             name,
             fault == "root heartbeat expired"
@@ -1003,7 +1094,7 @@ class Fleet:
             and beat_gap < 0.5
             and idle_s is not None
             and idle_s <= STOP_LIMIT_S
-            and not resumed,
+            and after["idle"],
             reply=walk["reply"],
             pc2_fault=fault,
             expiry_after_drop_s=None if t_expiry is None else t_expiry - t_drop,
@@ -1024,7 +1115,8 @@ class Fleet:
             walk_commands_in_last_0_3s_before_expiry=walks_to_expiry,
             root_heartbeats_drop_to_expiry=len(beats),
             root_heartbeat_max_gap_s=beat_gap,
-            walk_commands_after_stop_until_next_begin=len(resumed),
+            peer_walking_every_input_until_expiry=peer_walking,
+            after_stop_until_next_begin=after,
             **settled,
         )
 
@@ -1053,13 +1145,17 @@ class Fleet:
         )
         try:
             old_goal: Any = self.execution.set_navigation_goal(old, goal)
+            refused = False
         except Exception as exc:
-            old_goal = f"refused: {type(exc).__name__}: {exc}"
+            old_goal = f"{type(exc).__name__}: {exc}"
+            # Only the owner's own refusal counts, not a timeout or a lost link.
+            refused = isinstance(exc, ValueError) and "inactive navigation request" in str(exc)
         agent_reply = self.tool("walk_to", forward_m=1.0, left_m=0.0)
         self.pump(2.0)
-        t_checked = time.monotonic()
-        stayed_idle = not self.walks(t_stop + STOP_LIMIT_S, t_checked) and not self.moving()
+        not_moving = not self.moving()
         settled = self.recover(name)
+        after = self.after_stop(t_stop, time.monotonic())  # up to the new operator begin
+        stayed_idle = not_moving and after["idle"]
         self.begin(name + "_new_request")
         new_reply, _, start = self.walk(1.0)
         try:
@@ -1073,8 +1169,7 @@ class Fleet:
             walking_before
             and idle_s is not None
             and idle_s <= STOP_LIMIT_S
-            and isinstance(old_goal, str)
-            and old_goal.startswith("refused")
+            and refused
             and "Not walking" in agent_reply
             and stayed_idle
             and "Walking" in new_reply
@@ -1088,8 +1183,10 @@ class Fleet:
             pc2_expiry_after_sigstop_s=None if t_expiry is None else t_expiry - t_stop,
             old_request_id=old,
             old_request_goal=old_goal,
+            old_request_refused_by_owner=refused,
             agent_walk_to_after_sigcont=agent_reply,
             idle_after_sigcont=stayed_idle,
+            after_stop_until_new_begin=after,
             new_request_reply=new_reply,
             walked_after_new_request_m=moved,
             settled_after_latch=settled,
@@ -1109,15 +1206,17 @@ class Fleet:
         last = max(self.walks(t_kill - 5.0), default=None)
         idle_s = None if last is None else last - t_kill
         t_expiry, fault = self.first_fault_since(t_kill)
+        after = self.after_stop(t_kill, time.monotonic())
         self.case(
             "root_sigkill_stop",
-            walking_before and idle_s is not None and idle_s <= STOP_LIMIT_S,
+            walking_before and idle_s is not None and idle_s <= STOP_LIMIT_S and after["idle"],
             reply=walk["reply"],
             walk_commands_in_0_5s_before_kill=walking_before,
             last_walk_after_kill_s=idle_s,
             limit_s=STOP_LIMIT_S,
             pc2_fault=fault,
             pc2_expiry_after_kill_s=None if t_expiry is None else t_expiry - t_kill,
+            after_stop=after,
         )
         # The robot is stopped; resume the paused stand-ins' processes so the Host's
         # normal stop path (SIGTERM first) applies to every fragment process.
@@ -1125,16 +1224,17 @@ class Fleet:
         self.resume_paused()
         times = self.cleanup_times(trees, t_kill, wall_kill)
         self.envelope()
-        moved_after = self.walks(t_kill + STOP_LIMIT_S)
+        after = self.after_stop(t_kill, time.monotonic())
         self.case(
             "fragment_cleanup",
-            all(v is not None for host in times.values() for v in host.values())
+            all(trees.values())  # an empty tree would count as gone at once
+            and all(v is not None for host in times.values() for v in host.values())
             and all(host["fragment_tree_gone"] <= CLEANUP_LIMIT_S for host in times.values())
-            and not moved_after,
+            and after["idle"],
             after_kill_s=times,
             fragment_tree_pids={h: [p.pid for p in procs] for h, procs in trees.items()},
             limit_s=CLEANUP_LIMIT_S,
-            walk_commands_after_stop=len(moved_after),
+            after_stop_until_trees_gone=after,
             standing_at_end=True,
         )
 
@@ -1182,15 +1282,17 @@ class Fleet:
         idle_s = None if last is None else last - t_kill
         t_expiry, fault = self.first_fault_since(t_kill)
         self.envelope()
+        after = self.after_stop(t_kill, time.monotonic())
         self.case(
             "workstation_lost_stop",
-            walking_before and idle_s is not None and idle_s <= STOP_LIMIT_S,
+            walking_before and idle_s is not None and idle_s <= STOP_LIMIT_S and after["idle"],
             reply=walk["reply"],
             walk_commands_in_0_5s_before_kill=walking_before,
             last_walk_after_kill_s=idle_s,
             limit_s=STOP_LIMIT_S,
             pc2_fault=fault,
             pc2_expiry_after_kill_s=None if t_expiry is None else t_expiry - t_kill,
+            after_stop=after,
         )
 
     def case_single_robot_path(self) -> None:
@@ -1393,6 +1495,7 @@ def main() -> None:
         "gpu": args.gpu,
         "cpus": sorted(os.sched_getaffinity(0)),
         "blueprint": f"{BLUEPRINT} --disable agent (skills + McpServer, no LLM)",
+        "revision": revision(),
         "hosts_file": hosts,
         "harness_sha256": {
             p.name: sha(p)
