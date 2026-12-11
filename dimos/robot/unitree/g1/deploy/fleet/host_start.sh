@@ -9,7 +9,7 @@
 #   FLEET_HOST_IMAGE   Host image (built from Dockerfile.host). Required.
 #   FLEET_HOST_ROOT    folder for the Host's XDG state/runtime dirs (default: this script's folder)
 #   SONIC_NAV_TASK_ROOT, SONIC_NAV_VERIFY_ROOT   as launch.sh (default: the shared 222/223 install)
-#   SONIC_PROC_ROOT    overrides exist only for the offline test
+#   SONIC_PROC_ROOT, SONIC_SYSFS_ROOT   overrides exist only for the offline test
 set -euo pipefail
 
 usage() { echo 'Usage: host_start.sh --robot <id> --lan-iface <name> --workstation <ip>:<port>' >&2; exit 2; }
@@ -23,8 +23,8 @@ while (($#)); do
     esac
 done
 [[ "$robot" =~ ^[0-9]+$ ]] || usage
-[[ -n "$iface" ]] || usage
-[[ "$workstation" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$ && "${workstation%:*}" != 0.0.0.0 ]] || usage
+[[ "$iface" =~ ^[A-Za-z0-9_.-]+$ ]] || usage  # one plain interface name: no commas, no endpoints
+[[ "$workstation" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]+$ && "${workstation%:*}" != 0.0.0.0 ]] || usage
 : "${FLEET_HOST_IMAGE:?FLEET_HOST_IMAGE is required}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,17 +32,24 @@ root="${FLEET_HOST_ROOT:-$here}"
 verify_root="${SONIC_NAV_VERIFY_ROOT:-/home/unitree/dimos-navigation-verify-20261009}"
 task="${SONIC_NAV_TASK_ROOT:-$verify_root/sonic-navigation-20261013}"
 proc_root="${SONIC_PROC_ROOT:-/proc}"
+sysfs_root="${SONIC_SYSFS_ROOT:-/sys}"
 package="$task/package"
 source_dir="$task/native/gear_sonic_deploy"
 graph_container=dimos-g1-sonic-navigation-graph-20261013
 host_container="dimos-g1-fleet-host-$robot"
 source "$package/checks.sh"
+source "$package/host.env"
+[[ " $(hostname -I) " == *" $PC2_HOST_IP "* ]] \
+    || { echo "payload is for $PC2_HOST_IP, not this host ($(hostname -I))" >&2; exit 1; }
+[[ "$robot" == "$PC2_HOST_ID" ]] \
+    || { echo "Host for robot $robot, but this install and host are robot $PC2_HOST_ID ($PC2_HOST_IP)" >&2; exit 1; }
+[[ -e "$sysfs_root/class/net/$iface" ]] || { echo "No network interface $iface on this host" >&2; exit 1; }
 
 verify_package
 refuse_unaccepted_mount
 refuse_foreign_controllers
 refuse_existing_container "$graph_container"
-refuse_existing_container "$host_container"
+refuse_existing_container "$host_container" Host
 
 mkdir -p "$root/xdg/state" "$root/xdg/run"
 echo "Starting the Host g1-$robot (LAN iface $iface, workstation $workstation); state: $root/xdg"

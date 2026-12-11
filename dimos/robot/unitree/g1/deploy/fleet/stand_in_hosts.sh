@@ -21,7 +21,7 @@ while (($#)); do
     esac
 done
 [[ "$port" =~ ^[0-9]+$ ]] || usage
-if [[ $only == true ]]; then [[ -n "$iface" && -z "$robots" ]] || usage; else [[ "$robots" =~ ^[0-9]+(,[0-9]+)*$ ]] || usage; fi
+if [[ $only == true ]]; then [[ "$iface" =~ ^[A-Za-z0-9_.-]+$ && -z "$robots" ]] || usage; else [[ "$robots" =~ ^[0-9]+(,[0-9]+)*$ ]] || usage; fi
 
 run_root="${STAND_IN_ROOT:-$(mktemp -d)}"
 pids=()

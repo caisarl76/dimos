@@ -37,7 +37,7 @@ from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2.test_sonic_navigation_pc
 
 HOST_START = Path(__file__).with_name("host_start.sh")
 STAND_IN = Path(__file__).with_name("stand_in_hosts.sh")
-ARGS = ("--robot", "222", "--lan-iface", "wlan0", "--workstation", "192.168.0.62:7447")
+ARGS = ("--robot", "223", "--lan-iface", "wlan0", "--workstation", "192.168.0.62:7447")
 OTHER = "/home/unitree/GR00T-WholeBodyControl/gear_sonic_deploy/target/release/g1_deploy_onnx_ref"
 
 
@@ -48,6 +48,7 @@ class FakePc2:
         shutil.copy2(HERE / "checks.sh", task / "package/checks.sh")
         self.task_binary = task / "native/gear_sonic_deploy/target/release/g1_deploy_onnx_ref"
         self.pids = ""
+        (Path(env["SONIC_SYSFS_ROOT"]) / "class/net/wlan0").mkdir(parents=True)
 
     def controller(self, exe: str | Path) -> None:
         exe = Path(exe)
@@ -83,7 +84,7 @@ def test_allowed_controller_only_starts_host(fake_pc2) -> None:
     run = (fake_pc2.root / "calls.log").read_text()
     assert "HOST__LISTEN=tcp/127.0.0.1:7447,iface/wlan0" in run and "0.0.0.0" not in run
     assert "HOST__CONNECT=tcp/192.168.0.62:7447" in run and "HOST__SINGLE_RUN=true" in run
-    assert "HOST__NAME=g1-222" in run and "--name dimos-g1-fleet-host-222" in run
+    assert "HOST__NAME=g1-223" in run and "--name dimos-g1-fleet-host-223" in run
 
 
 def test_foreign_subscriber_beside_allowed_refuses(fake_pc2) -> None:
@@ -110,7 +111,7 @@ def test_existing_container_refuses(fake_pc2) -> None:
 def test_host_container_is_checked_too(fake_pc2) -> None:
     ok = fake_pc2.run(*ARGS)
     assert ok.returncode == 0
-    assert "container inspect dimos-g1-fleet-host-222" in (fake_pc2.root / "calls.log").read_text()
+    assert "container inspect dimos-g1-fleet-host-223" in (fake_pc2.root / "calls.log").read_text()
 
 
 @pytest.mark.parametrize(
@@ -118,6 +119,10 @@ def test_host_container_is_checked_too(fake_pc2) -> None:
     [
         ("--robot", "x22"),
         ("--lan-iface", ""),
+        ("--lan-iface", " "),
+        ("--lan-iface", ":7447"),
+        ("--lan-iface", "wlan0,tcp/0.0.0.0:7447"),
+        ("--workstation", "192.168.0.62:7447,tcp/0.0.0.0:7447"),
         ("--workstation", "0.0.0.0:7447"),
         ("--workstation", "192.168.0.62"),
     ],
@@ -127,6 +132,13 @@ def test_bad_args_refuse(fake_pc2, bad) -> None:
     args[args.index(bad[0]) + 1] = bad[1]
     r = fake_pc2.run(*args)
     assert r.returncode == 2 and fake_pc2.docker_runs() == []
+
+
+def test_other_robot_or_missing_iface_refuses(fake_pc2) -> None:
+    r = fake_pc2.run("--robot", "224", *ARGS[2:])  # install and host are 223
+    assert r.returncode == 1 and "robot 223" in r.stderr and fake_pc2.docker_runs() == []
+    r = fake_pc2.run("--robot", "223", "--lan-iface", "nope0", *ARGS[4:])
+    assert r.returncode == 1 and "No network interface" in r.stderr and fake_pc2.docker_runs() == []
 
 
 def test_assembled_payload_launcher_loads_checks(host, tmp_path) -> None:  # noqa: F811
@@ -145,7 +157,7 @@ def test_stand_in_hosts_script_with_fake_dimos(tmp_path) -> None:
     bin_dir.mkdir()
     (bin_dir / "dimos").write_text(
         '#!/usr/bin/env bash\necho "$HOST__NAME $HOST__LISTEN $HOST__SINGLE_RUN $XDG_STATE_HOME"\n'
-        "sleep 30\n"
+        "exec sleep 30\n"
     )
     (bin_dir / "dimos").chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
@@ -161,7 +173,7 @@ def test_stand_in_hosts_script_with_fake_dimos(tmp_path) -> None:
                 break
             time.sleep(0.05)
         proc.terminate()
-        proc.wait(timeout=10)
+        assert proc.wait(timeout=10) == 130  # the trap ran and stopped the Hosts
         logs.update({f"{n}:{p.parent.name}": p.read_text() for p in root.glob("*/host.log")})
     assert "g1-224 tcp/127.0.0.1:7452 true" in logs["0:g1-224"]
     assert "workstation tcp/127.0.0.1:7450,iface/wlan0 false" in logs["1:workstation"]

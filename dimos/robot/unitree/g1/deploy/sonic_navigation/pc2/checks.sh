@@ -32,8 +32,8 @@ refuse_foreign_controllers() {
     fi
 }
 
-refuse_existing_container() {  # $1: container name
+refuse_existing_container() {  # $1: container name, $2: what it is (default Graph)
     if docker container inspect "$1" > /dev/null 2>&1; then
-        echo "Graph container already exists: $1" >&2; exit 1
+        echo "${2:-Graph} container already exists: $1" >&2; exit 1
     fi
 }
