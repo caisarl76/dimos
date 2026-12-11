@@ -2233,6 +2233,122 @@ class Fleet:
         self.results["status"] = "diagnostic"
         self.end_session()
 
+    def host_spy(self, folder: Path, start: float, until: float) -> None:
+        """Every 0.25 s from ``start`` to ``until``: each thread of the workstation Host (its
+        zenoh router) with state, kernel wait channel and CPU ticks from /proc. Every 8th round
+        (about +0, +2, +4, +6 s) also a py-spy --native dump of that one process; it pauses the
+        Host while sampling, so the control event gets the same dumps."""
+        assert self.hosts is not None
+        spy = Path(sys.executable).with_name("py-spy")
+        pid = self.hosts.processes["workstation"].pid
+        folder.mkdir(parents=True)
+        while time.monotonic() < start:
+            time.sleep(0.01)
+        n = 0
+        while time.monotonic() < until:
+            t = time.monotonic()
+            threads = []
+            for task in sorted(Path(f"/proc/{pid}/task").iterdir()):
+                try:
+                    comm = (task / "comm").read_text().strip()
+                    state = (task / "stat").read_text().rsplit(")", 1)[1].split()[0]
+                    wchan = (task / "wchan").read_text().strip()
+                    times = (task / "stat").read_text().rsplit(")", 1)[1].split()[11:13]
+                except OSError:
+                    continue
+                threads.append(f"{task.name} {comm} {state} {wchan} utime,stime={','.join(times)}")
+            native = (
+                subprocess.run(
+                    [str(spy), "dump", "--native", "--pid", str(pid)],
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if n % 8 == 0
+                else SimpleNamespace(stdout="", stderr="")
+            )
+            (folder / f"host-{n:02d}.txt").write_text(
+                f"monotonic {t} after_event_s {t - start}\n"
+                + "\n".join(threads)
+                + "\n\n"
+                + native.stdout
+                + native.stderr
+            )
+            n += 1
+            time.sleep(max(0.0, t + 0.25 - time.monotonic()))
+
+    def run_diag_events(self) -> None:
+        """Diagnostic only (after diagnostic TF run 02 showed the stall follows case (0), not
+        the TF block): one event at a time, each watched for 10 s with per-robot stall
+        summaries and Host thread records from +0.3 s to +8 s. Events: the DDS recorders
+        stop (no session begun yet); 222's session ends after a walk; 224's session ends
+        after a walk; nothing (control)."""
+        self.dumped = True
+        for fleet in self.group:
+            threading.Thread(target=fleet.read_refs, daemon=True).start()
+        for fleet in self.group:
+            fleet.sim.start(self)
+        self.start_recorders()
+        self.start_session("a")
+        threading.Thread(target=self.sample_load, daemon=True).start()
+        for fleet in self.group:
+            fleet.await_ready()
+        for fleet in self.group:
+            fleet.check_affinity()
+        for fleet in self.group:
+            fleet.robot_run()["truth_setup"] = fleet.truth_setup()
+        trials = []
+
+        def watch(name: str, event: Any) -> None:
+            self.pump(8.0)
+            prepared = event("prepare")
+            start = time.monotonic()
+            self.mark(f"event {name}")
+            spy = threading.Thread(
+                target=self.host_spy,
+                args=(self.out / "diag" / name, start + 0.3, start + 8.0),
+                daemon=True,
+            )
+            spy.start()
+            event("fire")
+            self.pump(max(0.0, start + 10.0 - time.monotonic()))
+            spy.join(timeout=30.0)
+            trials.append(
+                {
+                    "event": name,
+                    "prepared": prepared,
+                    "robots": {
+                        f.id: stall_summary(list(f.samples), list(f.inputs), start, start + 10.0)
+                        for f in self.group
+                    },
+                }
+            )
+            print(f"EVENT {name}: {json.dumps(trials[-1], default=str)}")
+
+        def recorders(step: str) -> Any:
+            return None if step == "prepare" else self.stop_recorders()
+
+        def session_end(fleet: Fleet) -> Any:
+            def event(step: str) -> Any:
+                if step == "prepare":
+                    fleet.begin("diag")
+                    _, _, start = fleet.walk(GOAL_M)
+                    fleet.wait(lambda: fleet.walked(start) >= 0.3, 20.0, "diag walking")
+                    return {"walked_m": fleet.walked(start)}
+                fleet.execution.end_navigation()
+                fleet.tele(0.0, 0.0)
+                return None
+
+            return event
+
+        watch("recorders-stop", recorders)
+        watch("session-end-222", session_end(self.group[0]))
+        watch("session-end-224", session_end(self.group[1]))
+        watch("nothing", lambda step: None)
+        self.results["diagnostic_events"] = trials
+        self.results["status"] = "diagnostic"
+        self.end_session()
+
     # ---- the session -----------------------------------------------------------------
     def run(self) -> None:
         threading.Thread(target=self.read_refs, daemon=True).start()
@@ -2304,6 +2420,11 @@ def main() -> None:
         action="store_true",
         help="S4 robots only: TF block trials with stall summaries (diagnostic, not a verdict)",
     )
+    parser.add_argument(
+        "--diagnose-events",
+        action="store_true",
+        help="S4 robots only: one event at a time with stall summaries (diagnostic)",
+    )
     args = parser.parse_args()
     isolated(args.host_netns)
     robots = args.robots.split(",")
@@ -2345,7 +2466,9 @@ def main() -> None:
         fleet.results = lead.results
     manifest = {
         "robots": robots,
-        "stage": ("S4 TF diagnostic (not a verdict)" if args.diagnose_tf else "S4")
+        "stage": (
+            "S4 diagnostic (not a verdict)" if args.diagnose_tf or args.diagnose_events else "S4"
+        )
         if robots == S4_ROBOTS
         else "S3",
         "netns": os.readlink("/proc/self/ns/net"),
@@ -2381,7 +2504,12 @@ def main() -> None:
     results = lead.results
     try:
         if robots == S4_ROBOTS:
-            lead.run_diag_tf() if args.diagnose_tf else lead.run_s4()
+            if args.diagnose_events:
+                lead.run_diag_events()
+            elif args.diagnose_tf:
+                lead.run_diag_tf()
+            else:
+                lead.run_s4()
         else:
             lead.run()
     except Exception as exc:
