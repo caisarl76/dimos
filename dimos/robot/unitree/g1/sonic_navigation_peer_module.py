@@ -164,7 +164,11 @@ class SonicNavigationPeerModule(Module):
                 if not self.config.g.zenoh_domain:
                     raise RuntimeError("require_root_heartbeat needs a run id (g.zenoh_domain)")
                 self._heartbeat.subscribe(self.config.g.zenoh_domain, self.config.g)
-            super().start()
+            try:
+                super().start()
+            except Exception:
+                self._heartbeat.close()
+                raise
             handlers = {
                 "cmd_vel": self.observe_cmd_vel,
                 "lidar_raw": self.observe_lidar_raw,
@@ -334,12 +338,20 @@ class SonicNavigationPeerModule(Module):
         with self._lock:
             now = monotonic()
             readiness = self._monitor.snapshot(now=now)
+            if self._heartbeat_lost() and self._velocity is not None:
+                # Loss is a new sample, so the relay never sees one sequence change velocity.
+                self._velocity = None
+                self._source_sequence += 1
             velocity = self._velocity
             if self._command_fault is not None:
                 readiness = replace(readiness, ready=False, fault=self._command_fault)
             if self._heartbeat_lost():
-                readiness = replace(readiness, ready=False, fault="root heartbeat expired")
-                velocity = None
+                fault = (
+                    "peer root heartbeat expired"
+                    if self._heartbeat.watch.seen()
+                    else "root heartbeat not seen"
+                )
+                readiness = replace(readiness, ready=False, fault=fault)
             return NavigationPollReply(
                 correlation_id,
                 self._request_id,

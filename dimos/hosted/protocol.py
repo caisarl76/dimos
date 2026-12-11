@@ -38,6 +38,12 @@ def run_module_rpc_namespace(run_id: str, host_id: str) -> str:
     return RUN_MODULE_RPC_NAMESPACE.format(run_id=run_id, host_id=host_id)
 
 
+def is_hosted_rpc_name(rpc_name: str | None) -> bool:
+    """True for a module of a Host fragment (``runs/<run>/hosts/<host>/modules/...``)."""
+    parts = (rpc_name or "").split("/")
+    return parts[:1] == ["runs"] and parts[2:3] == ["hosts"]
+
+
 def run_module_rpc_name(run_id: str, host_id: str, module_name: str) -> str:
     """Return the run- and Host-scoped logical RPC name for a module."""
     return RUN_MODULE_RPC_NAME.format(

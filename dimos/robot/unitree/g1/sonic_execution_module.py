@@ -43,6 +43,7 @@ from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
 from dimos.hosted.heartbeat import RootHeartbeatGate
+from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.unitree.g1.sonic_feedback import (
     MAX_PACKET_BYTES,
@@ -244,8 +245,7 @@ class SonicExecutionModule(Module):
 
     def _check_heartbeat_config(self) -> None:
         config = self.config
-        rpc_name = config.rpc_name or ""
-        if rpc_name.startswith("runs/"):  # a hosted fragment of a fleet run
+        if is_hosted_rpc_name(config.rpc_name):  # a Host fragment of a fleet run
             if config.navigation_enabled and not config.require_root_heartbeat:
                 raise RuntimeError("a hosted navigation module requires require_root_heartbeat")
             if config.heartbeat_drop_flag is not None and not config.g.simulation:

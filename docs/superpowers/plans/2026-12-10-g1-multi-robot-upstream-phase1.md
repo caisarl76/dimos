@@ -353,7 +353,7 @@ Existing single-robot frame tests stay unchanged and green.
 
 **Interfaces:**
 - Consumes: `HeartbeatWatch`, `subscribe_root_heartbeat` (Task 3). Run id = `self.config.g.zenoh_domain` (hosted pins it to the run id).
-- Produces config fields on both modules: `require_root_heartbeat: bool = False`, `root_heartbeat_expiry_seconds: float = 1.0`, `heartbeat_drop_flag: Path | None = None`. Fault text `"root heartbeat expired"`. "Hosted fragment" = `self.config.rpc_name` starts with `"runs/"`.
+- Produces config fields on both modules: `require_root_heartbeat: bool = False`, `root_heartbeat_expiry_seconds: float = 1.0`, `heartbeat_drop_flag: Path | None = None`. Fault text `"root heartbeat expired"`. "Hosted fragment" = `self.config.rpc_name` has the shape `runs/<run>/hosts/<host>/modules/...` (`is_hosted_rpc_name`); a plain coordinator also names modules `runs/<uuid>/modules/...`, which is not hosted.
 
 - [ ] **Step 1: Write the failing tests** (inject a `HeartbeatWatch` with a fake clock)
 

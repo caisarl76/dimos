@@ -875,6 +875,7 @@ def test_peer_heartbeat_loss_stops_commands_and_cancels_once(peers, clock):
     peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
     assert peer.poll_reply("c").twist is None  # fail closed before the first heartbeat
     peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
     assert peer.poll_reply("c").twist is not None
     with ThreadPoolExecutor(max_workers=1) as worker:
         peer._cancel_on_heartbeat_loss(worker)
@@ -894,3 +895,38 @@ def test_peer_default_ignores_heartbeat(peers):
         peer._cancel_on_heartbeat_loss(worker)
     planner.cancel_goal.assert_not_called()
     assert peer.poll_reply("c").twist is not None
+
+
+def test_peer_loss_is_a_new_sample_the_relay_accepts(peers, relays):
+    peer, _ = peers(require_root_heartbeat=True)
+    relay = relays()
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert relay.accept_poll(peer.poll_reply("a"), t0=10, t1=10.01).ready
+    hb_time[0] = 1.01
+    lost = relay.accept_poll(peer.poll_reply("b"), t0=10.1, t1=10.11)
+    assert not lost.ready and lost.fault == "peer root heartbeat expired"
+    peer._heartbeat.observe(2)  # the heartbeat returns
+    peer.observe_cmd_vel(Twist(angular=Vector3(0, 0, 0.3)))
+    back = relay.accept_poll(peer.poll_reply("c"), t0=10.2, t1=10.21)
+    assert back.fault != "cached_velocity_changed"
+    assert relay._reset_fault is None
+
+
+def test_peer_before_first_heartbeat_says_not_seen(peers):
+    peer, _ = peers(require_root_heartbeat=True)
+    assert peer.poll_reply("a").readiness.fault == "root heartbeat not seen"
+
+
+def test_peer_start_without_run_id_refused_and_stop_unsubscribes(peers, mocker):
+    peer, _ = peers(require_root_heartbeat=True)
+    with pytest.raises(RuntimeError, match="run id"):
+        peer.start()
+    unsubscribe = mocker.Mock()
+    mocker.patch("dimos.hosted.heartbeat.subscribe_root_heartbeat", return_value=unsubscribe)
+    peer._heartbeat.subscribe("r1", peer.config.g)
+    peer.stop()
+    unsubscribe.assert_called_once()

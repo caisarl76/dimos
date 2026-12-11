@@ -779,6 +779,19 @@ def navigating_hb(execution_config, peer, mocker, clock, no_zenoh):
     )
 
 
+def test_plain_coordinator_rpc_name_is_not_hosted(execution_config, peer, mocker):
+    name = f"runs/{uuid4().hex}/modules/SonicExecutionModule"
+    for module, *_ in _navigating(execution_config, peer, mocker, rpc_name=name):
+        assert module.get_navigation_status()["phase"] in ("rearming", "active")
+
+
+def test_stop_unsubscribes(navigating_hb, no_zenoh):
+    module, *_ = navigating_hb
+    unsubscribe = no_zenoh.return_value
+    module.stop()
+    unsubscribe.assert_called_once()
+
+
 def test_default_mode_ignores_heartbeat(navigating):
     module, *_ = navigating
     assert not module._heartbeat.watch.seen()
@@ -800,9 +813,12 @@ def test_expiry_fails_open_request_and_sends_end(navigating_hb, clock, peer):
     wait_until(lambda: module.get_navigation_status()["phase"] == "fault", timeout=1)
     assert module.get_navigation_status()["fault"] == "root heartbeat expired"
     wait_until(lambda: any(p.startswith(b"command") for p in peer.snapshot()[count:]), timeout=1)
+    time.sleep(0.1)
+    after = peer.snapshot()[count:]
+    end = next(i for i, p in enumerate(after) if p.startswith(b"command"))
+    assert not any(p.startswith(b"planner") for p in after[:end])  # no motion before the end
     assert all(
-        not p.startswith(b"planner") or struct.unpack("<i", p[1287:1291])[0] == 0
-        for p in peer.snapshot()[-3:]
+        struct.unpack("<i", p[1287:1291])[0] == 0 for p in after[end:] if p.startswith(b"planner")
     )
 
 
@@ -849,7 +865,7 @@ def test_heartbeat_required_without_run_id_fails_start(execution_config):
     assert module.get_status()["reference_endpoint"] == ""
 
 
-HOSTED = "runs/r1/hosts/h/modules/sonic"
+HOSTED = "runs/r1/hosts/h/modules/SonicExecutionModule"
 
 
 def test_hosted_fragment_without_heartbeat_fails_start(execution_config):
