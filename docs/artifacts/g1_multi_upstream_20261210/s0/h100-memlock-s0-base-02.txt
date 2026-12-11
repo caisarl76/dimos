@@ -1,0 +1,20 @@
+container dimos-a2-s0-base-02 image sha256:e39d0d7e3ffcde8540871a877d44b8f7563cf7d7b3dc8b43bd80c89e12eec47f
+1 bash -c set -e; mkdir -p /tmp/home     uv pip install -q --python /opt/venv/dimos/bin/python --no-deps -e /home/jih     uv pip install -q --python /opt/venv/sim/bin/python --no-deps -e /home/jihun     echo /home/jihun/work/GR00T-WholeBodyControl > /opt/venv/sim/lib/python3.10/     set +e     docs/artifacts/g1_navigation_sonic_20261013/run_two_host.sh s0-base-02; rc=$     tail -4 docs/artifacts/g1_navigation_sonic_20261013/two-host-sim/s0-base-02.  Max locked memory         unlimited            unlimited            bytes     
+101 timeout --signal=TERM --kill-after=30s 900 unshare --user --map-root-user --net      set -euo pipefail     ip link set lo up     ulimit -l 524288  # 512 MiB per process: 2.4x the 216 MiB measured with peer     cd "$ROOT"     export PYTHONPATH="$ROOT:$GROOT"     export PYTHONDONTWRITEBYTECODE=1     exec .venv/bin/python -u docs/artifacts/g1_navigation_sonic_20261013/demo_na  two-host /home/jihun/work/dimos-g1-multi-merge/docs/artifacts/g1_navigation_son  Max locked memory         unlimited            unlimited            bytes     
+102 .venv/bin/python -u docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_  Max locked memory         536870912            536870912            bytes     
+137 /home/jihun/work/GR00T-WholeBodyControl/.venv_sim/bin/python -u /home/jihun/work  Max locked memory         536870912            536870912            bytes     
+283 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+284 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+285 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+286 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+287 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+453 unshare --time --monotonic 10000 --fork --kill-child /home/jihun/work/dimos-g1-m  Max locked memory         536870912            536870912            bytes     
+455 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -u /home/jihun/work/dimos  Max locked memory         536870912            536870912            bytes     
+496 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+497 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+498 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+499 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+500 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+501 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+502 /home/jihun/work/dimos-g1-multi-merge/.venv/bin/python -B -c from multiprocessin  Max locked memory         536870912            536870912            bytes     
+5784 bash -c for p in $(pgrep -f python); do printf "%s %s %s\n" $p "$(tr "\0" " " <   Max locked memory         unlimited            unlimited            bytes     
