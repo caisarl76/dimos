@@ -432,3 +432,73 @@ def test_stall_summary_finds_rpc_errors_and_gaps() -> None:
     assert math.isclose(stalled["max_input_gap_from_s"], 3.2, abs_tol=0.03)
     # Nothing at all in the window is one gap over the whole window.
     assert fleet_module.stall_summary([], [], 0.0, 2.0)["max_input_gap_s"] == 2.0
+
+
+def load_fleet_site(monkeypatch: pytest.MonkeyPatch, **env: str) -> object:
+    """fleet-site/sitecustomize.py as a module, with only the given SONIC_* variables set."""
+    for name in (
+        "SONIC_TWO_HOST_OUTPUT",
+        "SONIC_FLEET_PIDS",
+        "SONIC_FLEET_TF_BLOCK",
+        "SONIC_FLEET_COSTMAP_BLOCK",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(sys, "meta_path", list(sys.meta_path))  # hooks vanish after the test
+    spec = importlib.util.spec_from_file_location(
+        "fleet_site", HERE / "fleet-site/sitecustomize.py"
+    )
+    assert spec is not None and spec.loader is not None
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)
+    return site
+
+
+def test_costmap_switch_is_installed_only_in_the_sim_harness(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    before = len(sys.meta_path)
+    load_fleet_site(monkeypatch)
+    assert len(sys.meta_path) == before  # no SONIC_* variable: no hook at all
+    load_fleet_site(monkeypatch, SONIC_FLEET_COSTMAP_BLOCK=str(tmp_path))
+    hooks = [f for f in sys.meta_path if getattr(f, "name", None) == "dimos.mapping.costmapper"]
+    assert len(hooks) == 1
+
+
+def test_costmap_switch_drops_only_the_flagged_namespace(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    site = load_fleet_site(monkeypatch)
+
+    class Out:
+        def __init__(self) -> None:
+            self.sent: list = []
+
+        def publish(self, message: object) -> None:
+            self.sent.append(message)
+
+    class CostMapper:
+        def __init__(self, **kwargs: object) -> None:
+            self.namespace = str(kwargs["namespace"])
+            self.global_costmap = Out()
+
+    site.block_costmap(SimpleNamespace(CostMapper=CostMapper), tmp_path)
+    a, b = CostMapper(namespace="g1_222"), CostMapper(namespace="g1_224")
+    (tmp_path / "g1_222").touch()
+    for mapper in (a, b):
+        mapper.global_costmap.publish(1)
+    assert (a.global_costmap.sent, b.global_costmap.sent) == ([], [1])
+    (tmp_path / "g1_222").unlink()
+    a.global_costmap.publish(2)
+    assert a.global_costmap.sent == [2]
+
+
+def test_truth_stand_in_pauses_no_zenoh_session() -> None:
+    """Only the root latch (S3 (e)) and the S3 (h) two-host path (its own private router) may
+    SIGSTOP; the fleet truth stand-in must not (S4 Finding 2)."""
+    source = (HERE / "demo_navigation_fleet.py").read_text()
+    calls = [line.strip() for line in source.splitlines() if "signal.SIGSTOP)" in line]
+    assert calls == ["os.kill(self.root.pid, signal.SIGSTOP)", "os.kill(pid, signal.SIGSTOP)"]
+    truth = source[source.index("def truth_setup") : source.index("def resume_paused")]
+    assert "SIGSTOP)" not in truth and "signal.SIGTERM" in truth

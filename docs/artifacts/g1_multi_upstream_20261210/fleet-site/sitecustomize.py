@@ -24,6 +24,11 @@ hooks come in here instead:
 - SONIC_FLEET_TF_BLOCK: a folder; while ``<folder>/<namespace>`` exists, the sensor receiver of
   that namespace drops its TF publication (the base edge odom -> base_link) and keeps every other
   output (S4 (a)). No production module has this switch.
+- SONIC_FLEET_COSTMAP_BLOCK: a folder; while ``<folder>/<namespace>`` exists, the CostMapper of
+  that namespace drops its ``global_costmap`` output and keeps reading its input (the truth
+  stand-in, which publishes a synthetic costmap). It replaces pausing the CostMapper worker: a
+  frozen zenoh session fills the shared router's send queue and a blocking send to it holds
+  the router up to zenoh's wait_before_close (5 s), stalling every robot (S4 Finding 2).
 """
 
 import importlib.machinery
@@ -35,6 +40,7 @@ import sys
 _TWO_HOST = Path(__file__).resolve().parents[2] / "g1_navigation_sonic_20261013"
 _WORKER = "dimos.core.coordination.python_worker"
 _RECEIVER = "dimos.robot.unitree.g1.sonic_navigation_sensor_module"
+_COSTMAPPER = "dimos.mapping.costmapper"
 
 
 class _AfterImport:
@@ -91,6 +97,25 @@ def block_tf(module, folder):  # type: ignore[no-untyped-def]
     receiver.observe_lio_odometry = observe_lio_odometry
 
 
+def block_costmap(module, folder):  # type: ignore[no-untyped-def]
+    """The CostMapper's global_costmap publish, dropped while ``folder/<namespace>`` exists."""
+    mapper = module.CostMapper
+    init = mapper.__init__
+
+    def init_and_gate(self, **kwargs):  # type: ignore[no-untyped-def]
+        init(self, **kwargs)
+        out = self.global_costmap
+        publish, flag = out.publish, Path(folder) / self.namespace
+
+        def maybe_publish(message):  # type: ignore[no-untyped-def]
+            if not flag.exists():
+                publish(message)
+
+        out.publish = maybe_publish
+
+    mapper.__init__ = init_and_gate
+
+
 if os.environ.get("SONIC_TWO_HOST_OUTPUT"):
     _spec = importlib.util.spec_from_file_location(
         "demo_navigation_dds_finder", _TWO_HOST / "demo_navigation_dds_finder.py"
@@ -104,3 +129,6 @@ if os.environ.get("SONIC_FLEET_PIDS"):
 if os.environ.get("SONIC_FLEET_TF_BLOCK"):
     _folder = os.environ["SONIC_FLEET_TF_BLOCK"]
     sys.meta_path.insert(0, _AfterImport(_RECEIVER, lambda m: block_tf(m, _folder)))
+if os.environ.get("SONIC_FLEET_COSTMAP_BLOCK"):
+    _costmaps = os.environ["SONIC_FLEET_COSTMAP_BLOCK"]
+    sys.meta_path.insert(0, _AfterImport(_COSTMAPPER, lambda m: block_costmap(m, _costmaps)))

@@ -865,6 +865,7 @@ class Fleet:
             ),
             "SONIC_FLEET_PIDS": str(pids),
             "SONIC_FLEET_TF_BLOCK": str(self.out / "tf-block"),
+            "SONIC_FLEET_COSTMAP_BLOCK": str(self.out / "costmap-block"),
             "G1_SONIC_HOSTS_FILE": str(self.out / "hosts.json"),
         }
         robots = [f.id for f in self.group]
@@ -1091,8 +1092,11 @@ class Fleet:
             self.publish["costmap"].broadcast(None, grid)
 
     def truth_setup(self) -> dict[str, Any]:
-        """As the two-host obstacle setup: pause PointLIO and the CostMapper worker, publish
-        their outputs from truth."""
+        """As the two-host obstacle setup, publish PointLIO's and the CostMapper's outputs from
+        truth. Neither is paused: a SIGSTOPped zenoh session stalls the shared router for
+        every robot (S4 Finding 2). PointLIO's native process is ended (SIGTERM; its module
+        logs the exit and stops itself); the CostMapper keeps running with its output dropped
+        by the sim-only fleet-site switch (flag costmap-block/<namespace>)."""
         assert self.hosts is not None
         pids = self.out / f"pids-{self.session}"
         modules: dict[int, list[str]] = {}
@@ -1110,20 +1114,26 @@ class Fleet:
         assert len(lio) == 1 and len(cost) == 1, (lio, modules)
         # Pausing it pauses nothing else.
         assert modules[cost[0]] == [f"CostMapper-{self.ns}"], modules
-        for pid in (lio[0], cost[0]):
-            os.kill(pid, signal.SIGSTOP)
-            self.paused.append(pid)
+        flag = self.out / "costmap-block" / self.ns
+        flag.parent.mkdir(exist_ok=True)
+        flag.touch()
+        os.kill(lio[0], signal.SIGTERM)
+        psutil.Process(lio[0]).wait(timeout=10.0)
         self.truth = self.synthetic = True
         self.obstacles = []
         settled = self.settle("truth_setup")
         self.wait(self.link_ready, 30.0, "truth pose readiness")
         return {
-            "paused": {"pointlio_native": lio[0], "CostMapper": cost[0]},
+            "pointlio_native_ended": lio[0],
+            "costmap_output_dropped": {"CostMapper worker": cost[0], "flag": str(flag)},
             "workers": modules,
             **settled,
         }
 
     def resume_paused(self) -> None:
+        """The CostMapper's output back on; any process paused by the S3 (h) two-host path
+        resumed."""
+        (self.out / "costmap-block" / self.ns).unlink(missing_ok=True)
         for pid in self.paused:
             try:
                 os.kill(pid, signal.SIGCONT)
@@ -2470,20 +2480,24 @@ class Fleet:
             self.pump(4.0)
         walk_start = time.monotonic()
         self.mark(f"{variant} walk start")
-        if variant == "as-case-0":
+        if variant in ("as-case-0", "case-0-a"):
             self.case_dds_isolation()
         else:
             self.walk_end_222(variant)
         walk_end = time.monotonic()
         self.mark(f"{variant} walk end")
-        flag = self.out / "tf-block" / "g1_224"
-        flag.parent.mkdir(exist_ok=True)
         start = time.monotonic()
-        self.mark("trial start")
-        flag.touch()
-        self.pump(3.5)
-        flag.unlink()
-        self.mark("trial end")
+        if variant == "case-0-a":  # the S4 cases themselves, after the stand-in fix
+            self.mark("case_tf_isolation")
+            self.case_tf_isolation()
+        else:
+            flag = self.out / "tf-block" / "g1_224"
+            flag.parent.mkdir(exist_ok=True)
+            self.mark("trial start")
+            flag.touch()
+            self.pump(3.5)
+            flag.unlink()
+            self.mark("trial end")
         self.pump(max(0.0, start + 8.5 - time.monotonic()))
         ss_stop.set()
         result = {
@@ -2572,7 +2586,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--diagnose-trigger",
-        choices=["as-case-0", "no-recorders", "recorders-before"],
+        choices=["as-case-0", "no-recorders", "recorders-before", "case-0-a"],
         help="S4 robots only: which part of case (0) sets off the stall (diagnostic)",
     )
     parser.add_argument(
