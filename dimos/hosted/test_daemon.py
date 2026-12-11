@@ -539,6 +539,23 @@ def test_a_watch_tick_reaps_an_exited_fragment(host_setup: dict[str, Any]) -> No
     assert daemon.status(fragment.run_id).error == "Deployment process exited with code 3"
 
 
+def test_the_first_poll_without_the_root_is_logged_once(
+    host_setup: dict[str, Any], mocker: MockerFixture
+) -> None:
+    daemon = host_setup["daemon"]
+    fragment = host_setup["fragment"]
+    daemon.start(fragment)
+    mocker.patch.object(daemon, "_root_alive", return_value=False)
+    info = mocker.patch("dimos.hosted.daemon.logger.info")
+    lost: dict[str, float] = {}
+
+    daemon._watch_tick(lost)
+    daemon._watch_tick(lost)
+
+    assert [call.args[0] for call in info.call_args_list] == ["Blueprint root not seen"]
+    assert daemon.describe().active_run_ids == (fragment.run_id,)  # inside the grace period
+
+
 def test_a_run_stops_once_its_root_is_gone_across_linked_routers(
     host_setup: dict[str, Any], tmp_path: Path
 ) -> None:

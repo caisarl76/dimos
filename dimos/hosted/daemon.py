@@ -173,10 +173,10 @@ class HostDaemon:
         for run_id in run_ids:
             if self._root_alive(run_id):
                 lost.pop(run_id, None)
-            elif (
-                time.monotonic() - lost.setdefault(run_id, time.monotonic())
-                >= self.config.run_loss_grace
-            ):
+            elif run_id not in lost:
+                lost[run_id] = time.monotonic()
+                logger.info("Blueprint root not seen", run_id=run_id)
+            elif time.monotonic() - lost[run_id] >= self.config.run_loss_grace:
                 logger.warning("Blueprint root gone, stopping its run", run_id=run_id)
                 lost.pop(run_id)
                 self._stop_run(run_id)
