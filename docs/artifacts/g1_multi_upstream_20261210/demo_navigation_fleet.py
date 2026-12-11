@@ -2301,7 +2301,12 @@ class Fleet:
 
         def watch(name: str, event: Any) -> None:
             self.pump(8.0)
-            prepared = event("prepare")
+            try:
+                prepared = event("prepare")
+            except Exception as exc:  # e.g. a robot not ready: record, skip this event
+                trials.append({"event": name, "skipped": f"{type(exc).__name__}: {exc}"})
+                print(f"EVENT {name}: {json.dumps(trials[-1])}")
+                return
             start = time.monotonic()
             self.mark(f"event {name}")
             spy = threading.Thread(
@@ -2341,10 +2346,15 @@ class Fleet:
 
             return event
 
-        watch("recorders-stop", recorders)
+        # Events run 01: recorders-stop alone (no session yet) gave no stall; 222 was then not
+        # ready (source_stamp_rollback:global_costmap, a truth stand-in race). Run 02 order:
+        # as S4 (0) ends, the session end first while the recorders still run.
         watch("session-end-222", session_end(self.group[0]))
-        watch("session-end-224", session_end(self.group[1]))
         watch("nothing", lambda step: None)
+        watch("recorders-stop", recorders)
+        watch("session-end-224", session_end(self.group[1]))
+        watch("session-end-222-again", session_end(self.group[0]))
+        watch("nothing-again", lambda step: None)
         self.results["diagnostic_events"] = trials
         self.results["status"] = "diagnostic"
         self.end_session()
