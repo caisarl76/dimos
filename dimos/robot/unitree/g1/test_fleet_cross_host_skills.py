@@ -21,7 +21,7 @@ from typing import Any
 
 import requests
 
-from dimos.robot.unitree.g1.fleet_cross_host_fixtures import (  # noqa: F401
+from dimos.robot.unitree.g1.fleet_test_support import (  # noqa: F401
     ThreeHosts,
     ToyFleet,
     three_hosts,
