@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 import concurrent.futures
+import dataclasses
 import json
 import os
 import time
@@ -70,6 +71,28 @@ app.state.sse_queues = []
 app.state.event_loop = None
 app.state.cap_registry = CapabilityRegistry()
 app.state.cap_acquire_timeout = DEFAULT_CAP_ACQUIRE_TIMEOUT
+
+
+def qualified_tool_name(instance_name: str | None, func_name: str) -> str:
+    """Prefix a skill name with its blueprint namespace, e.g. `g1_222__walk_to`.
+
+    Un-namespaced modules (no "/" in the instance name) keep the plain name.
+    """
+    namespace = (instance_name or "").rpartition("/")[0]
+    if not namespace:
+        return func_name
+    return f"{namespace.replace('/', '__')}__{func_name}"
+
+
+def _qualified_skill(instance_name: str | None, s: SkillInfo) -> SkillInfo:
+    """Copy of `s` under its qualified name, with a `[robot <namespace>]` description prefix."""
+    name = qualified_tool_name(instance_name, s.func_name)
+    if name == s.func_name:
+        return s
+    namespace = (instance_name or "").rpartition("/")[0]
+    schema = json.loads(s.args_schema)
+    schema["description"] = f"[robot {namespace}] {schema.get('description') or ''}".rstrip()
+    return dataclasses.replace(s, func_name=name, args_schema=json.dumps(schema))
 
 
 def _jsonrpc_result(req_id: Any, result: Any) -> dict[str, Any]:
@@ -414,15 +437,20 @@ class McpServer(Module):
         # One RPC per module, in parallel: a worker still warming up blocks
         # its call on the langchain import.
         per_module = safe_thread_map(modules, lambda module: module.get_skills() or [])
-        app.state.skills = [skill_info for skills in per_module for skill_info in skills]
-        app.state.skills_by_name = {s.func_name: s for s in app.state.skills}
-        app.state.rpc_calls = {
-            skill_info.func_name: RpcCall(
-                None, self.rpc, skill_info.func_name, module.remote_name, []
-            )
-            for module, skills in zip(modules, per_module, strict=True)
-            for skill_info in skills
-        }
+        qualified: dict[str, tuple[SkillInfo, RpcCall, str]] = {}
+        for module, skills in zip(modules, per_module, strict=True):
+            for skill_info in skills:
+                q_info = _qualified_skill(module.instance_name, skill_info)
+                if q_info.func_name in qualified:
+                    raise RuntimeError(
+                        f"Duplicate MCP tool '{q_info.func_name}': provided by modules "
+                        f"'{qualified[q_info.func_name][2]}' and '{module.instance_name}'"
+                    )
+                call = RpcCall(None, self.rpc, skill_info.func_name, module.remote_name, [])
+                qualified[q_info.func_name] = (q_info, call, module.instance_name)
+        app.state.skills = [q[0] for q in qualified.values()]
+        app.state.skills_by_name = {name: q[0] for name, q in qualified.items()}
+        app.state.rpc_calls = {name: q[1] for name, q in qualified.items()}
 
     @skill
     def server_status(self) -> str:
