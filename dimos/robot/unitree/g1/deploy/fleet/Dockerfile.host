@@ -1,0 +1,13 @@
+# Host image for a pc2: the SONIC navigation base image plus a checkout of this repo.
+#   docker build --build-arg BASE_IMAGE=<image built from pc2/Dockerfile.base> -f Dockerfile.host <checkout>
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+USER nav
+ENV UV_PROJECT_ENVIRONMENT=/opt/dimos/.venv UV_LINK_MODE=copy PYTHONDONTWRITEBYTECODE=1
+# TODO(Task 14): make the in-container git revision self-contained (this checkout has no .git).
+COPY --chown=nav:nav . /opt/dimos
+WORKDIR /opt/dimos
+RUN uv sync --frozen --no-dev
+ENV PATH=/opt/dimos/.venv/bin:$PATH
+CMD ["dimos", "host", "start", "-f"]

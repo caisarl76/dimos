@@ -5,15 +5,16 @@
 # robot command, and installs nothing on the host.
 set -euo pipefail
 
-verify_root=/home/unitree/dimos-navigation-verify-20261009
+verify_root="${SONIC_NAV_VERIFY_ROOT:-/home/unitree/dimos-navigation-verify-20261009}"
 task="${SONIC_NAV_TASK_ROOT:-$verify_root/sonic-navigation-20261013}"
 package="$task/package"
-original=/home/unitree/GR00T-WholeBodyControl
-image=dimos-g1-sonic-navigation:20261013
+original="${SONIC_NAV_ORIGINAL:-/home/unitree/GR00T-WholeBodyControl}"  # read-only; override is for the offline test
+image="${SONIC_NAV_IMAGE_TAG:-dimos-g1-sonic-navigation:20261013}"
 log="$task/provision"
 
 cd "$package"
 source ./host.env
+BASE_IMAGE="${SONIC_NAV_BASE_TAG:-$BASE_IMAGE}"  # isolated installs build their own base tag
 [[ " $(hostname -I) " == *" $PC2_HOST_IP "* ]] \
     || { echo "payload is for $PC2_HOST_IP, not this host ($(hostname -I))" >&2; exit 1; }
 sha256sum --check --quiet manifest.sha256  # every payload file, from assemble.py
