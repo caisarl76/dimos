@@ -487,7 +487,7 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config
         )
-        _run_validators(blueprint, module_kwargs)
+        run_validators(blueprint, module_kwargs)
         global_config.update(**global_values)
         coordinator = cls(g=global_config, module_rpc_namespace=module_rpc_namespace)
         if parsed_config is None:
@@ -588,7 +588,7 @@ class ModuleCoordinator(Resource):
         global_values, module_kwargs, transport_overrides = _resolve_blueprint_config(
             blueprint, parsed_config, sparse_globals=True
         )
-        _run_validators(blueprint, module_kwargs)
+        run_validators(blueprint, module_kwargs)
         self._global_config.update(**global_values)
         if "serve_coordinator_rpc" in global_values:
             self._serve_coordinator_rpc = self._global_config.serve_coordinator_rpc
@@ -1069,13 +1069,22 @@ def _run_configurators(blueprint: Blueprint) -> None:
         sys.exit(1)
 
 
-def _run_validators(blueprint: Blueprint, module_kwargs: Mapping[str, Mapping[str, Any]]) -> None:
+def run_validators(
+    blueprint: Blueprint,
+    module_kwargs: Mapping[str, Mapping[str, Any]],
+    placement: Mapping[str, str] | None = None,
+) -> None:
+    """Run the validators, then the placement checks (``placement`` None: every module "local")."""
     resolved = {
         bp.name: {**bp.kwargs, **module_kwargs.get(bp.name, {})}
         for bp in blueprint.active_blueprints
     }
     for check in blueprint.validator_checks:
         check(blueprint, resolved)
+    if placement is None:
+        placement = dict.fromkeys(resolved, "local")
+    for placement_check in blueprint.placement_checks:
+        placement_check(blueprint, resolved, placement)
 
 
 def check_module_dependencies(

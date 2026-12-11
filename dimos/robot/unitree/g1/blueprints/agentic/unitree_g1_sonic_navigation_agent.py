@@ -43,6 +43,9 @@ the next message. Do not judge distances from the image alone; use short steps.
 The robot has no arms or speech tools here.
 """
 
+# gpt-6.2-astra through the genon OpenAI-compatible endpoint (spec 6.9).
+G1_SONIC_NAVIGATION_MODEL = "openai:openai/gpt-6.2-astra"
+
 unitree_g1_sonic_navigation_agent = Agent.blueprint(
-    model="openai:openai/gpt-6.2-astra", system_prompt=G1_SONIC_NAVIGATION_PROMPT
+    model=G1_SONIC_NAVIGATION_MODEL, system_prompt=G1_SONIC_NAVIGATION_PROMPT
 )

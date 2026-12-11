@@ -180,6 +180,8 @@ all_blueprints = {
     "unitree-g1-sonic-arm-dual": "dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_arm_dual:unitree_g1_sonic_arm_dual",
     "unitree-g1-sonic-arm-dual-agentic": "dimos.robot.unitree.g1.blueprints.agentic.unitree_g1_sonic_arm_dual_agentic:unitree_g1_sonic_arm_dual_agentic",
     "unitree-g1-sonic-navigation-agent": "dimos.robot.unitree.g1.blueprints.agentic.unitree_g1_sonic_navigation_agent:unitree_g1_sonic_navigation_agent",
+    "unitree-g1-sonic-navigation-fleet": "dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_fleet:unitree_g1_sonic_navigation_fleet",
+    "unitree-g1-sonic-navigation-fleet-agentic": "dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_fleet_agentic:unitree_g1_sonic_navigation_fleet_agentic",
     "unitree-g1-sonic-navigation-pc2": "dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2:unitree_g1_sonic_navigation_pc2",
     "unitree-g1-sonic-navigation-pc2-agentic": "dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic:unitree_g1_sonic_navigation_pc2_agentic",
     "unitree-g1-sonic-navigation-pc2-agentic-camera": "dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic_camera:unitree_g1_sonic_navigation_pc2_agentic_camera",

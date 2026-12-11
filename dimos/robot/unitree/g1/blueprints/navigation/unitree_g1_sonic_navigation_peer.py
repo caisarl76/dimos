@@ -18,10 +18,12 @@ Runs with its own graph validation; the pc2 half is a separate blueprint. Endpoi
 and the commissioned torso->sensor extrinsic are explicit configuration.
 """
 
+from collections.abc import Mapping
 from functools import partial
 import math
+from typing import Any
 
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.mapping.costmapper import CostMapper
 from dimos.mapping.pointclouds.occupancy import HeightCostConfig
@@ -47,11 +49,21 @@ sonic_follower_nerf_speed = 0.2 / 0.55
 # the follower's forward speed, 0.2 * (1 - 45/90), is the 0.1 m/s minimum walk.
 sonic_initial_rotation_tolerance = math.pi / 4
 
-unitree_g1_sonic_navigation_peer = (
-    autoconnect(
-        SonicNavigationSensorReceiver.blueprint(),
+
+def peer_parts(
+    *,
+    receiver: Mapping[str, Any] | None = None,
+    voxel_map: Mapping[str, Any] | None = None,
+    peer: Mapping[str, Any] | None = None,
+) -> MetaBlueprint:
+    """The peer modules and remappings with their pinned kwargs plus the given ones; no
+    validators, no globals."""
+    return autoconnect(
+        SonicNavigationSensorReceiver.blueprint(**(receiver or {})),
         PointLio.blueprint(),
-        RayTracingVoxelMap.blueprint(voxel_size=voxel_resolution, worker_threads=2),
+        RayTracingVoxelMap.blueprint(
+            voxel_size=voxel_resolution, worker_threads=2, **(voxel_map or {})
+        ),
         CostMapper.blueprint(
             config=HeightCostConfig(
                 resolution=voxel_resolution,
@@ -68,14 +80,17 @@ unitree_g1_sonic_navigation_peer = (
             initial_rotation_tolerance=sonic_initial_rotation_tolerance,
         ),
         MovementManager.blueprint(),
-        SonicNavigationPeerModule.blueprint(),
-    )
-    .remappings(
+        SonicNavigationPeerModule.blueprint(**(peer or {})),
+    ).remappings(
         [
             # PointLio pose is in the sensor frame; the receiver publishes base odometry.
             (PointLio, "odometry", "lio_odometry"),
         ]
     )
+
+
+unitree_g1_sonic_navigation_peer = (
+    peer_parts()
     .global_config(
         n_workers=5,
         robot_model="unitree_g1",

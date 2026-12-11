@@ -89,8 +89,9 @@ def peer(peers):
     return peers()[0]
 
 
-def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0):
-    cloud = PointCloud2.from_numpy(np.array([[1.0, 0.0, 0.0]], dtype=np.float32), frame_id="odom")
+def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, ns=""):
+    odom, base = (f"{ns}/odom", f"{ns}/base_link") if ns else ("odom", "base_link")
+    cloud = PointCloud2.from_numpy(np.array([[1.0, 0.0, 0.0]], dtype=np.float32), frame_id=odom)
     cloud.ts = 100.0 if frozen == "global_map" else stamp
     peer.observe_global_map(cloud)
     for name, handler in [("lidar_raw", peer.observe_lidar_raw), ("lio_cloud", peer.observe_lidar)]:
@@ -104,8 +105,8 @@ def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0):
     peer.observe_odometry(
         Odometry(
             ts=100.0 if frozen == "odom" else stamp,
-            frame_id="odom",
-            child_frame_id="base_link",
+            frame_id=odom,
+            child_frame_id=base,
             pose=pose,
         )
     )
@@ -114,8 +115,8 @@ def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0):
             Transform(
                 translation=Vector3(x, 0, 0),
                 rotation=pose.orientation,
-                frame_id="odom",
-                child_frame_id="base_link",
+                frame_id=odom,
+                child_frame_id=base,
                 ts=100.0 if frozen == "base_tf" else stamp,
             )
         )
@@ -865,6 +866,20 @@ def test_peer_namespace_readiness_uses_only_own_namespaced_tf(clock, mocker):
         assert "base_tf" in peer._monitor._sources
     finally:
         peer.stop()
+
+
+def test_namespaced_peer_chain_plans_only_own_robot_goals(peers):
+    name = "g1_222/sonicnavigationpeermodule"
+    peer, planner = peers(instance_name=name)
+    feed_inputs(peer, ns="g1_222")
+    assert peer.set_goal("r1", PoseStamped(frame_id="g1_222/base_link", position=Vector3(2, 0, 0)))
+    (goal,), _ = planner.set_goal.call_args
+    assert goal.frame_id == "g1_222/odom"
+    for frame in ("base_link", "odom", "g1_224/base_link", "g1_224/odom"):
+        peer, planner = peers(instance_name=name)
+        feed_inputs(peer, ns="g1_222")
+        assert not peer.set_goal("r1", PoseStamped(frame_id=frame, position=Vector3(2, 0, 0)))
+        planner.set_goal.assert_not_called()
 
 
 def test_peer_heartbeat_loss_stops_commands_and_cancels_once(peers, clock):

@@ -16,7 +16,9 @@
 
 `three_hosts` is the bare cluster; `toy_fleet` deploys one namespaced toy robot per stand-in
 (fake execution + fake relay hosted on it, the real SonicNavigationSkills on the workstation
-beside one McpServer). Import both into a conftest or test module.
+beside one McpServer). `fleet_runtime` lets the real fleet blueprints start on loopback: a
+hosts file with loopback endpoints, a no-op Unitree SDK for the DDS readers (DDS on `lo`
+only), a stand-in native binary and a canned agent model. Import them into a test module.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
+import importlib.util
 import json
 from pathlib import Path
 import socket
@@ -31,18 +34,24 @@ from typing import Any
 
 import pytest
 
+from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
-from dimos.core.coordination.blueprints import Blueprint, autoconnect
+from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.core.core import rpc
+from dimos.core.global_config import global_config
 from dimos.core.module import Module, ModuleConfig
+from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.hosted.config import HostConfig
 from dimos.hosted.daemon import HostDaemon
 from dimos.hosted.deploy import deployed, wait_for_hosts
 from dimos.hosted.machine import code_revision
 from dimos.hosted.protocol import HostDescriptor
+from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
+from dimos.robot.unitree.g1.sonic_navigation_fleet import HOSTS_FILE_ENV
+from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
 from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
 
 NAMESPACES = {"g1-222": "g1_222", "g1-224": "g1_224"}
@@ -192,3 +201,108 @@ def toy_fleet(three_hosts: ThreeHosts, tmp_path: Path, mcp_port: int) -> Iterato
         descriptors=three_hosts.descriptors,
     ) as placement:
         yield ToyFleet(f"http://127.0.0.1:{port}/mcp", dict(placement), three_hosts, record_dir)
+
+
+# The sender's lazy DDS imports, minus the robot: the readers open and stay empty.
+_SDK_TYPES = {
+    "geometry_msgs": ("Quaternion_", "Vector3_"),
+    "std_msgs": ("Header_",),
+    "sensor_msgs": ("PointCloud2_",),
+    "unitree_hg": ("LowState_",),
+}
+_STRUCT = (
+    "@dataclass\nclass {name}(IdlStruct, typename='{package}.msg.dds_.{name}'):\n    x: int = 0\n"
+)
+_SDK_STUB = {
+    "unitree_sdk2py/core/channel.py": "def ChannelFactoryInitialize(*args, **kwargs):\n    pass\n",
+    **{
+        f"unitree_sdk2py/idl/{package}/msg/dds_/__init__.py": (
+            "from dataclasses import dataclass\nfrom cyclonedds.idl import IdlStruct\n\n"
+            + "\n".join(_STRUCT.format(name=name, package=package) for name in names)
+        )
+        for package, names in _SDK_TYPES.items()
+    },
+}
+_LOOPBACK_DDS = (
+    "<CycloneDDS><Domain><General><Interfaces><NetworkInterface name='lo'/></Interfaces>"
+    "<AllowMulticast>false</AllowMulticast></General></Domain></CycloneDDS>"
+)
+FLEET_ROBOTS = ("222", "224")
+
+
+@dataclass
+class FleetRuntime:
+    hosts_file: Path
+    native_stub: Path
+    model_fixture: Path
+
+    def profile(self, robot: str) -> dict[str, Any]:
+        return dict(json.loads(self.hosts_file.read_text())[robot])
+
+    def overrides(self, blueprint: Blueprint) -> dict[str, dict[str, Any]]:
+        """Root overrides that swap native binaries and the LLM for stand-ins."""
+        native = {"executable": str(self.native_stub), "build_command": None, "source_dir": None}
+        values: dict[str, dict[str, Any]] = {}
+        for atom in blueprint.active_blueprints:
+            if atom.module in (PointLio, RayTracingVoxelMap):
+                values[atom.name] = dict(native)
+            elif atom.module is Agent:
+                values[atom.name] = {"model_fixture": str(self.model_fixture)}
+        return values
+
+
+@pytest.fixture
+def fleet_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FleetRuntime:
+    mount = torso_to_mid360()
+    t, q = mount.translation, mount.rotation
+
+    def endpoint() -> str:
+        return f"tcp://127.0.0.1:{free_port()}"
+
+    profiles = {
+        robot: {
+            "ip": f"192.168.0.{robot}",
+            "peer_endpoint": endpoint(),
+            "cloud_bind": endpoint(),
+            "state_bind": endpoint(),
+            "reference_bind": endpoint(),
+            "feedback_endpoint": endpoint(),
+            "network_interface": "lo",
+            "dds_domain": 230,
+            "journal_dir": str(tmp_path / f"journal-{robot}"),
+            "torso_to_sensor": [t.x, t.y, t.z, q.x, q.y, q.z, q.w],
+        }
+        for robot in FLEET_ROBOTS
+    }
+    hosts_file = tmp_path / "hosts.json"
+    hosts_file.write_text(json.dumps(profiles, indent=2))
+    stubs = tmp_path / "stubs"
+    for name, text in _SDK_STUB.items():
+        (stubs / name).parent.mkdir(parents=True, exist_ok=True)
+        (stubs / name).write_text(text)
+    native = tmp_path / "native-stand-in"
+    native.write_text("#!/bin/sh\nexec sleep 3600\n")
+    native.chmod(0o755)
+    model = tmp_path / "model.json"
+    model.write_text(json.dumps({"responses": []}))
+
+    monkeypatch.setenv(HOSTS_FILE_ENV, str(hosts_file))
+    monkeypatch.setattr(
+        global_config, "robot_ips", ",".join(f"192.168.0.{r}" for r in FLEET_ROBOTS)
+    )
+    # Spawned fragments start with this process's sys.path, and their workers with theirs.
+    monkeypatch.syspath_prepend(str(stubs))
+    monkeypatch.setenv("CYCLONEDDS_URI", _LOOPBACK_DDS)
+    monkeypatch.delenv("RECORD", raising=False)
+    return FleetRuntime(hosts_file, native, model)
+
+
+def load_public_blueprint(name: str) -> MetaBlueprint:
+    """A fresh import of a fleet blueprint file, so it reads this test's ROBOT_IPS and hosts file."""
+    path = Path(__file__).parent / "blueprints" / "navigation" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_fresh_{name}", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    blueprint: MetaBlueprint = getattr(module, name)
+    return blueprint

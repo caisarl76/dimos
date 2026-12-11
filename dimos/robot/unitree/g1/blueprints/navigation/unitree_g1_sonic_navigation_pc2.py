@@ -19,20 +19,33 @@ journal directory are explicit configuration; graph validation cannot prove
 ownership of processes outside this blueprint.
 """
 
+from collections.abc import Mapping
 from functools import partial
+from typing import Any
 
-from dimos.core.coordination.blueprints import autoconnect
+from dimos.core.coordination.blueprints import MetaBlueprint, autoconnect
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation_graph import validate_sonic_navigation_graph
 from dimos.robot.unitree.g1.sonic_navigation_relay_module import SonicNavigationRelayModule
 from dimos.robot.unitree.g1.sonic_navigation_sensor_module import SonicNavigationSensorSender
 
-unitree_g1_sonic_navigation_pc2 = (
-    autoconnect(
-        SonicNavigationSensorSender.blueprint(),
-        SonicNavigationRelayModule.blueprint(),
-        SonicExecutionModule.blueprint(navigation_enabled=True),
+
+def pc2_parts(
+    *,
+    sender: Mapping[str, Any] | None = None,
+    relay: Mapping[str, Any] | None = None,
+    execution: Mapping[str, Any] | None = None,
+) -> MetaBlueprint:
+    """The pc2 modules with their pinned kwargs plus the given ones; no validators, no globals."""
+    return autoconnect(
+        SonicNavigationSensorSender.blueprint(**(sender or {})),
+        SonicNavigationRelayModule.blueprint(**(relay or {})),
+        SonicExecutionModule.blueprint(navigation_enabled=True, **(execution or {})),
     )
+
+
+unitree_g1_sonic_navigation_pc2 = (
+    pc2_parts()
     .global_config(n_workers=3, robot_model="unitree_g1", viewer="none")
     .validators(partial(validate_sonic_navigation_graph, role="pc2"))
 )

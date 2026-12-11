@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.module_coordinator import run_validators
 from dimos.hosted.client import HostClient, describe_all
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
@@ -115,13 +116,18 @@ def deployed(
     ``ParsedBlueprintConfig.file_and_cli``); each Host parses them over its own
     environment. ``on_log`` gets (host name, line) for every output line of this run's
     fragments. The run's liveliness token is held for the block: a Host stops the run
-    once it is gone.
+    once it is gone. The Blueprint's validators and placement checks run first, on the
+    blueprint kwargs with ``overrides`` on top and module -> Host name; any exception
+    stops the run before a fragment exists.
     """
     names = {d.host_id: d.name for d in descriptors}
     revision = code_revision()
     assignments = resolve_hosted_assignments(
         blueprint, descriptors, local_host_id=local_host_id, revision=revision
     )
+    placement = {module: names[host_id] for module, host_id in sorted(assignments.items())}
+    # Before any fragment exists. A value only a Host's own environment sets is checked there.
+    run_validators(blueprint, overrides or {}, placement)
     fragments = compile_fragments(
         blueprint,
         assignments,
@@ -132,7 +138,6 @@ def deployed(
     )
     if not fragments:
         raise ValueError("Nothing to place: every module of the Blueprint is disabled")
-    placement = {module: names[host_id] for module, host_id in sorted(assignments.items())}
     logger.info("Placement", run_id=run_id, placement=placement)
     # A Host answers a start within its own limit, which may exceed the RPC default.
     start_timeouts = {d.host_id: max(rpc_timeout, d.start_timeout) for d in descriptors}

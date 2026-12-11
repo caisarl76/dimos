@@ -12,7 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Exact per-host graph validation for the two independent SONIC navigation blueprints.
+"""Exact per-host graph validation for the two independent SONIC navigation blueprints,
+and for the fleet graph that holds one of each per ``g1_<id>`` robot namespace.
 
 Each role names its allowed modules and the exact resolved producer -> consumer
 stream edges, so extra modules, alternate sources, extra consumers and
@@ -26,12 +27,15 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
+import inspect
 import re
 from typing import Any, Literal
 
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.agents.skills.observe_skill import ObserveSkill
 from dimos.core.coordination.blueprints import Blueprint
+from dimos.core.coordination.module_coordinator import resolve_module_refs
+from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
 from dimos.mapping.costmapper import CostMapper
@@ -212,3 +216,133 @@ def validate_sonic_navigation_graph(
             problems.append("McpServer host must be an explicit interface address")
     if problems:
         raise ValueError(f"SONIC navigation {role} graph rejected: " + "; ".join(problems))
+
+
+_FLEET_NAMESPACE = re.compile(r"^g1_([0-9A-Za-z]+)$")
+_PC2_ROLE = ROLES["pc2"].required
+_PEER_ROLE = ROLES["peer"].required
+_FLEET_ROBOT_MODULES = _PC2_ROLE | _PEER_ROLE | {SonicNavigationSkills}
+_HEARTBEAT_MODULES = (SonicExecutionModule, SonicNavigationPeerModule)
+# The 2 s stop bound (spec 6.8) assumes this expiry.
+_MAX_HEARTBEAT_EXPIRY_S = 1.0
+
+
+def _fleet_role(module: type[ModuleBase]) -> str:
+    if module in _PEER_ROLE:
+        return "peer"
+    return "skills" if module is SonicNavigationSkills else "pc2"
+
+
+def _role_blueprint(blueprint: Blueprint, atoms: list[Any]) -> Blueprint:
+    names = {atom.name for atom in atoms}
+    return Blueprint(
+        blueprints=tuple(atoms),
+        remapping_map={k: v for k, v in blueprint.remapping_map.items() if k[0] in names},
+    )
+
+
+def _is_skill_module(module: type[ModuleBase]) -> bool:
+    return any(
+        hasattr(inspect.getattr_static(module, name, None), "__skill__") for name in dir(module)
+    )
+
+
+def validate_sonic_navigation_fleet(
+    blueprint: Blueprint, module_kwargs: Mapping[str, Mapping[str, Any]] | None = None
+) -> None:
+    """Raise ValueError unless every ``g1_<id>`` namespace is one robot's pc2 and peer graph,
+    in fleet mode (root heartbeat on, at most 1 s, operator-only begin) and self-contained."""
+    kwargs = {
+        atom.name: {**atom.kwargs, **(module_kwargs or {}).get(atom.name, {})}
+        for atom in blueprint.active_blueprints
+    }
+    robots: dict[str, list[Any]] = defaultdict(list)
+    problems = []
+    for atom in blueprint.active_blueprints:
+        namespace = atom.name.rsplit("/", 1)[0] if "/" in atom.name else ""
+        if _FLEET_NAMESPACE.match(namespace):
+            robots[namespace].append(atom)
+            if atom.module not in _FLEET_ROBOT_MODULES:
+                problems.append(f"{atom.name}: {atom.module.__name__} is not a fleet robot module")
+        elif atom.module in _FLEET_ROBOT_MODULES:
+            problems.append(f"{atom.name} is outside a g1_<id> robot namespace")
+    if not robots:
+        problems.append("no g1_<id> robot namespace")
+    for namespace, atoms in sorted(robots.items()):
+        roles: tuple[Role, ...] = ("pc2", "peer")
+        for role in roles:
+            members = [atom for atom in atoms if _fleet_role(atom.module) == role]
+            try:
+                validate_sonic_navigation_graph(
+                    _role_blueprint(blueprint, members), module_kwargs, role=role
+                )
+            except ValueError as error:
+                problems.append(f"{namespace}: {error}")
+        if sum(atom.module is SonicNavigationSkills for atom in atoms) > 1:
+            problems.append(f"{namespace}: more than one SonicNavigationSkills")
+    for atom in blueprint.active_blueprints:
+        values = kwargs[atom.name]
+        if atom.module in _HEARTBEAT_MODULES:
+            if values.get("require_root_heartbeat") is not True:
+                problems.append(f"{atom.name}.require_root_heartbeat must be True in a fleet")
+            expiry = values.get("root_heartbeat_expiry_seconds", _MAX_HEARTBEAT_EXPIRY_S)
+            if not isinstance(expiry, (int, float)) or expiry > _MAX_HEARTBEAT_EXPIRY_S:
+                problems.append(
+                    f"{atom.name}.root_heartbeat_expiry_seconds must be at most "
+                    f"{_MAX_HEARTBEAT_EXPIRY_S} s (the 2 s stop bound)"
+                )
+            if values.get("heartbeat_drop_flag") is not None and not global_config.simulation:
+                problems.append(f"{atom.name}.heartbeat_drop_flag is allowed only in simulation")
+        # An agent could otherwise re-open a session after a heartbeat expiry (no resume, 6.8).
+        if atom.module is SonicNavigationSkills and values.get("auto_begin_navigation", False):
+            problems.append(f"{atom.name}.auto_begin_navigation must be False in a fleet")
+        if atom.module is McpServer and values.get("host") in (None, "0.0.0.0", "::", ""):
+            problems.append(f"{atom.name}.host must be an explicit interface address")
+    for (consumer, reference), provider in sorted(resolve_module_refs(blueprint).items()):
+        namespace = consumer.rsplit("/", 1)[0] if "/" in consumer else ""
+        if namespace and not provider.startswith(f"{namespace}/"):
+            problems.append(f"{consumer}.{reference} resolves to {provider}, outside {namespace}")
+    if problems:
+        raise ValueError("SONIC navigation fleet graph rejected: " + "; ".join(problems))
+
+
+def validate_sonic_navigation_fleet_placement(
+    blueprint: Blueprint,
+    module_kwargs: Mapping[str, Mapping[str, Any]],
+    placement: Mapping[str, str],
+) -> None:
+    """Raise ValueError unless each robot's pc2 half is on Host ``g1-<id>``, its peer half on
+    the root's Host, every skill module beside the one McpServer, and nothing else on a robot."""
+    hosted = {
+        name
+        for constraint in blueprint.hosted_placements
+        if not constraint.local
+        for name in constraint.module_names
+    }
+    atoms = blueprint.active_blueprints
+    root_hosts = {placement[atom.name] for atom in atoms if atom.name not in hosted}
+    problems = []
+    if len(root_hosts) != 1:
+        problems.append(f"cannot tell the root's Host from {sorted(root_hosts)}")
+    root_host = next(iter(root_hosts)) if len(root_hosts) == 1 else None
+    servers = [atom.name for atom in atoms if atom.module is McpServer]
+    skills = [atom.name for atom in atoms if _is_skill_module(atom.module)]
+    if skills and len(servers) != 1:
+        problems.append(f"skill modules {', '.join(skills)} need exactly one McpServer")
+    for atom in atoms:
+        host = placement[atom.name]
+        robot = _FLEET_NAMESPACE.match(atom.name.rsplit("/", 1)[0] if "/" in atom.name else "")
+        robot_host = f"g1-{robot[1]}" if robot is not None else None
+        if robot_host is not None and atom.module in _PC2_ROLE:
+            if host != robot_host:
+                problems.append(f"{atom.name} must run on {robot_host}, not {host}")
+        elif host.startswith("g1-"):
+            problems.append(f"{atom.name} must not run on robot Host {host}")
+        if robot_host is not None and atom.module in _PEER_ROLE and host != root_host:
+            problems.append(f"{atom.name} must run on the root's Host {root_host}, not {host}")
+        if atom.name in skills and len(servers) == 1 and host != placement[servers[0]]:
+            problems.append(
+                f"{atom.name} must run beside {servers[0]} on {placement[servers[0]]}, not {host}"
+            )
+    if problems:
+        raise ValueError("SONIC navigation fleet placement rejected: " + "; ".join(problems))
