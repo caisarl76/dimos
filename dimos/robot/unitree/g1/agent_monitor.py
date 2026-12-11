@@ -43,6 +43,8 @@ from dimos.protocol.pubsub.impl.zenohpubsub import Topic, ZenohPubSubBase
 
 SIM_STOP, SONIC_STOP = "stop_moving", "stop_walking"
 SIM_MOVE, SONIC_MOVE = "move_to", "walk_to"
+# move_to's failure outcomes (dimos/agents/skills/move_to.py). Others count nothing.
+MOVE_FAILED = ("failed", "cancelled", "timed_out", "no_pose")
 # walk_to's refusal replies (sonic_navigation_skills.py). Its exception replies ("Goal refused:
 # <exc>", "Not walking: could not begin ...") may follow a lost reply to an accepted call, so
 # they are unknown, not refusals.
@@ -110,18 +112,19 @@ class MonitorState:
     last_seen: dict[str, float] = field(default_factory=dict)
     waiting_llm_since: float | None = None
     stop_called: dict[str, tuple[str, float]] = field(default_factory=dict)  # id -> (tool, time)
-    stop_awaiting_disarm: tuple[float, float] | None = None  # (call time, result time)
+    # SONIC stop the session took ("stopping") whose end the monitor cannot link to it:
+    # (call time, result time). Cleared by the next accepted walk_to.
+    stop_unconfirmed: tuple[float, float] | None = None
     stop_note: str = ""  # "session already disarmed" after such a result
     stop_failed: bool = False
     goal_failures: int = 0  # sim: move_to results without arrival, in a row
     walk_refusals: int = 0  # SONIC: walk_to refusals in a row
-    walk_note: str = ""  # SONIC: newest walk_to result that is neither acceptance nor refusal
+    move_note: str = ""  # newest move_to/walk_to result whose outcome is unknown
     busy_polls: int = 0  # status polls in a row whose peer fault is control_busy
     last_tool: str = ""
     nav: NavStatus | None = None
     nav_raw: str | None = None
     nav_polled_at: float | None = None
-    native_idle_confirmed_at: float | None = None
     native_log_configured: bool = False
     native_row: dict[str, Any] | None = None  # newest sampler row
     native_row_at: float | None = None  # workstation receipt time
@@ -179,9 +182,11 @@ def _observe_result(state: MonitorState, msg: ToolMessage, now: float) -> None:
         m = _SESSION_STOP_RE.fullmatch(text.strip())
         phase = m.group(1) if m else None
         state.stop_note = ""
+        if phase in ("stopping", "disarmed", "pose"):
+            state.stop_failed = False  # this stop call worked; an earlier failure is replaced
         if phase == "stopping":
-            pending = state.stop_awaiting_disarm
-            state.stop_awaiting_disarm = (min(call_time, pending[0]) if pending else call_time, now)
+            pending = state.stop_unconfirmed
+            state.stop_unconfirmed = (min(call_time, pending[0]) if pending else call_time, now)
         elif phase in ("disarmed", "pose"):
             state.stop_note = "session already disarmed"
         else:
@@ -189,21 +194,25 @@ def _observe_result(state: MonitorState, msg: ToolMessage, now: float) -> None:
     elif name == SIM_MOVE:
         outcome = _json_dict(text).get("metadata", {})
         outcome = outcome.get("outcome") if isinstance(outcome, dict) else None
+        state.move_note = ""
         if outcome == "reached":
             state.goal_failures = 0
-        elif outcome != "superseded":
+        elif outcome in MOVE_FAILED:
             state.goal_failures += 1
+        elif outcome != "superseded":  # no outcome, e.g. "Error running tool ...": unknown
+            state.move_note = f"move_to: result unknown: {text[:120]}"
     elif name == SONIC_MOVE:
         # Only acceptance is visible: goal_reached=False is also every cancel, and the
         # MCP status has no per-goal end reason. A tool error ("Error running tool ...")
         # says nothing about acceptance: shown as unknown, not counted.
-        state.walk_note = ""
+        state.move_note = ""
         if text.startswith("Walking to"):
             state.walk_refusals = 0
+            state.stop_unconfirmed = None  # a new goal: the old stop is no longer the question
         elif text.startswith(WALK_REFUSED):
             state.walk_refusals += 1
         else:
-            state.walk_note = f"result unknown: {text[:120]}"
+            state.move_note = f"walk_to: result unknown: {text[:120]}"
 
 
 def observe_agent(state: MonitorState, msg: BaseMessage, now: float) -> None:
@@ -222,9 +231,7 @@ def observe_agent(state: MonitorState, msg: BaseMessage, now: float) -> None:
             state.last_tool = name
             if name in (SIM_STOP, SONIC_STOP):
                 state.stop_called[str(tc.get("id"))] = (name, now)
-                state.native_idle_confirmed_at = None
             elif name in (SIM_MOVE, SONIC_MOVE):
-                state.native_idle_confirmed_at = None
                 state.stop_note = ""
 
 
@@ -234,7 +241,6 @@ def observe_navigation_status(
     """text None = poll failed. started = when the poll request was sent (default: now)."""
     if text is None:
         state.mcp_ok = False
-        state.native_idle_confirmed_at = None
         state.busy_polls = 0
         return
     started = now if started is None else started
@@ -244,20 +250,13 @@ def observe_navigation_status(
     state.nav_polled_at = now
     busy = nav is not None and nav.peer_fault == "control_busy"
     state.busy_polls = state.busy_polls + 1 if busy else 0
-    if nav is None:
-        state.native_idle_confirmed_at = None
-        return
-    pending = state.stop_awaiting_disarm
-    if pending is not None and started > pending[1]:
+    # The status has no execution session id, and a restarted execution process also starts
+    # disarmed, so a poll neither confirms nor fails a stop (a fault shows as NAV_FAULT).
+    # Restore a confirmation once the stop result and the status name the same session.
+    pending = state.stop_unconfirmed
+    if pending is not None and started > pending[1] and nav is not None:
         if nav.phase == "disarmed":
-            state.stop_awaiting_disarm = None
-            state.stop_failed = False
-            state.native_idle_confirmed_at = now
-        elif nav.phase == "fault":
-            state.stop_awaiting_disarm = None
-            state.stop_failed = True
-    if nav.phase != "disarmed":
-        state.native_idle_confirmed_at = None
+            state.stop_note = "disarmed observed; not linked to the stop (no session id)"
 
 
 def observe_native_row(state: MonitorState, line: str, now: float) -> None:
@@ -286,8 +285,8 @@ def alerts(state: MonitorState, budgets: Budgets, now: float) -> list[str]:
     if state.waiting_llm_since is not None and now - state.waiting_llm_since > budgets.llm_s:
         out.append(f"LLM_SLOW {now - state.waiting_llm_since:.1f}s")
     call_times = [t for _, t in state.stop_called.values()]
-    if state.stop_awaiting_disarm is not None:
-        call_times.append(state.stop_awaiting_disarm[0])
+    if state.stop_unconfirmed is not None:
+        call_times.append(state.stop_unconfirmed[0])
     out += [f"STOP_UNCONFIRMED {now - t:.1f}s" for t in call_times if now - t > budgets.stop_s]
     if state.stop_failed:
         out.append("STOP_FAILED")
@@ -375,12 +374,6 @@ def render(state: MonitorState, budgets: Budgets, now: float) -> str:
             peer += f", fault {nav.peer_fault}"
         if state.nav_raw is not None and (not state.mcp_ok or nav is None):
             phase, peer = f"unknown (last: {phase})", f"unknown (last: {peer})"
-        confirmed = state.native_idle_confirmed_at
-        idle = (
-            "unknown"
-            if confirmed is None or not state.mcp_ok or nav is None
-            else f"confirmed by session {now - confirmed:.1f} s ago"
-        )
         poll = (
             "no poll yet"
             if state.nav_polled_at is None
@@ -389,13 +382,12 @@ def render(state: MonitorState, budgets: Budgets, now: float) -> str:
         lines += [
             f"session phase (pc2): {phase}",
             f"peer planner (workstation): {peer}",
-            f"native IDLE: {idle}",
             f"navigation poll: {poll}",
         ]
         if state.stop_note:
             lines.append(f"stop: {state.stop_note}")
-        if state.walk_note:
-            lines.append(f"walk_to: {state.walk_note}")
+    if state.move_note:
+        lines.append(state.move_note)
     if state.native_log_configured:
         lines.append(_native_guard_line(state, budgets, now))
     if state.callback_errors:
@@ -439,12 +431,11 @@ def snapshot(state: MonitorState, budgets: Budgets, now: float) -> dict[str, Any
         if state.native_row is None
         else {**state.native_row, "row_age_s": _age(state.native_row_at, now)},
         "stop_note": state.stop_note,
-        "walk_note": state.walk_note,
+        "move_note": state.move_note,
         "mcp_ok": state.mcp_ok,
         "callback_errors": state.callback_errors,
         "last_callback_error": state.last_callback_error,
         "notes": state.notes,
-        "native_idle_confirmed_age_s": _age(state.native_idle_confirmed_at, now),
     }
 
 

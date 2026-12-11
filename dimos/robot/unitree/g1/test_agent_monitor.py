@@ -204,15 +204,19 @@ def test_sonic_stop_result_alone_is_not_confirmation() -> None:
     assert "STOP_UNCONFIRMED 6.0s" in alerts(s, B, 16.0)
 
 
-def test_sonic_stop_needs_a_disarmed_poll_started_after_the_result() -> None:
+def test_disarmed_is_shown_but_never_confirms_a_sonic_stop() -> None:
+    # A normal stop and a restart between two polls give the same two answers: the old
+    # process says stopping, the new one starts disarmed. The status has no session id.
     s = _s(mcp_configured=True)
-    observe_navigation_status(s, DISARMED, 9.0)  # old poll: not proof
     observe_agent(s, call(SONIC_STOP, "c1"), 10.0)
     observe_agent(s, result(SONIC_STOP, "c1", STOPPING_REPLY), 10.2)
-    assert has(s, "STOP_UNCONFIRMED", 16.0)
-    observe_navigation_status(s, DISARMED, 16.5)
-    assert not has(s, "STOP_", 17.0)
-    assert s.native_idle_confirmed_at == 16.5
+    observe_navigation_status(s, DISARMED, 12.0)
+    assert "STOP_UNCONFIRMED 7.0s" in alerts(s, B, 17.0)
+    out = render(s, B, 17.0)
+    assert "stop: disarmed observed; not linked to the stop (no session id)" in out
+    assert "native IDLE" not in out
+    observe_agent(s, result(SONIC_MOVE, "w", WALKING), 18.0)  # a new goal ends the question
+    assert not has(s, "STOP_", 19.0)
 
 
 def test_poll_started_before_the_stop_result_does_not_confirm() -> None:
@@ -220,10 +224,7 @@ def test_poll_started_before_the_stop_result_does_not_confirm() -> None:
     observe_agent(s, call(SONIC_STOP, "c1"), 10.0)
     observe_agent(s, result(SONIC_STOP, "c1", STOPPING_REPLY), 10.2)
     observe_navigation_status(s, DISARMED, 10.4, started=9.9)  # sent before the stop result
-    assert s.native_idle_confirmed_at is None
-    assert has(s, "STOP_UNCONFIRMED", 16.0)
-    observe_navigation_status(s, DISARMED, 16.6, started=16.5)
-    assert not has(s, "STOP_", 17.0)
+    assert s.stop_note == "" and has(s, "STOP_UNCONFIRMED", 16.0)
 
 
 def test_stop_on_an_already_disarmed_session_is_not_a_native_ack() -> None:
@@ -232,10 +233,7 @@ def test_stop_on_an_already_disarmed_session_is_not_a_native_ack() -> None:
     observe_agent(s, result(SONIC_STOP, "c1", "Stopping: navigation phase disarmed."), 10.2)
     observe_navigation_status(s, DISARMED, 12.0)
     assert not has(s, "STOP_", 30.0)
-    assert s.native_idle_confirmed_at is None
-    out = render(s, B, 13.0)
-    assert "stop: session already disarmed" in out
-    assert "native IDLE: unknown" in out
+    assert "stop: session already disarmed" in render(s, B, 13.0)
 
 
 def test_sonic_stop_result_with_fault_or_unknown_text_is_stop_failed() -> None:
@@ -244,18 +242,21 @@ def test_sonic_stop_result_with_fault_or_unknown_text_is_stop_failed() -> None:
         observe_agent(s, call(SONIC_STOP, "c1"), 1.0)
         observe_agent(s, result(SONIC_STOP, "c1", text), 1.1)
         assert "STOP_FAILED" in alerts(s, B, 2.0)
+        observe_agent(s, call(SONIC_STOP, "c2"), 3.0)  # a later stop the session took
+        observe_agent(s, result(SONIC_STOP, "c2", STOPPING_REPLY), 3.1)
+        assert not has(s, "STOP_FAILED", 4.0) and has(s, "STOP_UNCONFIRMED", 9.0)
 
 
-def test_sonic_stop_fault_and_lost_mcp() -> None:
+def test_fault_after_a_lost_poll_is_a_nav_fault_not_the_stop_failing() -> None:
     s = _s(mcp_configured=True)
     observe_agent(s, call(SONIC_STOP, "c1"), 1.0)
     observe_agent(s, result(SONIC_STOP, "c1", STOPPING_REPLY), 1.1)
     observe_navigation_status(s, None, 2.0)  # poll failed: still pending
     assert has(s, "STOP_UNCONFIRMED", 7.0)
     assert "MCP_UNREACHABLE" in alerts(s, B, 7.0)
-    observe_navigation_status(s, FAULT, 8.0)
-    assert "STOP_FAILED" in alerts(s, B, 9.0)
-    assert has(s, "NAV_FAULT", 9.0)
+    observe_navigation_status(s, FAULT, 8.0)  # the current session faulted; whose stop is unknown
+    assert has(s, "NAV_FAULT", 9.0) and has(s, "STOP_UNCONFIRMED", 9.0)
+    assert not has(s, "STOP_FAILED", 9.0)
 
 
 def test_sonic_stop_without_mcp_poll_never_confirms() -> None:
@@ -276,13 +277,25 @@ WALKING = "Walking to 1.00 m ahead, 0.00 m left."
 
 def test_sim_goal_failures_and_reset() -> None:
     s = _s()
-    for t, o in ((1.0, "no_path"), (2.0, "timed_out"), (3.0, "superseded")):
+    for t, o in ((1.0, "cancelled"), (2.0, "timed_out"), (3.0, "superseded")):
         observe_agent(s, _move(o), t)
     assert not has(s, "GOAL_FAILS", 3.5)
     observe_agent(s, _move("failed"), 4.0)
     assert "GOAL_FAILS 3" in alerts(s, B, 5.0)
     observe_agent(s, _move("reached"), 6.0)
     assert not has(s, "GOAL_FAILS", 7.0)
+
+
+def test_sim_move_without_a_known_outcome_is_unknown_not_a_failure() -> None:
+    s = _s()
+    error = _jsonrpc_tool_error(1, "Error running tool 'move_to': TimeoutError: no reply")
+    for i in range(3):
+        observe_agent(s, result(SIM_MOVE, f"e{i}", error["result"]["content"][0]["text"]), 1.0 + i)
+    observe_agent(s, _move("no_path"), 4.0)  # not an outcome move_to defines
+    assert s.goal_failures == 0 and not has(s, "GOAL_FAILS", 5.0)
+    assert "move_to: result unknown: " in render(s, B, 5.0)
+    observe_agent(s, _move("no_pose"), 6.0)
+    assert s.goal_failures == 1 and s.move_note == ""
 
 
 def test_sonic_counts_walk_refusals_in_a_row_and_not_cancels() -> None:
@@ -311,7 +324,7 @@ def test_walk_to_tool_errors_are_unknown_not_refusals() -> None:
     assert s.walk_refusals == 0 and not has(s, "WALK_REFUSALS", 13.0)
     assert "walk_to: result unknown: Error running tool 'walk_to'" in render(s, B, 13.0)
     observe_agent(s, result(SONIC_MOVE, "r", "Goal refused by the navigation stack."), 14.0)
-    assert s.walk_refusals == 1 and s.walk_note == ""
+    assert s.walk_refusals == 1 and s.move_note == ""
 
 
 def test_walk_to_goal_timeout_is_unknown_not_a_refusal() -> None:
@@ -331,7 +344,7 @@ def test_walk_to_goal_timeout_is_unknown_not_a_refusal() -> None:
     for i in range(3):
         observe_agent(s, result(SONIC_MOVE, f"t{i}", text), 10.0 + i)
     assert text.startswith("Goal refused: ") and s.walk_refusals == 0
-    assert not has(s, "WALK_REFUSALS", 13.0) and s.walk_note.startswith("result unknown")
+    assert not has(s, "WALK_REFUSALS", 13.0) and s.move_note.startswith("walk_to: result unknown")
 
 
 # --- status text and display
@@ -377,12 +390,6 @@ def test_render_labels_the_three_readiness_fields_separately() -> None:
     assert "color_image" in out
     assert "session phase (pc2): active" in out
     assert "peer planner (workstation): idle" in out
-    assert "native IDLE: unknown" in out
-    s2 = _s(mcp_configured=True)
-    observe_agent(s2, call(SONIC_STOP, "c"), 1.0)
-    observe_agent(s2, result(SONIC_STOP, "c", STOPPING_REPLY), 1.1)
-    observe_navigation_status(s2, DISARMED, 2.0)
-    assert "native IDLE: confirmed by session 1.0 s ago" in render(s2, B, 3.0)
 
 
 def test_snapshot_is_json_safe_and_records_the_agent_turn() -> None:
@@ -474,27 +481,8 @@ def test_repeated_sonic_stop_keeps_the_oldest_unconfirmed_age() -> None:
     observe_agent(s, call(SONIC_STOP, "c2"), 5.5)
     observe_agent(s, result(SONIC_STOP, "c2", STOPPING_REPLY), 5.6)
     observe_navigation_status(s, DISARMED, 6.0, started=5.4)
-    assert s.native_idle_confirmed_at is None
     observe_navigation_status(s, STOPPING, 6.5, started=6.4)
     assert "STOP_UNCONFIRMED 6.0s" in alerts(s, B, 7.0)
-
-
-def test_native_idle_confirmation_does_not_outlive_contrary_evidence() -> None:
-    for text in (FAULT, None, "garbage"):
-        s = _s(mcp_configured=True)
-        observe_agent(s, call(SONIC_STOP, "c"), 1.0)
-        observe_agent(s, result(SONIC_STOP, "c", STOPPING_REPLY), 1.1)
-        observe_navigation_status(s, DISARMED, 2.0)
-        assert "native IDLE: confirmed" in render(s, B, 2.5)
-        observe_navigation_status(s, text, 3.0)
-        assert "native IDLE: unknown" in render(s, B, 3.5)
-    s = _s(mcp_configured=True)
-    s.native_idle_confirmed_at = 1.0
-    observe_agent(s, call(SONIC_MOVE, "m"), 2.0)
-    assert s.native_idle_confirmed_at is None
-    s.native_idle_confirmed_at = 1.0
-    observe_agent(s, call(SONIC_STOP, "c"), 3.0)
-    assert s.native_idle_confirmed_at is None
 
 
 def test_render_survives_a_sampler_row_with_missing_keys() -> None:
@@ -590,18 +578,14 @@ def test_log_follower_waits_for_a_missing_file(tmp_path: Path) -> None:
 
 
 # --- second review fixes
-def test_failed_polls_clear_idle_proof_and_render_unknown_last() -> None:
+def test_failed_polls_render_unknown_last() -> None:
     s = _s(mcp_configured=True)
-    observe_agent(s, call(SONIC_STOP, "c"), 1.0)
-    observe_agent(s, result(SONIC_STOP, "c", STOPPING_REPLY), 1.1)
     observe_navigation_status(s, DISARMED, 2.0)
-    assert "native IDLE: confirmed" in render(s, B, 2.5)
     observe_navigation_status(s, None, 4.0)
     out = render(s, B, 5.0)
     assert "session phase (pc2): unknown (last: disarmed)" in out
     assert "peer planner (workstation): unknown (last: idle)" in out
-    observe_navigation_status(s, DISARMED, 62.0)  # no stop is pending: not proof
-    assert "native IDLE: unknown" in render(s, B, 62.5)
+    observe_navigation_status(s, DISARMED, 62.0)
     assert snapshot(s, B, 62.5)["mcp_ok"] is True
 
 

@@ -43,7 +43,7 @@ Not verified:
 - In the two-host `agent` mode the model is a scripted stub (`demo_slow_llm.py`). The `agent-llm` mode uses the real model (run `mon-llm-02` above).
 - On the workstation, the two-host run of 2026-12-02 ended with a failed assertion of its own (`unsupported/no resets required`). Runs without `--agentic` failed the same way that day, because the workstation was loaded. Use a quiet host for the verdict.
 - No hardware check of the monitor has been run.
-- The camera alert on hardware is pending (see Limits).
+- The camera alert on hardware is not available yet (see Limits).
 - The native guard line has not been run on hardware. In the simulator it has (2026-12-04).
 
 ## Step 1: simulator
@@ -131,9 +131,8 @@ The display has these labels:
 |---|---|
 | `session phase (pc2)` | Phase of the SONIC navigation session on pc2. Phase `active` means the operator began a session. |
 | `peer planner (workstation)` | State of the planner on the workstation. |
-| `native IDLE` | Whether the native controller is known to be idle. `unknown` is the normal reading until a stop is confirmed. |
 | `native guard (pc2 sampler)` | Newest row of the walk-harness sampler log. |
-| `stop:` | Note about the last stop, for example `session already disarmed`. |
+| `stop:` | Note about the last stop: `session already disarmed`, or `disarmed observed; not linked to the stop (no session id)`. |
 
 ### Evidence rules
 
@@ -142,12 +141,12 @@ The monitor accepts only this proof.
 | Question | Proof | Not proof |
 |---|---|---|
 | Sim stop confirmed? | A `stop_moving` tool result whose text is JSON with `message` starting `Stopped.` (`MoveToSkillContainer.stop_moving` returns it only after the planner is idle and the pose is still). | Any other text. A failed tool call reaches the agent as plain exception text: `Agent._mcp_tool_to_langchain.call_tool` drops MCP `isError`, so `ToolMessage.status` stays `success`. |
-| SONIC stop confirmed? | Both: (a) the `stop_walking` result says `Stopping: navigation phase stopping.` (this stop moved the session into `stopping`), and (b) a `navigation_status` poll that **started after** that result reports phase `disarmed`. From `stopping`, the session reaches `disarmed` only after the native IDLE acknowledgement, the peer cancel confirmation and settling (`SonicNavigationSession.tick`). | Phase `stopping`. A poll that started before the result, even if it returns after it. No `--mcp-url`. |
-| SONIC stop with nothing to stop? | The result says phase `disarmed` or `pose`: `SonicNavigationSession.end` returns at once and sends nothing. The display says `stop: session already disarmed`. No alert. Native IDLE stays `unknown`. | This is not a native acknowledgement. |
-| SONIC stop failed? | The result says phase `fault`, or any other text, or a poll that started after the result reports phase `fault`. | |
-| Goal refused (SONIC)? | A `walk_to` result that does not start with `Walking to`. A result that starts with `Walking to` sets the count back to 0. | `goal_reached` with `data == False`: the planner also sends it for every cancel, and the harness ends the session at 0.3 m before the planner declares arrival. The MCP status has no per-goal end reason. |
-| Goal ended without arrival (sim)? | A `move_to` tool result with `metadata.outcome` other than `reached` or `superseded` (`move_to` blocks until the terminal outcome). | |
-| Native SONIC IDLE? | `native IDLE: confirmed by session` only from the confirmed-stop rule above. Otherwise `native IDLE: unknown`. | Peer planner state `idle`. That is the workstation planner, not the native controller. An already-disarmed stop result. |
+| SONIC stop confirmed? | **Not confirmable from MCP yet.** The `stop_walking` result `Stopping: navigation phase stopping.` shows that the live session took the stop. A later `disarmed` poll is shown as a note, but it is not linked to the stop: the status has no execution session id, and a restarted execution process also starts `disarmed`. So `STOP_UNCONFIRMED` stays until the next accepted `walk_to`. On hardware, read the native guard line. The confirmation comes back once the stop result and the status name the same session. | Any poll: `disarmed`, `stopping` or `fault`. A fault shows as `NAV_FAULT`, not as this stop failing. |
+| SONIC stop with nothing to stop? | The result says phase `disarmed` or `pose`: `SonicNavigationSession.end` returns at once and sends nothing. The display says `stop: session already disarmed`. No alert. | This is not a native acknowledgement. |
+| SONIC stop failed? | The result says phase `fault`, or any other text. | A poll with phase `fault`: that is the current session, maybe not the one that took the stop (`NAV_FAULT`). |
+| Goal refused (SONIC)? | A `walk_to` refusal reply as listed for `WALK_REFUSALS` in the alert table. A result that starts with `Walking to` sets the count back to 0. Any other result (for example an exception reply) is `result unknown`. | `goal_reached` with `data == False`: the planner also sends it for every cancel, and the harness ends the session at 0.3 m before the planner declares arrival. The MCP status has no per-goal end reason. |
+| Goal ended without arrival (sim)? | A `move_to` tool result with `metadata.outcome` `failed`, `cancelled`, `timed_out` or `no_pose` (`move_to` blocks until the terminal outcome). | A result without one of these outcomes, for example `Error running tool ...`: the display says `move_to: result unknown`. |
+| Native SONIC IDLE? | Not shown from MCP (no session id). On hardware, the native guard line shows the native mode from the walk-harness sampler. | Peer planner state `idle`. That is the workstation planner, not the native controller. An already-disarmed stop result. A `disarmed` poll. |
 | Native guard state (hardware)? | The newest row of the walk-harness sampler log (`walk_agent.py` writes `/verification/walk-<session>.jsonl` at 25 Hz): `mode`, `latched`, `lease_armed`, and feedback age = row `monotonic` minus row `feedback_monotonic` (both are pc2 clocks). The row must have reached the workstation less than `--native-budget` seconds ago. | A row older than the budget (the display says `unknown`, samples stopped). An error row. A row with `feedback` false. |
 
 ### Alert table
@@ -159,10 +158,10 @@ Defaults are calibration knobs. On the real robot, the first action for every al
 | `WAITING <topic>` | topic never received since start, after the grace time | `--grace 5` | Native stop on the real robot. Check that the source process runs and that the router or domain is right. |
 | `STALE <topic> <age>s` | time since last receipt > budget | sim: `odom` 1.0, `color_image` 2.0. sonic: `odometry` 1.0, `lidar_raw` 1.0, `imu_raw` 1.0. Override or add with `--watch name=seconds` | Native stop on the real robot. Do not send new goals until the topic is fresh. |
 | `LLM_SLOW <s>s` | last agent message is a Human or Tool message, agent not idle, wait > budget | `--llm-budget 20` | Native stop on the real robot. Check the model endpoint and the trace directory. |
-| `STOP_UNCONFIRMED <s>s` | a stop tool call has no proof (Evidence rules) after budget | `--stop-budget 5` | Native stop. Do not assume the robot is stopped. |
-| `STOP_FAILED` | a stop result that is not proof (sim); a SONIC stop result with phase `fault` or unknown text; or phase `fault` in a poll started after the stop result. Stays until a later confirmed stop | | Native stop. Read the stop result in `dimos agentspy`. |
+| `STOP_UNCONFIRMED <s>s` | a stop tool call has no proof (Evidence rules) after budget. A SONIC stop stays here until the next accepted `walk_to` | `--stop-budget 5` | Native stop. Do not assume the robot is stopped. |
+| `STOP_FAILED` | a stop result that is not proof (sim); a SONIC stop result with phase `fault` or unknown text. Stays until a later stop result that is not a failure (a SONIC one then shows as `STOP_UNCONFIRMED`) | | Native stop. Read the stop result in `dimos agentspy`. |
 | `NATIVE_LOG_STALE <s>s` | `--native-log` is set and no new sampler row arrived within the budget | `--native-budget 3` | Native stop. Check that the walk harness runs and that the ssh tail is alive. |
-| `GOAL_FAILS <n>` | Step 1 only: n `move_to` results in a row without arrival (`metadata.outcome`) | `--goal-fail-limit 3` | Native stop. Look at the map in Rerun before the next goal. |
+| `GOAL_FAILS <n>` | Step 1 only: n `move_to` results in a row with `metadata.outcome` `failed`, `cancelled`, `timed_out` or `no_pose`. A result without a known outcome is not counted; it shows as `move_to: result unknown` | `--goal-fail-limit 3` | Native stop. Look at the map in Rerun before the next goal. |
 | `WALK_REFUSALS <n>` | SONIC: n `walk_to` refusals in a row (`Refused:`, `Not walking: no active navigation session`, `Goal refused by the navigation stack`). A reply from an exception (`Goal refused: <error>`, `Not walking: could not begin ...`, `Error running tool ...`) is not counted, because the goal may have been taken and only the reply lost. It shows as `walk_to: result unknown` | `--goal-fail-limit 3` | Check that the operator began a session and the area is clear. |
 | `PEER_CONTROL_BUSY <n> polls` | the peer answered `control_busy` in n status polls in a row. One reply can show on two screens, so the count is polls. The peer line shows `control_busy` from the first poll. | 3 polls (about 4 s at `--mcp-period 2`) | Native stop if the robot does not respond. Read the peer log. |
 | `NAV_FAULT <text>` | session phase `fault`, a session fault other than `None`, a peer fault other than `None` or `control_busy`, peer status unavailable, or status text that does not parse | poll every `--mcp-period 2` | Native stop. Read `<text>` and the pc2 logs. |
@@ -171,7 +170,7 @@ Defaults are calibration knobs. On the real robot, the first action for every al
 ## Limits
 
 - **pc2 load limits are initial values.** They are: load average above the CPU count, or a `tegrastats` temperature within 10 °C of its trip point (`/sys/class/thermal/thermal_zone*/trip_point_0_temp`). To confirm on the first hardware run.
-- **Camera alert on hardware: pending.** The `sonic` profile has no camera row until the head-camera stream is ported (decision B1). After that, run with `--watch color_image=2.0`.
+- **Camera alert on hardware: not available yet.** The head camera is ported (`graph-agentic-camera`, `AGENT_CAMERA.md`), but `color_image` stays on pc2's own Zenoh router. The Step 3 monitor listens on the workstation peer router (`tcp/127.0.0.1:17211`), so `--watch color_image=2.0` there shows `WAITING color_image` even with a working camera. A path from the camera topic to the workstation monitor needs its own check first.
 - **Native guard line.** It reads the walk-harness sampler log, so it works only while the harness runs. `<pc2 run directory>` is the host directory that `launch.sh` mounts at `/verification`. `<session>` is the harness output directory name. Rows arrive in bursts, because the file is buffered. Until `walk_agent.py` gets the simulator's sampler fix, one call into a frozen or dead execution worker stops its rows for 120 s. `unknown (samples stopped …)` for more than a few seconds means the sampler or the ssh tail stopped. Not yet run on hardware. Guard fields that the sampler does not record stay open until a pc2 re-provision.
 - **`WALK_REFUSALS`** sees only refusals. A goal that `walk_to` accepted and the planner then could not reach (for example no path) is not seen by the monitor.
 - **Stops.** The monitor sees only stops that the agent makes. An operator's native stop or a direct MCP call does not appear on `/agent`.
