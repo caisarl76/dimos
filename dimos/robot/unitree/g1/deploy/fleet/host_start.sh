@@ -23,7 +23,7 @@ while (($#)); do
     esac
 done
 [[ "$robot" =~ ^[0-9]+$ ]] || usage
-[[ "$iface" =~ ^[A-Za-z0-9_.-]+$ ]] || usage  # one plain interface name: no commas, no endpoints
+[[ "$iface" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || usage  # one plain interface name: no commas, no endpoints
 [[ "$workstation" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}:[0-9]+$ && "${workstation%:*}" != 0.0.0.0 ]] || usage
 : "${FLEET_HOST_IMAGE:?FLEET_HOST_IMAGE is required}"
 
