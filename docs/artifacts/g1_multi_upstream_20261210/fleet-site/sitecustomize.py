@@ -19,8 +19,11 @@ and their workers are not re-imports of a harness entry module, so the two-host 
 hooks come in here instead:
 
 - SONIC_TWO_HOST_OUTPUT: the two-host DDS replay finder (the sensor sender's imports only).
-- SONIC_FLEET_PIDS: each worker records ``<pid>-<module class>`` when a module is deployed
-  on it, so the harness can pause one module's worker (as the two-host stage does).
+- SONIC_FLEET_PIDS: each worker records ``<pid>-<module class>-<namespace>`` when a module is
+  deployed on it, so the harness can pause one robot's module worker (as the two-host stage does).
+- SONIC_FLEET_TF_BLOCK: a folder; while ``<folder>/<namespace>`` exists, the sensor receiver of
+  that namespace drops its TF publication (the base edge odom -> base_link) and keeps every other
+  output (S4 (a)). No production module has this switch.
 """
 
 import importlib.machinery
@@ -31,12 +34,17 @@ import sys
 
 _TWO_HOST = Path(__file__).resolve().parents[2] / "g1_navigation_sonic_20261013"
 _WORKER = "dimos.core.coordination.python_worker"
+_RECEIVER = "dimos.robot.unitree.g1.sonic_navigation_sensor_module"
 
 
-class _RecordDeployments:
-    @staticmethod
-    def find_spec(name, path=None, target=None):  # type: ignore[no-untyped-def]
-        if name != _WORKER:
+class _AfterImport:
+    """Runs ``patch(module)`` right after the named module is first imported."""
+
+    def __init__(self, name, patch):  # type: ignore[no-untyped-def]
+        self.name, self.patch = name, patch
+
+    def find_spec(self, name, path=None, target=None):  # type: ignore[no-untyped-def]
+        if name != self.name:
             return None
         spec = importlib.machinery.PathFinder.find_spec(name, path)
         if spec is None or spec.loader is None:
@@ -45,17 +53,42 @@ class _RecordDeployments:
 
         def exec_module(module):  # type: ignore[no-untyped-def]
             load(module)
-            warm_up = module._start_warm_up
-
-            def record(instance):  # type: ignore[no-untyped-def]
-                pids = Path(os.environ["SONIC_FLEET_PIDS"])
-                (pids / f"{os.getpid()}-{type(instance).__name__}").touch()
-                warm_up(instance)
-
-            module._start_warm_up = record
+            self.patch(module)
 
         spec.loader.exec_module = exec_module  # type: ignore[method-assign]
         return spec
+
+
+def record_deployments(module):  # type: ignore[no-untyped-def]
+    warm_up = module._start_warm_up
+
+    def record(instance):  # type: ignore[no-untyped-def]
+        pids = Path(os.environ["SONIC_FLEET_PIDS"])
+        (pids / f"{os.getpid()}-{type(instance).__name__}-{instance.namespace}").touch()
+        warm_up(instance)
+
+    module._start_warm_up = record
+
+
+def block_tf(module, folder):  # type: ignore[no-untyped-def]
+    """The receiver's base TF publish, dropped while ``folder/<namespace>`` exists."""
+    receiver = module.SonicNavigationSensorReceiver
+    observe = receiver.observe_lio_odometry
+
+    def observe_lio_odometry(self, msg):  # type: ignore[no-untyped-def]
+        tf = self.tf
+        if not getattr(tf, "_fleet_tf_block", False):
+            publish, flag = tf.publish, Path(folder) / self.namespace
+
+            def maybe_publish(message):  # type: ignore[no-untyped-def]
+                if not flag.exists():
+                    publish(message)
+
+            tf.publish = maybe_publish
+            tf._fleet_tf_block = True
+        observe(self, msg)
+
+    receiver.observe_lio_odometry = observe_lio_odometry
 
 
 if os.environ.get("SONIC_TWO_HOST_OUTPUT"):
@@ -67,4 +100,7 @@ if os.environ.get("SONIC_TWO_HOST_OUTPUT"):
     _spec.loader.exec_module(_finder)
     _finder.install()
 if os.environ.get("SONIC_FLEET_PIDS"):
-    sys.meta_path.insert(0, _RecordDeployments())
+    sys.meta_path.insert(0, _AfterImport(_WORKER, record_deployments))
+if os.environ.get("SONIC_FLEET_TF_BLOCK"):
+    _folder = os.environ["SONIC_FLEET_TF_BLOCK"]
+    sys.meta_path.insert(0, _AfterImport(_RECEIVER, lambda m: block_tf(m, _folder)))

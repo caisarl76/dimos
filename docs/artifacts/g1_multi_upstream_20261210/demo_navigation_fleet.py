@@ -12,12 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Fleet sim (S3): the public fleet blueprint on stand-in Hosts with the real sim pair.
+"""Fleet sim (S3 one robot, S4 two robots): the public fleet blueprint on stand-in Hosts with
+the real sim pairs.
 
 Everything runs in one loopback-only namespace (run_fleet.sh, spec 6.6). Per robot: the
 MuJoCo worker and the native SONIC controller on the robot's DDS domain and sim ports
 (hosts-sim.json). Hosts are processes: the workstation Host and stand-in Host g1-<id>, each
-with its own XDG dirs. The root is `dimos run unitree-g1-sonic-navigation-fleet-agentic
+with its own XDG dirs. With --cpus <id>=<list>, robot <id>'s sim worker, controller and
+stand-in Host (with its fragment) run under ``taskset -c <list>``; the root, the workstation
+Host, the harness and the DDS recorders are not pinned (they share the container's CPUs). The root is `dimos run unitree-g1-sonic-navigation-fleet-agentic
 --disable agent`: the fleet with each robot's skills and the McpServer, no LLM (the LLM needs
 the internet; spec 6.6). The harness is the operator (begin/end on the execution module's
 RPC, zero teleop) and the scripted MCP client (g1_<id>__walk_to).
@@ -33,6 +36,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -89,6 +93,7 @@ from dimos.robot.unitree.g1.deploy.sonic_navigation.workstation.walk_harness imp
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
 from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
+from dimos.robot.unitree.g1.sonic_navigation_readiness import INPUT_BUDGETS
 from dimos.robot.unitree.g1.sonic_reference import encode_command
 
 DIMOS = Path(sys.executable).with_name("dimos")
@@ -105,6 +110,15 @@ PAYLOAD = 7 + 1280
 PLANNER = struct.Struct("<i8f")  # mode, movement xyz, facing xyz, speed, height
 COMMAND = struct.Struct("<BBBi")  # start, stop, planner, navigation_control (1 rearm, 2 end)
 IDLE_FACING_RAD = 0.02  # a held heading; a turn in place is mode 0 with a moving facing
+S4_ROBOTS = ["222", "224"]
+# S4 (b): each robot's own scripted goal (forward_m, left_m), as the LLM check's prompt.
+TWO_GOALS = {"222": (1.0, 0.0), "224": (0.0, 0.5)}
+TWO_GOALS_LIMIT_S = 40.0  # the agent_session arrival limit; 224's goal starts with a turn
+# S4 (c)(d): the other robot keeps walking across the event: mode-1 packets at its reference
+# port with no gap over WALKING_GAP_S (planner packets come at 50 Hz), and its pelvis moves.
+WALKING_GAP_S = 0.25
+WALKING_MIN_M = 0.2  # pelvis displacement from the event to the end of the window
+DDS_TOPICS = ("rt/lowcmd", "rt/lowstate")
 
 
 def decode_reference(packet: bytes) -> dict[str, Any] | None:
@@ -150,6 +164,88 @@ def idle_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "facing_spread_rad": spread,
         "idle": still and spread < IDLE_FACING_RAD,
     }
+
+
+def walking_through(rows: list[dict[str, Any]], start: float, end: float) -> dict[str, Any]:
+    """Walking all through [start, end]: every planner packet is mode 1 and no gap between the
+    window's edges and the mode-1 packets exceeds WALKING_GAP_S."""
+    planner = [r for r in rows if r["topic"] == "planner" and start <= r["monotonic"] <= end]
+    walk = [r["monotonic"] for r in planner if r["mode"] == 1]
+    edges = [start, *walk, end]
+    gap = max(b - a for a, b in itertools.pairwise(edges))
+    return {
+        "walk_packets": len(walk),
+        "other_planner_packets": len(planner) - len(walk),
+        "max_gap_s": gap,
+        "walking": bool(walk) and len(walk) == len(planner) and gap <= WALKING_GAP_S,
+    }
+
+
+def readiness_view(row: dict[str, Any], blocked: str = "base_tf") -> dict[str, Any]:
+    """One peer readiness row (observe_peer): is ``blocked`` valid, are all other inputs valid
+    (an input's valid flag includes its freshness budget), and is the peer ready."""
+    inputs = row["inputs"]
+    entry = inputs.get(blocked)
+    others = [name for name in INPUT_BUDGETS if name != blocked]
+    return {
+        "blocked_valid": entry is not None and entry[2] is True,
+        "others_valid": all(name in inputs and inputs[name][2] is True for name in others),
+        "invalid_others": [n for n in others if n not in inputs or inputs[n][2] is not True],
+        "ready": row["ready"] is True,
+        "fault": row.get("fault"),
+    }
+
+
+def dds_attribution(snapshot: dict[str, Any], owners: dict[int, str]) -> dict[str, dict[str, int]]:
+    """A recorder snapshot (demo_dds_recorder.py) as samples per topic per owner: a robot id
+    from ``owners`` (process id -> robot), "other" for a known process of no pair, "unknown"
+    for a writer or participant the recorder has not identified."""
+    result: dict[str, dict[str, int]] = {}
+    for topic, counts in snapshot["counts"].items():
+        per: dict[str, int] = {}
+        for handle, n in counts.items():
+            writer = snapshot["writers"].get(handle)
+            pid = None if writer is None else snapshot["participants"].get(writer["participant"])
+            owner = "unknown" if pid is None else owners.get(int(pid), "other")
+            per[owner] = per.get(owner, 0) + n
+        result[topic] = per
+    return result
+
+
+def dds_verdict(
+    final: dict[str, dict[str, dict[str, int]]], walk: dict[str, dict[str, dict[str, int]]]
+) -> dict[str, Any]:
+    """S4 (0) per recorder (keyed by the robot whose domain it records): its own pair's
+    lowcmd and lowstate seen, and still growing during the walk; no sample from another pair,
+    "other" or "unknown" writer over the whole recording."""
+    per = {}
+    for robot, topics in final.items():
+        foreign = {
+            topic: {o: n for o, n in owners.items() if o != robot and n}
+            for topic, owners in topics.items()
+        }
+        own = {topic: topics.get(topic, {}).get(robot, 0) for topic in DDS_TOPICS}
+        own_walk = {topic: walk[robot].get(topic, {}).get(robot, 0) for topic in DDS_TOPICS}
+        per[robot] = {
+            "own": own,
+            "own_during_walk": own_walk,
+            "foreign": foreign,
+            "pass": all(own.values()) and all(own_walk.values()) and not any(foreign.values()),
+        }
+    return {"recorders": per, "pass": bool(per) and all(r["pass"] for r in per.values())}
+
+
+def cpu_list(spec: str) -> list[int]:
+    """``88-95,184-191`` as CPU numbers."""
+    cpus: list[int] = []
+    for part in spec.split(","):
+        low, _, high = part.partition("-")
+        cpus += range(int(low), int(high or low) + 1)
+    return cpus
+
+
+def pinned(command: list[str], cpus: str | None) -> list[str]:
+    return command if cpus is None else ["taskset", "-c", cpus, *command]
 
 
 def port(endpoint: str) -> int:
@@ -205,8 +301,13 @@ def log_events(pid: int, prefixes: tuple[str, ...], since: float) -> dict[str, f
 class SimPair:
     """One robot's MuJoCo worker and native controller, started as the two-host stage does."""
 
-    def __init__(self, args: Any, out: Path, profile: dict[str, Any]) -> None:
+    def __init__(
+        self, args: Any, out: Path, profile: dict[str, Any], cpus: str | None = None
+    ) -> None:
         self.out = out
+        self.cpus = cpus
+        self.stopped = False
+        self.env: dict[str, str] = {}
         self.domain = int(profile["dds_domain"])
         self.reference = port(profile["reference_bind"])
         self.feedback = port(profile["feedback_endpoint"])
@@ -235,7 +336,7 @@ class SimPair:
         for name, digest in expected["sha256"].items():
             assert sha(assets / name) == digest, name
         command = native_command(self.native_args, binary, assets, self.feedback)
-        env = {
+        self.env = env = {
             k: v
             for k, v in native_env(self.native_args).items()
             if not k.startswith(("SONIC_TWO_HOST", "SONIC_FLEET"))
@@ -252,14 +353,17 @@ class SimPair:
         worker = TWO_HOST / "demo_navigation_sim_worker.py"
         self.processes.append(
             subprocess.Popen(
-                [
-                    str(self.native_args.groot / ".venv_sim/bin/python"),
-                    "-u",
-                    str(worker),
-                    *("--output", str(self.out), "--host-netns", self.host_netns),
-                    *("--pacing", "absolute", "--max-seconds", "1700"),
-                    *("--dds-domain", str(self.domain)),
-                ],
+                pinned(
+                    [
+                        str(self.native_args.groot / ".venv_sim/bin/python"),
+                        "-u",
+                        str(worker),
+                        *("--output", str(self.out), "--host-netns", self.host_netns),
+                        *("--pacing", "absolute", "--max-seconds", "1700"),
+                        *("--dds-domain", str(self.domain)),
+                    ],
+                    self.cpus,
+                ),
                 cwd=self.native_args.groot,
                 env=env,
                 stdout=simlog,
@@ -269,7 +373,7 @@ class SimPair:
         pump.wait(lambda: (self.out / "sim-ready").exists(), 30.0, "simulator readiness")
         self.processes.append(
             subprocess.Popen(
-                command,
+                pinned(command, self.cpus),
                 cwd=self.out,
                 env=env,
                 stdin=subprocess.PIPE,
@@ -306,6 +410,7 @@ class SimPair:
         return all(p.poll() is None for p in self.processes)
 
     def stop(self) -> None:
+        self.stopped = True
         (self.out / "sim-stop").touch()
         for process in reversed(self.processes):
             if process.poll() is None:
@@ -320,11 +425,21 @@ class SimPair:
 class Hosts:
     """The workstation Host and one stand-in Host per robot, as processes (no containers)."""
 
-    def __init__(self, folder: Path, base_port: int, robots: list[str], env: dict[str, str]):
+    def __init__(
+        self,
+        folder: Path,
+        base_port: int,
+        robots: list[str],
+        env: dict[str, str],
+        cpus: dict[str, str | None] | None = None,
+        host_env: dict[str, dict[str, str]] | None = None,
+    ):
         self.folder = folder
         self.ports = {"workstation": base_port}
         self.ports |= {f"g1-{r}": base_port + 1 + i for i, r in enumerate(robots)}
         self.env = env
+        self.cpus = cpus or {}
+        self.host_env = host_env or {}
         self.processes: dict[str, subprocess.Popen[Any]] = {}
 
     def start(self) -> None:
@@ -336,6 +451,7 @@ class Hosts:
             workstation = name == "workstation"
             env = {
                 **self.env,
+                **self.host_env.get(name, {}),
                 "XDG_STATE_HOME": str(root / "state"),
                 "XDG_RUNTIME_DIR": str(root / "run"),
                 "HOST__NAME": name,
@@ -343,14 +459,14 @@ class Hosts:
                 "HOST__CONNECT": "" if workstation else ws,
                 "HOST__SINGLE_RUN": "false" if workstation else "true",
                 "HOST__AUTODISCOVERY": "false",
-                # One worker per module on the workstation (9 for one robot), so pausing the
-                # CostMapper worker pauses nothing else; the pc2 half has 3 modules.
-                "N_WORKERS": "10" if workstation else "3",
+                # One worker per module on the workstation (9 for one robot, 8 more per
+                # robot), so pausing one CostMapper worker pauses nothing else; the pc2 half
+                # has 3 modules.
+                "N_WORKERS": str(10 * (len(self.ports) - 1)) if workstation else "3",
             }
+            command = pinned([str(DIMOS), "host", "start", "-f"], self.cpus.get(name))
             with (root / "host.log").open("wb") as log:
-                self.processes[name] = subprocess.Popen(
-                    [str(DIMOS), "host", "start", "-f"], env=env, stdout=log, stderr=log
-                )
+                self.processes[name] = subprocess.Popen(command, env=env, stdout=log, stderr=log)
 
     def env_of(self, name: str) -> dict[str, str]:
         root = self.folder / name
@@ -424,12 +540,19 @@ def alive(procs: list[psutil.Process]) -> list[str]:
 
 
 class Fleet:
-    def __init__(self, args: Any, out: Path, robot: str, profile: dict[str, Any]) -> None:
+    """One robot's sim pair and harness links. ``group`` is every robot of the run (the first
+    one leads: it starts and ends the run's Hosts and root and holds the shared results)."""
+
+    def __init__(
+        self, args: Any, out: Path, robot: str, profile: dict[str, Any], cpus: str | None = None
+    ) -> None:
         self.args, self.out, self.id = args, out, robot
         self.ns = f"g1_{robot}"
         self.profile = profile
+        self.cpus = cpus
+        self.group: list[Fleet] = [self]
         self.r = out / f"r{robot}"
-        self.sim = SimPair(args, self.r, profile)
+        self.sim = SimPair(args, self.r, profile, cpus)
         self.proof = PhysicsProof(self.r)
         self.results: dict[str, Any] = {
             "status": "incomplete",
@@ -466,6 +589,7 @@ class Fleet:
         self.mount = torso_to_mid360()
         self.mcp = McpAdapter(MCP_URL, timeout=30)
         self.first_session = True
+        self.recorders: list[subprocess.Popen[Any]] = []
 
     # ---- recording -------------------------------------------------------------------
     def case(self, name: str, passed: bool, **evidence: Any) -> bool:
@@ -495,7 +619,7 @@ class Fleet:
         sub.close()
 
     def sample(self) -> None:
-        with (self.out / f"execution-{self.session}.jsonl").open("w") as log:
+        with (self.r / f"execution-{self.session}.jsonl").open("w") as log:
             while not self.session_stop.wait(0.05):
                 row: dict[str, Any] = {"monotonic": time.monotonic()}
                 try:
@@ -527,17 +651,19 @@ class Fleet:
             "source_sequence": value.source_sequence,
         }
         self.inputs.append(row)
-        with (self.out / "inputs.jsonl").open("a") as log:
+        with (self.r / "inputs.jsonl").open("a") as log:
             log.write(json.dumps(row) + "\n")
 
     # ---- waiting ---------------------------------------------------------------------
     def pump(self, seconds: float) -> None:
         until = time.monotonic() + seconds
         while True:
-            if self.sim.processes and not self.sim.alive():
-                raise RuntimeError("owned simulator/controller exited; inspect logs")
-            if (self.r / "physics-latest.json").exists():
-                self.proof.update()
+            for fleet in self.group:
+                sim = fleet.sim
+                if sim.processes and not sim.stopped and not sim.alive():
+                    raise RuntimeError(f"{fleet.id}: simulator/controller exited; inspect logs")
+                if not sim.stopped and (fleet.r / "physics-latest.json").exists():
+                    fleet.proof.update()
             if time.monotonic() >= until:
                 return
             time.sleep(0.02)
@@ -646,16 +772,21 @@ class Fleet:
         row = self.envelope()
         return row["pelvis"][0], row["pelvis"][1], yaw(row["qpos"][3:7])
 
-    def walk(self, forward: float) -> tuple[str, tuple[float, float], tuple[float, float, float]]:
+    def walk(
+        self, forward: float, left: float = 0.0
+    ) -> tuple[str, tuple[float, float], tuple[float, float, float]]:
         """Corridor along the heading, then the agent's walk_to through the MCP server."""
         start = self.pelvis()
         self.obstacles = corridor(start)
         self.pump(1.0)  # the planner sees the costmap the case just set
         x, y, h = start
-        target = (x + forward * math.cos(h), y + forward * math.sin(h))
+        target = (
+            x + forward * math.cos(h) - left * math.sin(h),
+            y + forward * math.sin(h) + left * math.cos(h),
+        )
         # A* commands reach cmd_vel only once teleop stops (MovementManager cooldown).
         self.tele_stop()
-        reply = self.tool("walk_to", forward_m=forward, left_m=0.0)
+        reply = self.tool("walk_to", forward_m=forward, left_m=left)
         return reply, target, start
 
     def walked(self, start: tuple[float, float, float]) -> float:
@@ -684,8 +815,7 @@ class Fleet:
 
     # ---- one run: Hosts, root, harness links -------------------------------------------
     def start_session(self, tag: str) -> None:
-        self.session = tag
-        self.session_stop = threading.Event()
+        """One run for the whole group: the Hosts, the root, then each robot's harness links."""
         folder = self.out / f"hosts-{tag}"
         pids = self.out / f"pids-{tag}"
         pids.mkdir()
@@ -695,71 +825,105 @@ class Fleet:
                 [str(ROOT), str(self.args.groot), str(HERE / "fleet-site")]
             ),
             "SONIC_FLEET_PIDS": str(pids),
+            "SONIC_FLEET_TF_BLOCK": str(self.out / "tf-block"),
             "G1_SONIC_HOSTS_FILE": str(self.out / "hosts.json"),
         }
-        self.hosts = Hosts(folder, HOST_PORTS[tag], [self.id], base_env)
-        self.hosts.start()
-        ids = {name: self.hosts.host_id(name) for name in self.hosts.ports}
+        robots = [f.id for f in self.group]
+        hosts = Hosts(
+            folder,
+            HOST_PORTS[tag],
+            robots,
+            base_env,
+            cpus={f"g1-{f.id}": f.cpus for f in self.group},
+            # The sensor sender's DDS stand-in reads this robot's physics (rt/lowstate).
+            host_env={f"g1-{f.id}": {"SONIC_TWO_HOST_OUTPUT": str(f.r)} for f in self.group},
+        )
+        hosts.start()
+        ids = {name: hosts.host_id(name) for name in hosts.ports}
         command = [str(DIMOS), "--simulation", "mujoco", "run", BLUEPRINT, "--disable", "agent"]
-        command += [f"--{self.ns}/sonicexecutionmodule.heartbeat_drop_flag", str(self.drop)]
+        for f in self.group:
+            command += [f"--{f.ns}/sonicexecutionmodule.heartbeat_drop_flag", str(f.drop)]
         # ROBOT_IPS in the root's environment, as the blueprint's usage line: a --robot-ips
         # flag would be pinned into every fragment, whose zenoh sessions then also dial
         # <robot ip>:7447 (zenohservice._default_connect_endpoints).
-        env = {**self.hosts.env_of("workstation"), "ROBOT_IPS": self.profile["ip"]}
+        env = {
+            **hosts.env_of("workstation"),
+            "ROBOT_IPS": ",".join(f.profile["ip"] for f in self.group),
+        }
         registry = Path(env["XDG_STATE_HOME"]) / "dimos/runs"
         started = time.monotonic()
         with (self.out / f"root-{tag}.log").open("wb") as log:
-            self.root = subprocess.Popen(command, env=env, stdout=log, stderr=log)
+            root = subprocess.Popen(command, env=env, stdout=log, stderr=log)
+        for f in self.group:
+            f.hosts, f.root = hosts, root
         until = time.monotonic() + 400.0
         while not (entries := sorted(registry.glob("*.json"))):
-            if self.root.poll() is not None or time.monotonic() > until:
+            if root.poll() is not None or time.monotonic() > until:
                 raise RuntimeError(f"root did not start its run; see root-{tag}.log")
             self.pump(0.5)
-        self.run_id = json.loads(entries[0].read_text())["run_id"]
-        robot_host = f"g1-{self.id}"
+        run_id = json.loads(entries[0].read_text())["run_id"]
         self.results["runs"][tag] = {
-            "run_id": self.run_id,
+            "run_id": run_id,
             "host_ids": ids,
-            "ports": self.hosts.ports,
+            "ports": hosts.ports,
             "root_command": command,
+            "root_robot_ips": env["ROBOT_IPS"],
             "deploy_s": time.monotonic() - started,
+            "pinned_cpus": {
+                name: sorted(psutil.Process(process.pid).cpu_affinity())
+                for name, process in hosts.processes.items()
+            },
+            "robots": {},
         }
+        # The harness dials each robot's stand-in Host (as S3: the pc2 side).
         global_config.update(
             transport="zenoh",
             zenoh_mode="client",
-            zenoh_connect=f"tcp/127.0.0.1:{self.hosts.ports[robot_host]}",
+            zenoh_connect=",".join(f"tcp/127.0.0.1:{hosts.ports[f'g1-{r}']}" for r in robots),
             zenoh_multicast=False,
             zenoh_scouting=False,
             zenoh_gossip=True,
             zenoh_shm=False,
-            zenoh_domain=self.run_id,
+            zenoh_domain=run_id,
             serve_coordinator_rpc=False,
         )
-        name = run_module_rpc_name(self.run_id, ids[robot_host], f"{self.ns}/sonicexecutionmodule")
-        self.results["runs"][tag]["execution_rpc"] = name
+        for f in self.group:
+            f.run_id = run_id
+            f.attach(tag, ids)
+        self.undo.append(
+            subscribe_root_heartbeat(
+                run_id, global_config, lambda seq: self.beats.append((time.monotonic(), seq))
+            )
+        )
+
+    def attach(self, tag: str, ids: dict[str, str]) -> None:
+        """This robot's harness links into the run: execution RPC, topics, observer, teleop."""
+        self.session = tag
+        self.session_stop = threading.Event()
+        name = run_module_rpc_name(
+            self.run_id, ids[f"g1-{self.id}"], f"{self.ns}/sonicexecutionmodule"
+        )
+        self.results["runs"][tag]["robots"][self.id] = {"execution_rpc": name}
         self.execution = RPCClient.remote(SonicExecutionModule, name)
         self.sampling = sampler_client(self.execution)
         self.connect_topics()
-        self.undo.append(
-            subscribe_root_heartbeat(
-                self.run_id, global_config, lambda seq: self.beats.append((time.monotonic(), seq))
-            )
-        )
         threading.Thread(target=self.sample, daemon=True).start()
-        two_host.PORTS["link"] = port(self.profile["peer_endpoint"])
-        (self.out / f"observer-{tag}").mkdir()
+        observer = self.r / f"observer-{tag}"
+        observer.mkdir()
         threading.Thread(
             target=two_host.observe_peer,
-            args=(self.out / f"observer-{tag}", self.session_stop, [tag], self.peer_seen),
+            args=(observer, self.session_stop, [tag], self.peer_seen),
+            kwargs={"link_port": port(self.profile["peer_endpoint"])},
             daemon=True,
         ).start()
         threading.Thread(target=self.publish_teleop, daemon=True).start()
         threading.Thread(target=self.publish_synthetic, daemon=True).start()
         self.tele(0.0, 0.0)
 
-    def await_ready(self) -> None:
-        tag = self.session
+    def robot_run(self) -> dict[str, Any]:
+        return self.results["runs"][self.session]["robots"][self.id]  # type: ignore[no-any-return]
 
+    def await_ready(self) -> None:
         def subscribed() -> bool:
             try:
                 return bool(self.execution.get_status()["subscriptions_ready"])
@@ -767,7 +931,7 @@ class Fleet:
                 return False
 
         self.wait(subscribed, 60.0, "native subscriptions")
-        self.results["runs"][tag]["ready_s"] = self.wait(
+        self.robot_run()["ready_s"] = self.wait(
             self.relayed_ready, 120.0, "relayed sensor/map chain readiness"
         )
         if self.first_session:
@@ -847,17 +1011,22 @@ class Fleet:
         """As the two-host obstacle setup: pause PointLIO and the CostMapper worker, publish
         their outputs from truth."""
         assert self.hosts is not None
-        lio = [
-            p.pid for p in self.hosts.descendants("workstation") if p.name() == "pointlio_native"
-        ]
         pids = self.out / f"pids-{self.session}"
         modules: dict[int, list[str]] = {}
         for path in pids.iterdir():
-            pid, _, module = path.name.partition("-")
+            pid, _, module = path.name.partition("-")  # <pid>-<class>-<namespace>
             modules.setdefault(int(pid), []).append(module)
-        cost = [pid for pid, names in modules.items() if "CostMapper" in names]
+        mine = {pid: names for pid, names in modules.items() if f"PointLio-{self.ns}" in names}
+        lio = [
+            p.pid
+            for pid in mine
+            for p in psutil.Process(pid).children(recursive=True)
+            if p.name() == "pointlio_native"
+        ]
+        cost = [pid for pid, names in modules.items() if f"CostMapper-{self.ns}" in names]
         assert len(lio) == 1 and len(cost) == 1, (lio, modules)
-        assert modules[cost[0]] == ["CostMapper"], modules  # pausing it pauses nothing else
+        # Pausing it pauses nothing else.
+        assert modules[cost[0]] == [f"CostMapper-{self.ns}"], modules
         for pid in (lio[0], cost[0]):
             os.kill(pid, signal.SIGSTOP)
             self.paused.append(pid)
@@ -879,7 +1048,8 @@ class Fleet:
                 pass
         self.paused.clear()
 
-    def end_session(self) -> None:
+    def detach(self) -> None:
+        """This robot's harness links out of the run (the threads, topics and RPC clients)."""
         self.truth = self.synthetic = False
         self.session_stop.set()
         self.resume_paused()
@@ -895,6 +1065,11 @@ class Fleet:
         if self.sampling is not None and self.sampling.rpc is not None:
             self.sampling.rpc.stop()
         self.execution = self.sampling = None
+        self.peer_seen.clear()
+
+    def end_session(self) -> None:
+        for fleet in self.group:
+            fleet.detach()
         if self.root is not None and self.root.poll() is None:
             self.root.send_signal(signal.SIGINT)
             try:
@@ -912,19 +1087,17 @@ class Fleet:
                 for path in LOG_DIR.glob(f"dimos_*_{process.pid}.jsonl"):
                     dest.mkdir(exist_ok=True)
                     shutil.copy(path, dest / f"host-{name}.jsonl")
-            self.hosts = None
+            for fleet in self.group:
+                fleet.hosts = None
         default_session_pool.close_all()
-        self.peer_seen.clear()
 
     # ---- load ------------------------------------------------------------------------
     def cpu_groups(self) -> dict[str, list[psutil.Process]]:
         assert self.hosts is not None and self.root is not None
-        groups = {
-            "sim": [psutil.Process(self.sim.processes[0].pid)],
-            "native": [psutil.Process(self.sim.processes[1].pid)],
-            "root": [psutil.Process(self.root.pid)],
-            "harness": [psutil.Process()],
-        }
+        groups = {"root": [psutil.Process(self.root.pid)], "harness": [psutil.Process()]}
+        for fleet in self.group:
+            groups[f"sim_{fleet.id}"] = [psutil.Process(fleet.sim.processes[0].pid)]
+            groups[f"native_{fleet.id}"] = [psutil.Process(fleet.sim.processes[1].pid)]
         for name, process in self.hosts.processes.items():
             groups[f"host_{name}"] = [psutil.Process(process.pid), *self.hosts.descendants(name)]
         for procs in groups.values():
@@ -951,7 +1124,7 @@ class Fleet:
     # ---- cases -----------------------------------------------------------------------
     def case_frames(self) -> None:
         """S3 (a): the namespaced base edge is produced and the peer's base_tf input is OK."""
-        rows = (self.out / "observer-a/peer-readiness.jsonl").read_text().splitlines()
+        rows = (self.r / "observer-a/peer-readiness.jsonl").read_text().splitlines()
         latest = next(json.loads(r) for r in reversed(rows) if '"inputs"' in r)
         base_tf = latest["inputs"].get("base_tf")
         edges_before = self.tf_edges
@@ -1413,6 +1586,360 @@ class Fleet:
                 proxy.close()
             router.close()
 
+    # ---- S4: two robots ------------------------------------------------------------------
+    def start_recorders(self) -> None:
+        """S4 (0): one DDS recorder per sim pair's domain, in the sim venv, not pinned."""
+        for fleet in self.group:
+            log = (fleet.r / "dds-recorder.log").open("wb")
+            command = [
+                str(self.args.groot / ".venv_sim/bin/python"),
+                "-u",
+                str(HERE / "demo_dds_recorder.py"),
+                *("--domain", str(fleet.sim.domain)),
+                *("--output", str(fleet.r / "dds-recorder.json")),
+                *("--stop", str(fleet.r / "dds-recorder-stop")),
+            ]
+            self.recorders.append(
+                subprocess.Popen(
+                    command, cwd=self.args.groot, env=fleet.sim.env, stdout=log, stderr=log
+                )
+            )
+
+    def stop_recorders(self) -> None:
+        for fleet in self.group:
+            (fleet.r / "dds-recorder-stop").touch()
+        for process in self.recorders:
+            try:
+                process.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        self.recorders.clear()
+
+    def dds_owners(self) -> dict[int, str]:
+        """Process id -> robot: each sim pair's worker and controller and their children."""
+        owners: dict[int, str] = {}
+        for fleet in self.group:
+            for process in fleet.sim.processes:
+                try:
+                    root = psutil.Process(process.pid)
+                    procs = [root, *root.children(recursive=True)]
+                except psutil.NoSuchProcess:
+                    continue
+                owners |= {p.pid: fleet.id for p in procs}
+        return owners
+
+    def dds_counts(self, owners: dict[int, str]) -> dict[str, dict[str, dict[str, int]]]:
+        """Per recorder (keyed by the robot whose domain it records): samples per topic per
+        owner; empty until the recorder has written its first snapshot."""
+        counts = {}
+        for fleet in self.group:
+            try:
+                snapshot = json.loads((fleet.r / "dds-recorder.json").read_text())
+            except (OSError, ValueError):
+                snapshot = {"counts": {}, "writers": {}, "participants": {}}
+            counts[fleet.id] = dds_attribution(snapshot, owners)
+        return counts
+
+    def case_dds_isolation(self) -> None:
+        """S4 (0): each recorder sees its own pair; while 222 walks, neither sees the other."""
+        name = "dds_isolation"
+        walker = self.group[0]
+        owners = self.dds_owners()
+
+        def own_seen() -> bool:
+            counts = self.dds_counts(owners)
+            return all(
+                counts[f.id].get(t, {}).get(f.id, 0) > 0 for f in self.group for t in DDS_TOPICS
+            )
+
+        try:
+            baseline_s: float | None = self.wait(own_seen, 30.0, "DDS recorders see their pairs")
+        except TimeoutError:
+            baseline_s = None
+        before = self.dds_counts(owners)
+        walk: dict[str, Any] = {}
+        if baseline_s is not None:
+            walker.begin(name)
+            reply, _, start = walker.walk(GOAL_M)
+            t0 = time.monotonic()
+            try:
+                walker.wait(lambda: walker.walked(start) >= 0.3, 20.0, name + " walking")
+                walker.pump(2.0)
+            except TimeoutError:
+                pass
+            t1 = time.monotonic()
+            walk = {
+                "reply": reply,
+                "window_s": t1 - t0,
+                "walk_packets": len(walker.walks(t0, t1)),
+                "walked_m": walker.walked(start),
+            }
+            walk["settled"] = walker.operator_end(name)
+        after = self.dds_counts(owners)
+        self.stop_recorders()
+        delta = {
+            robot: {
+                topic: {o: n - before[robot].get(topic, {}).get(o, 0) for o, n in per.items()}
+                for topic, per in topics.items()
+            }
+            for robot, topics in after.items()
+        }
+        verdict = dds_verdict(after, delta)
+        passed = self.case(
+            name,
+            baseline_s is not None and walk.get("walk_packets", 0) > 0 and verdict["pass"],
+            own_pair_seen_after_s=baseline_s,
+            domains={f.id: f.sim.domain for f in self.group},
+            owner_pids=owners,
+            walk_of=walker.id,
+            walk=walk,
+            counts_before_walk=before,
+            counts_final=after,
+            counts_during_walk=delta,
+            verdict=verdict,
+            writer_identity="sample publication_handle -> DCPSPublication instance -> "
+            "participant -> __Pid (demo_dds_recorder.py)",
+        )
+        if not passed:
+            raise RuntimeError("S4 (0) DDS isolation failed: S4 stops here (spec 6.6)")
+
+    def readiness_rows(self, start: float, end: float) -> list[dict[str, Any]]:
+        path = self.r / f"observer-{self.session}/peer-readiness.jsonl"
+        rows = []
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:  # the line the observer is writing now
+                continue
+            if "inputs" in row and start <= row["monotonic"] <= end:
+                rows.append(row)
+        return rows
+
+    def case_tf_isolation(self) -> None:
+        """S4 (a): only 224's TF publication blocked (fleet-site TF block, sim only): 224's
+        base_tf not refreshed and 224 not ready, its other inputs valid; 222's TF flowing and
+        222 ready. Then 224's TF restored: its base_tf valid and ready again."""
+        name = "tf_isolation"
+        kept, blocked = self.group
+        flag = self.out / "tf-block" / blocked.ns
+        flag.parent.mkdir(exist_ok=True)
+        flag.touch()
+        t_block = time.monotonic()
+        self.pump(1.5)  # over the 0.35 s base_tf budget
+        edges = {f.id: f.tf_edges for f in self.group}
+        t_from = time.monotonic()
+        self.pump(2.0)
+        t_to = time.monotonic()
+        edges = {f.id: f.tf_edges - edges[f.id] for f in self.group}
+        views = {
+            f.id: [readiness_view(r) for r in f.readiness_rows(t_from, t_to)] for f in self.group
+        }
+        flag.unlink()
+        t_restore = time.monotonic()
+
+        def restored() -> bool:
+            rows = blocked.readiness_rows(t_restore, math.inf)
+            return any(readiness_view(r)["blocked_valid"] and r["ready"] for r in rows)
+
+        try:
+            restored_s: float | None = self.wait(restored, 6.0, name + " restore")
+        except TimeoutError:
+            restored_s = None
+        b, k = views[blocked.id], views[kept.id]
+        blocked_ok = bool(b) and all(
+            not v["blocked_valid"] and v["others_valid"] and not v["ready"] for v in b
+        )
+        kept_ok = bool(k) and all(v["blocked_valid"] and v["ready"] for v in k)
+        self.case(
+            name,
+            blocked_ok
+            and kept_ok
+            and edges[blocked.id] == 0
+            and edges[kept.id] > 0
+            and restored_s is not None,
+            blocked_robot=blocked.id,
+            mechanism="fleet-site/sitecustomize.py drops SonicNavigationSensorReceiver TF "
+            f"publication in namespace {blocked.ns} while {flag} exists (sim-only)",
+            window_after_block_s=[t_from - t_block, t_to - t_block],
+            base_edges_in_window=edges,
+            readiness_in_window={
+                robot: {
+                    "rows": len(v),
+                    "base_tf_valid": sorted({x["blocked_valid"] for x in v}),
+                    "others_valid": sorted({x["others_valid"] for x in v}),
+                    "ready": sorted({x["ready"] for x in v}),
+                    "faults": sorted({str(x["fault"]) for x in v}),
+                    "invalid_others": sorted({n for x in v for n in x["invalid_others"]}),
+                }
+                for robot, v in views.items()
+            },
+            restored_after_s=restored_s,
+        )
+
+    def stop_check(self, event: float) -> dict[str, Any]:
+        """A stopped robot: walking just before the event, last walk command within the limit,
+        the `end` command sent within the limit, idle from the limit to now."""
+        last = max(self.walks(event - 5.0), default=None)
+        after = self.after_stop(event, time.monotonic())
+        end_s = after["end_command_after_event_s"]
+        return {
+            "walk_commands_in_0_5s_before": bool(self.walks(event - 0.5, event)),
+            "last_walk_after_event_s": None if last is None else last - event,
+            "after_stop": after,
+            "pass": bool(self.walks(event - 0.5, event))
+            and last is not None
+            and last - event <= STOP_LIMIT_S
+            and end_s is not None
+            and end_s <= STOP_LIMIT_S
+            and after["idle"],
+        }
+
+    def keeps_walking(self, event: float, pelvis: list[float]) -> dict[str, Any]:
+        """The other robot walked on across the event (reference packets and physics)."""
+        through = walking_through(list(self.refs), event - 0.5, event + STOP_LIMIT_S + 0.5)
+        moved = math.dist(self.proof.latest["pelvis"][:2], pelvis[:2])
+        return {
+            **through,
+            "pelvis_moved_m": moved,
+            "pass": through["walking"] and moved >= WALKING_MIN_M,
+        }
+
+    def both_walking(self, name: str) -> dict[str, Any]:
+        """Operator begin and a 2 m walk_to on every robot, then both moving."""
+        for fleet in self.group:
+            fleet.begin(name)
+        walks = {f.id: f.walk(WALK_M) for f in self.group}
+        self.wait(
+            lambda: all(f.walked(walks[f.id][2]) >= 0.3 and f.moving() for f in self.group),
+            20.0,
+            name + " both walking",
+        )
+        return {robot: w[0] for robot, w in walks.items()}
+
+    def case_two_goals(self) -> None:
+        """S4 (b): scripted g1_222__walk_to(1.0, 0) and g1_224__walk_to(0, 0.5); both arrive."""
+        name, mark = "two_goals", time.monotonic()
+        for fleet in self.group:
+            fleet.begin(name)
+        groups = self.cpu_groups()
+        goals = {f.id: f.walk(*TWO_GOALS[f.id]) for f in self.group}
+        started, reached = time.monotonic(), dict.fromkeys(goals)
+        while None in reached.values() and time.monotonic() - started < TWO_GOALS_LIMIT_S:
+            self.pump(0.1)
+            for f in self.group:
+                target = goals[f.id][1]
+                if (
+                    reached[f.id] is None
+                    and math.dist(f.proof.latest["pelvis"][:2], target) < GOAL_TOLERANCE_M
+                ):
+                    reached[f.id] = time.monotonic() - started
+        self.results["load"]["walking_two_goals"] = self.cpu_read(groups)
+        robots = {}
+        for f in self.group:
+            reply, target, _ = goals[f.id]
+            status = f.tool("navigation_status")
+            error = math.dist(f.proof.latest["pelvis"][:2], target)
+            settled = f.operator_end(name)
+            robots[f.id] = {
+                "call": [
+                    f"{f.ns}__walk_to",
+                    dict(zip(("forward_m", "left_m"), TWO_GOALS[f.id], strict=True)),
+                ],
+                "reply": reply,
+                "reached_s": reached[f.id],
+                "final_error_m": error,
+                "navigation_status": status,
+                "latched": f.latched_since(mark),
+                **settled,
+            }
+        self.case(
+            name,
+            all(
+                "Walking" in r["reply"]
+                and r["reached_s"] is not None
+                and r["settled"]
+                and not r["latched"]
+                for r in robots.values()
+            ),
+            robots=robots,
+            limit_s=TWO_GOALS_LIMIT_S,
+            tolerance_m=GOAL_TOLERANCE_M,
+        )
+
+    def case_stop_one(self) -> None:
+        """S4 (c): g1_222__stop_walking stops 222 (idle); 224 keeps walking."""
+        name = "stop_one"
+        stopped, other = self.group
+        replies = self.both_walking(name)
+        pelvis = list(other.proof.latest["pelvis"])
+        event = time.monotonic()
+        stop_reply = stopped.tool("stop_walking")
+        self.pump(STOP_LIMIT_S + 1.0)
+        walking = other.keeps_walking(event, pelvis)
+        settled = {f.id: f.recover(name) for f in self.group}
+        stop = stopped.stop_check(event)  # idle up to the next operator begin
+        self.case(
+            name,
+            all("Walking" in r for r in replies.values())
+            and "Stopping" in stop_reply
+            and stop["pass"]
+            and walking["pass"],
+            replies=replies,
+            stop_tool=f"{stopped.ns}__stop_walking",
+            stop_reply=stop_reply,
+            stopped={stopped.id: stop},
+            kept_walking={other.id: walking},
+            settled=settled,
+        )
+
+    def case_sim_one_down(self) -> None:
+        """S4 (d): 224's sim pair stopped while both walk; 222 keeps walking, 224 goes idle at its
+        reference port. Last case: 224 has no sim afterwards."""
+        name = "sim_one_down"
+        kept, down = self.group
+        replies = self.both_walking(name)
+        pelvis = list(kept.proof.latest["pelvis"])
+        event = time.monotonic()
+        down.sim.stop()
+        self.pump(STOP_LIMIT_S + 1.0)
+        walking = kept.keeps_walking(event, pelvis)
+        settled = kept.recover(name)
+        stop = down.stop_check(event)  # idle up to the end of the run
+        t_fault, fault = down.first_fault_since(event)
+        self.case(
+            name,
+            all("Walking" in r for r in replies.values()) and walking["pass"] and stop["pass"],
+            replies=replies,
+            sim_stopped=down.id,
+            kept_walking={kept.id: walking},
+            stopped={down.id: stop},
+            down_fault=fault,
+            down_fault_after_s=None if t_fault is None else t_fault - event,
+            settled={kept.id: settled},
+        )
+
+    def run_s4(self) -> None:
+        for fleet in self.group:
+            threading.Thread(target=fleet.read_refs, daemon=True).start()
+        for fleet in self.group:
+            fleet.sim.start(self)
+        self.start_recorders()
+        self.start_session("a")
+        for fleet in self.group:
+            fleet.await_ready()
+        for fleet in self.group:
+            fleet.robot_run()["truth_setup"] = fleet.truth_setup()
+        self.case_dds_isolation()
+        self.case_tf_isolation()
+        self.case_two_goals()
+        self.case_stop_one()
+        self.case_sim_one_down()
+        self.end_session()
+        failed = [c["name"] for c in self.results["cases"] if not c["pass"]]
+        self.results["status"] = "failed" if failed else "passed"
+        self.results["failed_cases"] = failed
+
     # ---- the session -----------------------------------------------------------------
     def run(self) -> None:
         threading.Thread(target=self.read_refs, daemon=True).start()
@@ -1420,7 +1947,7 @@ class Fleet:
         self.start_session("a")
         self.await_ready()
         self.case_frames()
-        self.results["runs"]["a"]["truth_setup"] = self.truth_setup()
+        self.robot_run()["truth_setup"] = self.truth_setup()
         self.case_goal_1m()
         self.case_agent_session()
         self.case_pc2_only_stop()
@@ -1429,7 +1956,7 @@ class Fleet:
         self.end_session()
         self.start_session("b")
         self.await_ready()
-        self.results["runs"]["b"]["truth_setup"] = self.truth_setup()
+        self.robot_run()["truth_setup"] = self.truth_setup()
         self.case_workstation_lost()
         self.end_session()
         self.case_single_robot_path()
@@ -1441,22 +1968,28 @@ class Fleet:
         try:
             self.end_session()
         finally:
-            self.stop_threads.set()
-            self.sim.stop()
-            try:
-                rows = [json.loads(line) for line in (self.r / "physics.jsonl").open()]
-                released = [r for r in rows if not r["band"]]
-                if released:
-                    lateness = [r["scheduler_lateness_s"] for r in released]
-                    self.results["load"]["physics_after_release"] = {
-                        "max_scheduler_lateness_s": max(lateness),
-                        "p99_scheduler_lateness_s": float(np.percentile(lateness, 99)),
-                        "missed_step_deadlines": released[-1]["missed_step_deadlines"]
-                        - released[0]["missed_step_deadlines"],
-                        "automatic_resets": released[-1]["automatic_resets"],
-                    }
-            except (OSError, ValueError, KeyError) as exc:
-                self.results["load"]["physics_after_release"] = {"error": repr(exc)}
+            self.stop_recorders()
+            for fleet in self.group:
+                fleet.stop_threads.set()
+                fleet.sim.stop()
+                self.results["load"][f"physics_after_release_r{fleet.id}"] = fleet.physics_load()
+
+    def physics_load(self) -> dict[str, Any]:
+        try:
+            rows = [json.loads(line) for line in (self.r / "physics.jsonl").open()]
+            released = [r for r in rows if not r["band"]]
+            if not released:
+                return {}
+            lateness = [r["scheduler_lateness_s"] for r in released]
+            return {
+                "max_scheduler_lateness_s": max(lateness),
+                "p99_scheduler_lateness_s": float(np.percentile(lateness, 99)),
+                "missed_step_deadlines": released[-1]["missed_step_deadlines"]
+                - released[0]["missed_step_deadlines"],
+                "automatic_resets": released[-1]["automatic_resets"],
+            }
+        except (OSError, ValueError, KeyError) as exc:
+            return {"error": repr(exc)}
 
 
 def main() -> None:
@@ -1466,34 +1999,60 @@ def main() -> None:
     parser.add_argument("--groot", type=Path, required=True)
     parser.add_argument("--host-netns", required=True)
     parser.add_argument("--gpu", required=True)
+    parser.add_argument(
+        "--cpus",
+        action="append",
+        default=[],
+        metavar="ID=LIST",
+        help="pin robot ID's sim pair and stand-in Host to a CPU list, e.g. 222=88-95,184-191",
+    )
     args = parser.parse_args()
     isolated(args.host_netns)
     robots = args.robots.split(",")
-    if robots != ["222"]:
-        raise SystemExit("S3 runs robot 222 alone; two robots are S4")
+    if robots not in (["222"], S4_ROBOTS):
+        raise SystemExit(f"S3 runs robot 222 alone, S4 runs {','.join(S4_ROBOTS)}")
+    cpus: dict[str, str] = dict(item.split("=", 1) for item in args.cpus)
+    if set(cpus) - set(robots):
+        raise SystemExit(f"--cpus for a robot not in --robots: {sorted(set(cpus) - set(robots))}")
+    sets = [set(cpu_list(c)) for c in cpus.values()]
+    if any(a & b for i, a in enumerate(sets) for b in sets[i + 1 :]):
+        raise SystemExit(f"--cpus sets overlap: {cpus}")
+    if any(not s <= os.sched_getaffinity(0) for s in sets):
+        raise SystemExit(f"--cpus outside this process's CPUs {sorted(os.sched_getaffinity(0))}")
+    if cpus and shutil.which("taskset") is None:
+        raise SystemExit("--cpus needs taskset")
     out: Path = args.output
     out.mkdir(parents=True, exist_ok=False)
-    robot = robots[0]
-    profile = json.loads((HERE / "hosts-sim.json").read_text())[robot]
-    r = out / f"r{robot}"
-    r.mkdir()
+    profiles = json.loads((HERE / "hosts-sim.json").read_text())
     mount = torso_to_mid360()
     t, q = mount.translation, mount.rotation
-    # The run's hosts file: the sim profile, the nominal mount (as the two-host stage) and a
-    # journal folder of this run (a stand-in Host has no /xdg).
-    hosts = {robot: {**profile, "journal_dir": str(r / "sessions")}}
-    hosts[robot]["torso_to_sensor"] = [t.x, t.y, t.z, q.x, q.y, q.z, q.w]
+    # The run's hosts file: the sim profiles, the nominal mount (as the two-host stage) and a
+    # journal folder per robot in this run (a stand-in Host has no /xdg).
+    hosts = {}
+    for robot in robots:
+        (out / f"r{robot}").mkdir()
+        hosts[robot] = {**profiles[robot], "journal_dir": str(out / f"r{robot}" / "sessions")}
+        hosts[robot]["torso_to_sensor"] = [t.x, t.y, t.z, q.x, q.y, q.z, q.w]
     (out / "hosts.json").write_text(json.dumps(hosts, indent=2) + "\n")
-    os.environ["SONIC_TWO_HOST_OUTPUT"] = str(r)
+    # The sensor sender's DDS stand-in reads physics under SONIC_TWO_HOST_OUTPUT; each robot
+    # Host gets its own robot's folder (start_session), this is the default.
+    os.environ["SONIC_TWO_HOST_OUTPUT"] = str(out / f"r{robots[0]}")
     os.environ["SONIC_TWO_HOST_REPLAY"] = str(TWO_HOST / "stamp-replay/dds-inputs.npz")
-    fleet = Fleet(args, out, robot, profile)
+    fleets = [Fleet(args, out, robot, profiles[robot], cpus.get(robot)) for robot in robots]
+    lead = fleets[0]
+    for fleet in fleets:
+        fleet.group = fleets
+        fleet.results = lead.results
     manifest = {
         "robots": robots,
+        "stage": "S4" if robots == S4_ROBOTS else "S3",
         "netns": os.readlink("/proc/self/ns/net"),
         "host_netns": args.host_netns,
         "interfaces": socket.if_nameindex(),
         "gpu": args.gpu,
         "cpus": sorted(os.sched_getaffinity(0)),
+        "pinned_cpus": {robot: cpu_list(c) for robot, c in cpus.items()},
+        "unpinned": "root, workstation Host, harness, DDS recorders: the container's CPUs",
         "blueprint": f"{BLUEPRINT} --disable agent (skills + McpServer, no LLM)",
         "revision": revision(),
         "hosts_file": hosts,
@@ -1502,6 +2061,7 @@ def main() -> None:
             for p in (
                 Path(__file__),
                 HERE / "run_fleet.sh",
+                HERE / "demo_dds_recorder.py",
                 HERE / "fleet-site/sitecustomize.py",
                 TWO_HOST / "demo_navigation_two_host.py",
                 TWO_HOST / "demo_navigation_sim_worker.py",
@@ -1513,20 +2073,29 @@ def main() -> None:
             "goal cases: PointLIO and the CostMapper worker paused; truth pose/cloud and a "
             "synthetic costmap published in the robot's namespace frames",
             "stand-in Hosts are processes on loopback with their own XDG dirs",
+            "S4 (a): fleet-site drops one namespace's receiver TF publication on a flag file",
         ],
     }
-    results = fleet.results
+    results = lead.results
     try:
-        fleet.run()
+        lead.run_s4() if robots == S4_ROBOTS else lead.run()
     except Exception as exc:
         results["status"] = "failed"
         results["error"] = f"{type(exc).__name__}: {exc}"
         raise
     finally:
         try:
-            fleet.close()
+            lead.close()
         finally:
-            manifest["sim"] = fleet.sim.manifest
+            manifest["sim"] = {f.id: f.sim.manifest for f in fleets}
+            manifest["sim_pids_affinity"] = {
+                f.id: [
+                    sorted(psutil.Process(p.pid).cpu_affinity())
+                    for p in f.sim.processes
+                    if psutil.pid_exists(p.pid)
+                ]
+                for f in fleets
+            }
             (out / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str) + "\n")
             (out / "results.json").write_text(json.dumps(results, indent=2, default=str) + "\n")
 

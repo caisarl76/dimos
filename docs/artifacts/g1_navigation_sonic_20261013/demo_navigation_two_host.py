@@ -310,13 +310,17 @@ class PeerHost:
 
 
 def observe_peer(
-    output: Path, stop: threading.Event, scenario: list[str], latest: dict[str, Any]
+    output: Path,
+    stop: threading.Event,
+    scenario: list[str],
+    latest: dict[str, Any],
+    link_port: int | None = None,
 ) -> None:
     """Independent read-only status client (not via the fault proxy): per-input ages/lags."""
     with (output / "peer-readiness.jsonl").open("w") as log:
         while not stop.wait(0.2):
             try:
-                with SonicNavigationLink(tcp(PORTS["link"])) as link:
+                with SonicNavigationLink(tcp(link_port or PORTS["link"])) as link:
                     while not stop.wait(0.2):
                         result, t0, t1 = link.control("status", None)
                         snapshot = result["readiness"]

@@ -12,8 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The fleet harness's reading of reference packets: what counts as idle after a stop."""
+"""The fleet harness's pure logic: reference packets (idle, walking), readiness rows, DDS
+writer attribution, CPU lists, the sim-only TF block, and the LLM check's call matching."""
 
+import importlib.util
+import json
 import math
 from pathlib import Path
 import sys
@@ -22,10 +25,21 @@ from unittest.mock import Mock
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent))
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))
 
+import demo_fleet_llm_choice as llm_choice
 import demo_navigation_fleet as fleet_module
-from demo_navigation_fleet import decode_reference, idle_rows
+from demo_navigation_fleet import (
+    cpu_list,
+    dds_attribution,
+    dds_verdict,
+    decode_reference,
+    idle_rows,
+    pinned,
+    readiness_view,
+    walking_through,
+)
 
 from dimos.robot.unitree.g1.sonic_navigation import (
     PlannerIntent,
@@ -84,7 +98,7 @@ def test_latch_evidence_keeps_the_idle_result(monkeypatch: pytest.MonkeyPatch) -
     fleet = object.__new__(fleet_module.Fleet)
     fleet.results = {"cases": []}
     fleet.ns = "g1_222"
-    fleet.root = SimpleNamespace(pid=-1)
+    fleet.root = SimpleNamespace(pid=2**31 - 1)  # no such process, even if os.kill ran
     fleet.beats = []
     fleet.execution = SimpleNamespace(
         set_navigation_goal=Mock(
@@ -119,3 +133,178 @@ def test_latch_evidence_keeps_the_idle_result(monkeypatch: pytest.MonkeyPatch) -
     (case,) = fleet.results["cases"]
     assert case["evidence"]["after_stop_until_new_begin"] == idle
     assert case["evidence"]["settled_after_new_request"] == settle
+
+
+def at(row: dict, t: float) -> dict:
+    return {**row, "monotonic": t}
+
+
+def test_walking_through_needs_mode_1_without_gaps() -> None:
+    walk, idle = planner(1, 0.0, 0.2), planner(0, 0.0)
+    steady = [at(walk, 10.0 + 0.02 * i) for i in range(151)]  # 10.0 .. 13.0
+    assert walking_through(steady, 10.0, 13.0)["walking"]
+    # A hole longer than WALKING_GAP_S, or no walk at the window's end, is not walking.
+    holed = [r for r in steady if not 11.0 < r["monotonic"] < 11.3]
+    assert not walking_through(holed, 10.0, 13.0)["walking"]
+    assert not walking_through(steady, 10.0, 13.5)["walking"]
+    # One idle packet inside the window: the robot did not keep walking.
+    mixed = [*steady, at(idle, 12.0)]
+    result = walking_through(mixed, 10.0, 13.0)
+    assert not result["walking"] and result["other_planner_packets"] == 1
+    assert not walking_through([], 10.0, 13.0)["walking"]
+
+
+def readiness_row(ready: bool, **valid: bool) -> dict:
+    inputs = {name: [0.05, 0.0, valid.get(name, True)] for name in fleet_module.INPUT_BUDGETS}
+    return {"monotonic": 1.0, "ready": ready, "fault": None, "inputs": inputs}
+
+
+def test_readiness_view_separates_base_tf_from_the_other_inputs() -> None:
+    blocked = readiness_view(readiness_row(False, base_tf=False))
+    assert not blocked["blocked_valid"] and blocked["others_valid"] and not blocked["ready"]
+    both = readiness_view(readiness_row(False, base_tf=False, global_map=False))
+    assert not both["others_valid"] and both["invalid_others"] == ["global_map"]
+    assert readiness_view(readiness_row(True))["blocked_valid"]
+    missing = readiness_row(False)
+    del missing["inputs"]["base_tf"]
+    assert not readiness_view(missing)["blocked_valid"]
+
+
+def snapshot(counts: dict, writers: dict, participants: dict) -> dict:
+    return {"counts": counts, "writers": writers, "participants": participants}
+
+
+def test_dds_attribution_maps_writers_to_pairs_by_process() -> None:
+    snap = snapshot(
+        counts={"rt/lowcmd": {"11": 5, "12": 2}, "rt/lowstate": {"13": 7, "14": 1, "15": 4}},
+        writers={
+            "11": {"topic": "rt/lowcmd", "participant": "p-ctl"},
+            "12": {"topic": "rt/lowcmd", "participant": "p-other"},
+            "13": {"topic": "rt/lowstate", "participant": "p-sim"},
+            "14": {"topic": "rt/lowstate", "participant": "p-nopid"},
+        },
+        participants={"p-ctl": 100, "p-other": 300, "p-sim": 101, "p-nopid": None},
+    )
+    counts = dds_attribution(snap, {100: "222", 101: "222", 200: "224"})
+    # 300: a process of no pair; 14: no pid; 15: a writer not yet identified.
+    assert counts == {
+        "rt/lowcmd": {"222": 5, "other": 2},
+        "rt/lowstate": {"222": 7, "unknown": 5},
+    }
+
+
+def test_dds_verdict_needs_own_samples_and_no_foreign_ones() -> None:
+    own = {"rt/lowcmd": {"222": 9}, "rt/lowstate": {"222": 9}}
+    other = {"rt/lowcmd": {"224": 9}, "rt/lowstate": {"224": 9}}
+    assert dds_verdict({"222": own, "224": other}, {"222": own, "224": other})["pass"]
+    # A recorder that never connected cannot pass.
+    empty = {"rt/lowcmd": {}, "rt/lowstate": {}}
+    assert not dds_verdict({"222": own, "224": empty}, {"222": own, "224": empty})["pass"]
+    # Its own pair seen before, but nothing during the walk: not shown to be listening.
+    assert not dds_verdict({"222": own, "224": other}, {"222": own, "224": empty})["pass"]
+    # One sample from 222's writers on 224's domain, or from an unknown writer, fails.
+    for intruder in ("222", "unknown", "other"):
+        leak = {"rt/lowcmd": {"224": 9, intruder: 1}, "rt/lowstate": {"224": 9}}
+        verdict = dds_verdict({"222": own, "224": leak}, {"222": own, "224": other})
+        assert not verdict["pass"]
+        assert verdict["recorders"]["224"]["foreign"]["rt/lowcmd"] == {intruder: 1}
+
+
+def test_cpu_lists_and_pinning() -> None:
+    assert cpu_list("88-95,184-191") == [*range(88, 96), *range(184, 192)]
+    assert len(cpu_list("80-87,176-183")) == 16
+    assert cpu_list("3") == [3]
+    assert not set(cpu_list("88-95,184-191")) & set(cpu_list("80-87,176-183"))
+    assert pinned(["a"], None) == ["a"]
+    assert pinned(["a", "b"], "1-2") == ["taskset", "-c", "1-2", "a", "b"]
+
+
+def test_tf_block_drops_only_the_flagged_namespace(tmp_path: Path) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "fleet_site", HERE / "fleet-site/sitecustomize.py"
+    )
+    assert spec is not None and spec.loader is not None
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)  # no SONIC_* variables here: installs no hook
+
+    class Out:
+        def __init__(self) -> None:
+            self.sent: list = []
+
+        def publish(self, message: object) -> None:
+            self.sent.append(message)
+
+    class Receiver:
+        def __init__(self, namespace: str) -> None:
+            self.namespace, self.tf, self.odometry = namespace, Out(), Out()
+
+        def observe_lio_odometry(self, msg: object) -> None:
+            self.odometry.publish(msg)
+            self.tf.publish(msg)
+
+    site.block_tf(SimpleNamespace(SonicNavigationSensorReceiver=Receiver), tmp_path)
+    a, b = Receiver("g1_222"), Receiver("g1_224")
+    (tmp_path / "g1_224").touch()
+    for receiver in (a, b):
+        receiver.observe_lio_odometry(1)
+    assert (a.tf.sent, b.tf.sent) == ([1], [])
+    assert b.odometry.sent == [1]  # its other output keeps flowing
+    (tmp_path / "g1_224").unlink()
+    b.observe_lio_odometry(2)
+    assert b.tf.sent == [2]
+
+
+WALK_222 = ("g1_222__walk_to", {"forward_m": 1.0, "left_m": 0})
+WALK_224 = ("g1_224__walk_to", {"forward_m": 0, "left_m": 0.5})
+
+
+def test_llm_choice_needs_exactly_the_two_calls() -> None:
+    passes = llm_choice.calls_pass
+    assert passes([WALK_222, WALK_224]) and passes([WALK_224, WALK_222])
+    assert passes([("g1_222__walk_to", {"forward_m": 1}), WALK_224])  # left_m defaults to 0
+    assert passes([("g1_222__walk_to", {"forward_m": 1.0000005, "left_m": 0}), WALK_224])
+    assert not passes([("g1_222__walk_to", {"forward_m": 1.00001, "left_m": 0}), WALK_224])
+    assert not passes([("g1_224__walk_to", {"left_m": 0.5}), WALK_222])  # forward_m has no default
+    assert not passes([WALK_222])
+    assert not passes([WALK_222, WALK_224, ("g1_222__navigation_status", {})])
+    assert not passes([WALK_222, WALK_222])
+    assert not passes([("g1_224__walk_to", {"forward_m": 1.0, "left_m": 0}), WALK_224])
+    assert not passes([("walk_to", {"forward_m": 1.0}), WALK_224])  # an unqualified name
+    assert not passes([("g1_222__walk_to", {"forward_m": True, "left_m": 0}), WALK_224])
+    assert not passes([("g1_222__walk_to", {**WALK_222[1], "speed": 1}), WALK_224])
+
+
+def test_llm_choice_reads_tool_calls_from_the_wire_trace(tmp_path: Path) -> None:
+    chat = {
+        "choices": [
+            {
+                "message": {
+                    "tool_calls": [
+                        {"function": {"name": "g1_222__walk_to", "arguments": '{"forward_m": 1}'}},
+                        {"function": {"name": "g1_224__walk_to", "arguments": "not json"}},
+                    ]
+                }
+            }
+        ]
+    }
+    responses = {"output": [{"type": "function_call", "name": "x", "arguments": "{}"}]}
+    (tmp_path / "000-response.json").write_text(json.dumps({"body": chat}))
+    (tmp_path / "001-response.json").write_text(json.dumps({"body": responses}))
+    (tmp_path / "002-response.json").write_text(
+        json.dumps({"body": {"choices": [{"message": {}}]}})
+    )
+    assert llm_choice.trace_tool_calls(tmp_path) == [
+        ("g1_222__walk_to", {"forward_m": 1}),
+        ("g1_224__walk_to", {"_raw": "not json"}),
+        ("x", {}),
+    ]
+
+
+def test_llm_stubs_carry_the_real_skill_docstrings() -> None:
+    from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
+
+    for name in ("walk_to", "stop_walking", "navigation_status"):
+        assert (
+            getattr(llm_choice.RecordingSkills, name).__doc__
+            == getattr(SonicNavigationSkills, name).__doc__
+        )
