@@ -112,8 +112,11 @@ COMMAND = struct.Struct("<BBBi")  # start, stop, planner, navigation_control (1 
 IDLE_FACING_RAD = 0.02  # a held heading; a turn in place is mode 0 with a moving facing
 S4_ROBOTS = ["222", "224"]
 # S4 (b): each robot's own scripted goal (forward_m, left_m), as the LLM check's prompt.
-TWO_GOALS = {"222": (1.0, 0.0), "224": (0.0, 0.5)}
-TWO_GOALS_LIMIT_S = 40.0  # the agent_session arrival limit; 224's goal starts with a turn
+# 224's goal is about 27 deg off its heading (user, 2026-12-11): a 90 deg goal makes the
+# local planner turn in place at 0.8 rad/s, above the commissioned 0.2 rad/s, so the
+# execution module rejects it (a single-robot limit, tracked separately).
+TWO_GOALS = {"222": (1.0, 0.0), "224": (1.0, 0.5)}
+TWO_GOALS_LIMIT_S = 40.0  # the agent_session arrival limit
 # S4 (c)(d): the other robot keeps walking across the event: mode-1 packets at its reference
 # port with no gap over WALKING_GAP_S (planner packets come at 50 Hz), and its pelvis moves.
 WALKING_GAP_S = 0.25
@@ -1985,7 +1988,7 @@ class Fleet:
             return None
 
     def case_two_goals(self) -> None:
-        """S4 (b): scripted g1_222__walk_to(1.0, 0) and g1_224__walk_to(0, 0.5); both arrive."""
+        """S4 (b): scripted g1_222__walk_to(1.0, 0) and g1_224__walk_to(1.0, 0.5); both arrive."""
         name, mark = "two_goals", time.monotonic()
         for fleet in self.group:
             fleet.begin(name)

@@ -255,7 +255,7 @@ def test_tf_block_drops_only_the_flagged_namespace(tmp_path: Path) -> None:
 
 
 WALK_222 = ("g1_222__walk_to", {"forward_m": 1.0, "left_m": 0})
-WALK_224 = ("g1_224__walk_to", {"forward_m": 0, "left_m": 0.5})
+WALK_224 = ("g1_224__walk_to", {"forward_m": 1, "left_m": 0.5})
 
 
 def test_llm_choice_needs_exactly_the_two_calls() -> None:
@@ -265,6 +265,9 @@ def test_llm_choice_needs_exactly_the_two_calls() -> None:
     assert passes([("g1_222__walk_to", {"forward_m": 1.0000005, "left_m": 0}), WALK_224])
     assert not passes([("g1_222__walk_to", {"forward_m": 1.00001, "left_m": 0}), WALK_224])
     assert not passes([("g1_224__walk_to", {"left_m": 0.5}), WALK_222])  # forward_m has no default
+    assert not passes([WALK_222, ("g1_224__walk_to", {"forward_m": 1.0})])  # 224's left dropped
+    # Each robot's arguments on the other robot's tool.
+    assert not passes([("g1_222__walk_to", WALK_224[1]), ("g1_224__walk_to", WALK_222[1])])
     assert not passes([WALK_222])
     assert not passes([WALK_222, WALK_224, ("g1_222__navigation_status", {})])
     assert not passes([WALK_222, WALK_222])
@@ -381,10 +384,10 @@ def test_s4_cases_act_on_the_right_robot(monkeypatch: pytest.MonkeyPatch) -> Non
     two, stop, down = results["cases"]
     assert [c["pass"] for c in results["cases"]] == [True, True, True]
     walks = [e for e in log if e[0] == "walk"]
-    assert walks[:2] == [("walk", "222", 1.0, 0.0), ("walk", "224", 0.0, 0.5)]
+    assert walks[:2] == [("walk", "222", 1.0, 0.0), ("walk", "224", 1.0, 0.5)]
     assert two["evidence"]["robots"]["224"]["call"] == [
         "g1_224__walk_to",
-        {"forward_m": 0.0, "left_m": 0.5},
+        {"forward_m": 1.0, "left_m": 0.5},
     ]
     # (c): the stop goes to 222's own tool; 222 is judged stopped, 224 kept walking.
     assert [e for e in log if e[:3] == ("tool", "222", "stop_walking")]
