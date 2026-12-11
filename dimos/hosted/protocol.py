@@ -25,6 +25,8 @@ HOST_LIVELINESS_KEY = "dimos/hosts/{host_id}/live"
 HOST_CONTROL_RPC_NAME = "hosts/{host_id}"
 # Held by a run's blueprint root; a Host stops the run's fragment once it is gone.
 RUN_LIVELINESS_KEY = "dimos/runs/{run_id}/live"
+# Published at 10 Hz by a run's blueprint root; a fragment stops its robot once it goes quiet.
+RUN_HEARTBEAT_KEY = "dimos/runs/{run_id}/heartbeat"
 # Every output line of a fragment, published while its run's blueprint root listens.
 RUN_LOG_KEY = "dimos/runs/{run_id}/logs/{host}"
 RUN_MODULE_RPC_NAMESPACE = "runs/{run_id}/hosts/{host_id}/modules"

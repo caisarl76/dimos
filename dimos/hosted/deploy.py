@@ -28,6 +28,7 @@ from dimos.core.coordination.blueprints import Blueprint
 from dimos.hosted.client import HostClient, describe_all
 from dimos.hosted.fragment import HostFragment
 from dimos.hosted.fragment_compiler import compile_fragments, resolve_hosted_assignments
+from dimos.hosted.heartbeat import root_heartbeat
 from dimos.hosted.machine import code_revision
 from dimos.hosted.protocol import RUN_LIVELINESS_KEY, RUN_LOG_KEY, HostDescriptor
 from dimos.hosted.tags import format_tags, missing
@@ -161,6 +162,7 @@ def deployed(
     with ExitStack() as cleanup:
         token = rpc.session.liveliness().declare_token(RUN_LIVELINESS_KEY.format(run_id=run_id))
         cleanup.callback(token.undeclare)
+        cleanup.enter_context(root_heartbeat(rpc.session, run_id))
         if on_log is not None:
             subscriber = rpc.session.declare_subscriber(
                 RUN_LOG_KEY.format(run_id=run_id, host="*"), deliver
