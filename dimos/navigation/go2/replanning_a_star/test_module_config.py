@@ -12,10 +12,16 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Callable, Iterator
+import math
+
+import pytest
+
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.blueprints import autoconnect
 from dimos.core.global_config import GlobalConfig
 from dimos.navigation.experimental.patrolling.module import PatrollingConfig, PatrollingModule
+from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
 from dimos.navigation.go2.replanning_a_star.module import (
     ReplanningAStarPlanner,
     ReplanningAStarPlannerConfig,
@@ -45,3 +51,35 @@ def test_one_global_flag_reaches_the_planner_and_the_patrol_module() -> None:
         == 0.5
     )
     assert PatrollingConfig(g=g, **parsed.module_kwargs("patrollingmodule")).robot_width == 0.5
+
+
+@pytest.fixture
+def simulated_planner() -> Iterator[Callable[..., GlobalPlanner]]:
+    modules: list[ReplanningAStarPlanner] = []
+
+    def build(**kwargs: object) -> GlobalPlanner:
+        module = ReplanningAStarPlanner(g=GlobalConfig(simulation="mujoco"), **kwargs)
+        modules.append(module)
+        return module._planner
+
+    yield build
+    for module in modules:
+        module.stop()
+
+
+def test_simulation_tuning_defaults_to_the_go2_floor_and_stuck_threshold(
+    simulated_planner: Callable[..., GlobalPlanner],
+) -> None:
+    planner = simulated_planner()
+
+    assert planner._local_planner._controller.rotate(math.pi / 2).angular.z >= 0.8
+    assert planner._position_tracker._threshold == 1.0
+
+
+def test_simulation_tuning_off_keeps_the_commissioned_rotation_speed(
+    simulated_planner: Callable[..., GlobalPlanner],
+) -> None:
+    planner = simulated_planner(nerf_speed=0.2 / 0.55, simulation_tuning=False)
+
+    assert abs(planner._local_planner._controller.rotate(math.pi / 2).angular.z) <= 0.2 + 1e-9
+    assert planner._position_tracker._threshold == GlobalPlanner._stuck_threshold

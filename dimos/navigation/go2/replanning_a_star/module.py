@@ -44,6 +44,9 @@ class ReplanningAStarPlannerConfig(ModuleConfig):
     robot_width: float = Field(default_factory=lambda m: m["g"].robot_width)
     robot_rotation_diameter: float = Field(default_factory=lambda m: m["g"].robot_rotation_diameter)
     nerf_speed: float = 1.0
+    # Apply the Go2 simulation tuning (0.8 rad/s rotation floor, 1.0 m stuck threshold) when
+    # global simulation is on.
+    simulation_tuning: bool = True
 
 
 class ReplanningAStarPlanner(Module, NavigationInterface):
@@ -71,7 +74,7 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             robot_width=self.config.robot_width,
             robot_rotation_diameter=self.config.robot_rotation_diameter,
             nerf_speed=self.config.nerf_speed,
-            simulation=bool(self.config.g.simulation),
+            simulation=bool(self.config.g.simulation) and self.config.simulation_tuning,
             min_angular_velocity=self.config.min_angular_velocity,
             initial_rotation_tolerance=self.config.initial_rotation_tolerance,
         )

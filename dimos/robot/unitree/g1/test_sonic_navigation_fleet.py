@@ -164,6 +164,7 @@ SNAPSHOT_PEER = {
                 ("nerf_speed", "0.36363636363636365"),
                 ("robot_rotation_diameter", "0.8"),
                 ("robot_width", "0.6"),
+                ("simulation_tuning", "False"),
             ),
         ),
         (

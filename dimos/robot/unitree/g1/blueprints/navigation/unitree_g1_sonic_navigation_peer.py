@@ -78,6 +78,8 @@ def peer_parts(
             nerf_speed=sonic_follower_nerf_speed,
             min_angular_velocity=0.0,
             initial_rotation_tolerance=sonic_initial_rotation_tolerance,
+            # The SONIC sim drives the real controller with the commissioned 0.2 rad/s limit.
+            simulation_tuning=False,
         ),
         MovementManager.blueprint(),
         SonicNavigationPeerModule.blueprint(**(peer or {})),
