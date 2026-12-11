@@ -26,6 +26,7 @@ from unittest.mock import call
 import numpy as np
 import pytest
 
+from dimos.hosted.heartbeat import RootHeartbeatGate
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -864,3 +865,32 @@ def test_peer_namespace_readiness_uses_only_own_namespaced_tf(clock, mocker):
         assert "base_tf" in peer._monitor._sources
     finally:
         peer.stop()
+
+
+def test_peer_heartbeat_loss_stops_commands_and_cancels_once(peers, clock):
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert peer.poll_reply("c").twist is None  # fail closed before the first heartbeat
+    peer._heartbeat.observe(1)
+    assert peer.poll_reply("c").twist is not None
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        peer._cancel_on_heartbeat_loss(worker)
+        planner.cancel_goal.assert_not_called()
+        hb_time[0] = 1.01
+        peer._cancel_on_heartbeat_loss(worker)
+        peer._cancel_on_heartbeat_loss(worker)
+    planner.cancel_goal.assert_called_once()
+    reply = peer.poll_reply("c")
+    assert reply.twist is None and not reply.readiness.ready
+
+
+def test_peer_default_ignores_heartbeat(peers):
+    peer, planner = peers()
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        peer._cancel_on_heartbeat_loss(worker)
+    planner.cancel_goal.assert_not_called()
+    assert peer.poll_reply("c").twist is not None

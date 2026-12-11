@@ -20,6 +20,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 import math
+from pathlib import Path
 import threading
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -32,6 +33,7 @@ import zmq
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
+from dimos.hosted.heartbeat import RootHeartbeatGate
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -85,6 +87,10 @@ class SonicNavigationPeerConfig(ModuleConfig):
     clock_domains: dict[str, str] = Field(default_factory=dict)
     odom_frame: str = Field(default="odom", min_length=1)
     base_frame: str = Field(default="base_link", min_length=1)
+    # Fleet mode: no heartbeat of the run's root means no commands and a cancelled goal.
+    require_root_heartbeat: bool = False
+    root_heartbeat_expiry_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    heartbeat_drop_flag: Path | None = None
 
 
 class SonicNavigationPeerModule(Module):
@@ -126,6 +132,13 @@ class SonicNavigationPeerModule(Module):
         self._yaw_rate: float | None = None
         self._settled_since: float | None = None
         self._settled_for = 0.0
+        self._heartbeat = RootHeartbeatGate(
+            self.config.root_heartbeat_expiry_seconds, self.config.heartbeat_drop_flag
+        )
+        self._heartbeat_cancelled = False
+
+    def _heartbeat_lost(self) -> bool:
+        return self.config.require_root_heartbeat and not self._heartbeat.watch.fresh()
 
     @property
     def bound_endpoint(self) -> str:
@@ -147,6 +160,10 @@ class SonicNavigationPeerModule(Module):
                 return
             if self._planner_spec is None:
                 raise RuntimeError("navigation peer requires its public planner Spec")
+            if self.config.require_root_heartbeat:
+                if not self.config.g.zenoh_domain:
+                    raise RuntimeError("require_root_heartbeat needs a run id (g.zenoh_domain)")
+                self._heartbeat.subscribe(self.config.g.zenoh_domain, self.config.g)
             super().start()
             handlers = {
                 "cmd_vel": self.observe_cmd_vel,
@@ -167,6 +184,7 @@ class SonicNavigationPeerModule(Module):
             self._thread.start()
             if not self._started.wait(2) or self._error is not None:
                 self._stopping.set()
+                self._heartbeat.close()
                 raise RuntimeError("navigation peer startup failed") from self._error
 
     @rpc
@@ -174,6 +192,7 @@ class SonicNavigationPeerModule(Module):
         self._stopping.set()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=0.6)
+        self._heartbeat.close()
         super().stop()
 
     def _ramp_turn(self, msg: Twist, now: float) -> Twist:
@@ -315,13 +334,17 @@ class SonicNavigationPeerModule(Module):
         with self._lock:
             now = monotonic()
             readiness = self._monitor.snapshot(now=now)
+            velocity = self._velocity
             if self._command_fault is not None:
                 readiness = replace(readiness, ready=False, fault=self._command_fault)
+            if self._heartbeat_lost():
+                readiness = replace(readiness, ready=False, fault="root heartbeat expired")
+                velocity = None
             return NavigationPollReply(
                 correlation_id,
                 self._request_id,
                 self._source_sequence,
-                None if self._velocity is None else self._velocity.twist,
+                None if velocity is None else velocity.twist,
                 0.350 if self._source_at is None else max(0.0, now - self._source_at),
                 readiness,
             )
@@ -457,6 +480,7 @@ class SonicNavigationPeerModule(Module):
                 self._bound_endpoint = sock.getsockopt_string(zmq.LAST_ENDPOINT)
                 self._started.set()
                 while not self._stopping.is_set():
+                    self._cancel_on_heartbeat_loss(worker)
                     if pending is not None and pending[2].done():
                         identity, request, future = pending
                         pending = None
@@ -492,6 +516,13 @@ class SonicNavigationPeerModule(Module):
             self._started.set()
         finally:
             worker.shutdown(wait=False, cancel_futures=True)
+
+    def _cancel_on_heartbeat_loss(self, worker: ThreadPoolExecutor) -> None:
+        """Cancel the planner goal once per loss, after at least one heartbeat was seen."""
+        lost = self._heartbeat_lost() and self._heartbeat.watch.seen()
+        if lost and not self._heartbeat_cancelled and self._planner_spec is not None:
+            worker.submit(self._planner_spec.cancel_goal)
+        self._heartbeat_cancelled = lost
 
     @staticmethod
     def _reply(

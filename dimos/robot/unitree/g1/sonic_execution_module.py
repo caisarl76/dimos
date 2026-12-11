@@ -42,6 +42,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
+from dimos.hosted.heartbeat import RootHeartbeatGate
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.unitree.g1.sonic_feedback import (
     MAX_PACKET_BYTES,
@@ -85,6 +86,11 @@ class SonicExecutionConfig(ModuleConfig):
     # An LLM agent and the person typing to it need far longer than a planner; a
     # readiness lapse still ends the request after 2 s.
     navigation_idle_end_seconds: float = Field(default=2.0, ge=2.0, le=120.0, allow_inf_nan=False)
+    # Fleet mode: the run's root heartbeat must keep arriving or the robot stops (spec 6.8).
+    require_root_heartbeat: bool = False
+    root_heartbeat_expiry_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    # Sim only: while this file exists, heartbeats are ignored.
+    heartbeat_drop_flag: Path | None = None
 
     @model_validator(mode="after")
     def bounded_shutdown(self) -> SonicExecutionConfig:
@@ -138,6 +144,9 @@ class SonicExecutionModule(Module):
             send=self._send, idle_end=self.config.navigation_idle_end_seconds
         )
         self._buffer = FeedbackBuffer(stale_after=self.config.profile.feedback_timeout)
+        self._heartbeat = RootHeartbeatGate(
+            self.config.root_heartbeat_expiry_seconds, self.config.heartbeat_drop_flag
+        )
         self._cache()
 
     def _active(self) -> bool:
@@ -230,18 +239,36 @@ class SonicExecutionModule(Module):
             return state
         return None
 
+    def heartbeat_fresh(self) -> bool:
+        return self._heartbeat.watch.fresh()
+
+    def _check_heartbeat_config(self) -> None:
+        config = self.config
+        rpc_name = config.rpc_name or ""
+        if rpc_name.startswith("runs/"):  # a hosted fragment of a fleet run
+            if config.navigation_enabled and not config.require_root_heartbeat:
+                raise RuntimeError("a hosted navigation module requires require_root_heartbeat")
+            if config.heartbeat_drop_flag is not None and not config.g.simulation:
+                raise RuntimeError("heartbeat_drop_flag is allowed only in simulation")
+        if config.require_root_heartbeat and not config.g.zenoh_domain:
+            raise RuntimeError("require_root_heartbeat needs a run id (g.zenoh_domain)")
+
     @rpc
     def start(self) -> None:
         with self._lifecycle_lock:
             if self._running:
                 return
+            self._check_heartbeat_config()
             try:
+                if self.config.require_root_heartbeat:
+                    self._heartbeat.subscribe(self.config.g.zenoh_domain, self.config.g)
                 super().start()
                 if self.config.navigation_enabled:
                     self.process_observable(
                         self.navigation_input.pure_observable(), self._queue_navigation_input
                     )
             except Exception as exc:
+                self._heartbeat.close()
                 self._error = f"{type(exc).__name__}: {exc}"
                 self._cache()
                 raise
@@ -251,6 +278,7 @@ class SonicExecutionModule(Module):
         # RPC shutdown and worker cleanup can arrive concurrently. The second
         # caller must not close the event loop while the first awaits handback.
         with self._lifecycle_lock:
+            self._heartbeat.close()
             super().stop()
 
     async def main(self) -> AsyncIterator[None]:
@@ -359,6 +387,8 @@ class SonicExecutionModule(Module):
         guard = state.reference_guard
         if guard is None or not guard.planner_confirmed or guard.armed:
             raise RuntimeError("confirmed native planner handback required")
+        if self.config.require_root_heartbeat and not self.heartbeat_fresh():
+            raise RuntimeError("fresh root heartbeat required")
         self._peer_cancel_confirmed = False
         status = self._navigation.begin(state, self._navigation_input, now=time.monotonic())
         self._cache()
@@ -541,6 +571,13 @@ class SonicExecutionModule(Module):
                         None,
                     )
                     self._navigation.receive(self._navigation_input, now=now)
+                if (
+                    self.config.require_root_heartbeat
+                    and self._navigation.status.phase
+                    in (NavigationPhase.REARMING, NavigationPhase.ACTIVE)
+                    and not self.heartbeat_fresh()
+                ):
+                    self._navigation.fail("root heartbeat expired", now=now)
                 self._navigation.tick(
                     self._buffer.latest(now=now),
                     subscriptions_ready=_NATIVE_TOPICS.issubset(self._subscriptions),

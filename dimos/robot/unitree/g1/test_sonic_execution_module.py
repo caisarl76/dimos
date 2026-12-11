@@ -28,7 +28,9 @@ import numpy as np
 import pytest
 import zmq
 
+from dimos.core.global_config import GlobalConfig
 from dimos.core.transport_factory import make_transport
+from dimos.hosted.heartbeat import RootHeartbeatGate
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
@@ -527,7 +529,14 @@ def test_atomic_navigation_requires_begin_and_shutdown_sends_end(execution_confi
 
 @pytest.fixture
 def navigating(execution_config, peer, mocker):
-    module = SonicExecutionModule(**execution_config, navigation_enabled=True)
+    yield from _navigating(execution_config, peer, mocker)
+
+
+def _navigating(execution_config, peer, mocker, heartbeat_clock=None, **config):
+    module = SonicExecutionModule(**execution_config, navigation_enabled=True, **config)
+    if heartbeat_clock is not None:
+        module._heartbeat = RootHeartbeatGate(clock=heartbeat_clock)
+        heartbeat_clock.gate = module._heartbeat
     transport = make_transport(f"/navigation-test/{uuid4().hex}", NavigationInput)
     module.set_transport("navigation_input", transport)
     control = mocker.Mock()
@@ -579,6 +588,8 @@ def navigating(execution_config, peer, mocker):
         wait_until(lambda: module.get_status()["ready"], timeout=3)
         source_thread.start()
         wait_until(lambda: module._navigation_input is not None, timeout=1)
+        if heartbeat_clock is not None:
+            module._heartbeat.observe(1)
         module.begin_navigation()
         wait_until(lambda: module.get_navigation_status()["phase"] == "active", timeout=1)
         wait_until(lambda: module.get_feedback().planner_guard.mode == 1, timeout=1)
@@ -733,3 +744,136 @@ def test_execution_fault_closes_navigation_before_peer_reply(navigating, mocker)
         not p.startswith(b"planner") or struct.unpack("<i", p[1287:1291])[0] == 0
         for p in peer.snapshot()[count:]
     )
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 100.0
+        self.gate = None
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def no_zenoh(mocker):
+    return mocker.patch(
+        "dimos.hosted.heartbeat.subscribe_root_heartbeat", return_value=mocker.Mock()
+    )
+
+
+@pytest.fixture
+def navigating_hb(execution_config, peer, mocker, clock, no_zenoh):
+    yield from _navigating(
+        execution_config,
+        peer,
+        mocker,
+        heartbeat_clock=clock,
+        require_root_heartbeat=True,
+        g=GlobalConfig(zenoh_domain="r1"),
+    )
+
+
+def test_default_mode_ignores_heartbeat(navigating):
+    module, *_ = navigating
+    assert not module._heartbeat.watch.seen()
+    assert module.get_navigation_status()["phase"] in ("rearming", "active")
+
+
+def test_begin_refused_before_first_heartbeat(navigating_hb):
+    module, _, _, _ = navigating_hb
+    module.end_navigation()
+    module._heartbeat = RootHeartbeatGate()
+    with pytest.raises(RuntimeError, match="root heartbeat"):
+        module.begin_navigation()
+
+
+def test_expiry_fails_open_request_and_sends_end(navigating_hb, clock, peer):
+    module, *_ = navigating_hb
+    count = len(peer.snapshot())
+    clock.now += 1.01
+    wait_until(lambda: module.get_navigation_status()["phase"] == "fault", timeout=1)
+    assert module.get_navigation_status()["fault"] == "root heartbeat expired"
+    wait_until(lambda: any(p.startswith(b"command") for p in peer.snapshot()[count:]), timeout=1)
+    assert all(
+        not p.startswith(b"planner") or struct.unpack("<i", p[1287:1291])[0] == 0
+        for p in peer.snapshot()[-3:]
+    )
+
+
+def test_old_request_goal_refused_after_heartbeats_return(navigating_hb, clock):
+    module, _, control, _ = navigating_hb
+    old = module.get_navigation_status()["request_id"]
+    clock.now += 1.01
+    wait_until(lambda: module.get_navigation_status()["phase"] == "fault", timeout=1)
+    module._heartbeat.observe(2)
+    with pytest.raises(ValueError):
+        module.set_navigation_goal(old, PoseStamped())
+    control.set_navigation_goal.assert_not_called()
+
+
+def test_new_request_after_operator_begin(navigating_hb, clock):
+    module, *_ = navigating_hb
+    old = module.get_navigation_status()["request_id"]
+    clock.now += 1.01
+    wait_until(lambda: module.get_navigation_status()["phase"] == "fault", timeout=1)
+    wait_until(lambda: module.get_navigation_status()["pose_ready"], timeout=2)
+    module._heartbeat.observe(2)
+    status = module.begin_navigation()
+    assert status["request_id"] != old
+
+
+def test_drop_flag_ignores_heartbeats(tmp_path):
+    flag = tmp_path / "drop"
+    gate = RootHeartbeatGate(drop_flag=flag)
+    flag.touch()
+    gate.observe(1)
+    assert not gate.watch.seen()
+    flag.unlink()
+    gate.observe(2)
+    assert gate.watch.seen()
+
+
+def test_heartbeat_required_without_run_id_fails_start(execution_config):
+    module = SonicExecutionModule(**execution_config, require_root_heartbeat=True)
+    try:
+        with pytest.raises(RuntimeError, match="run id"):
+            module.start()
+    finally:
+        module.stop()
+    assert module.get_status()["reference_endpoint"] == ""
+
+
+HOSTED = "runs/r1/hosts/h/modules/sonic"
+
+
+def test_hosted_fragment_without_heartbeat_fails_start(execution_config):
+    module = SonicExecutionModule(**execution_config, navigation_enabled=True, rpc_name=HOSTED)
+    try:
+        with pytest.raises(RuntimeError, match="require_root_heartbeat"):
+            module.start()
+    finally:
+        module.stop()
+    assert module.get_status()["reference_endpoint"] == ""
+
+
+def test_hosted_fragment_drop_flag_on_hardware_fails_start(execution_config, tmp_path):
+    module = SonicExecutionModule(
+        **execution_config,
+        navigation_enabled=True,
+        rpc_name=HOSTED,
+        require_root_heartbeat=True,
+        heartbeat_drop_flag=tmp_path / "drop",
+        g=GlobalConfig(zenoh_domain="r1"),
+    )
+    try:
+        with pytest.raises(RuntimeError, match="heartbeat_drop_flag"):
+            module.start()
+    finally:
+        module.stop()
+    assert module.get_status()["reference_endpoint"] == ""

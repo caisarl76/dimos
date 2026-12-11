@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import json
+from pathlib import Path
 import threading
 import time
 
@@ -117,3 +118,30 @@ def subscribe_root_heartbeat(
 
     subscriber = session.declare_subscriber(RUN_HEARTBEAT_KEY.format(run_id=run_id), on_sample)
     return subscriber.undeclare
+
+
+class RootHeartbeatGate:
+    """A module's view of its run's root heartbeat; a drop-flag file makes it ignore beats (sim only)."""
+
+    def __init__(
+        self,
+        expiry_s: float = 1.0,
+        drop_flag: Path | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.watch = HeartbeatWatch(expiry_s, clock)
+        self._drop_flag = drop_flag
+        self._unsubscribe: Callable[[], None] | None = None
+
+    def observe(self, seq: int) -> None:
+        if self._drop_flag is not None and self._drop_flag.exists():
+            return
+        self.watch.observe(seq)
+
+    def subscribe(self, run_id: str, g: GlobalConfig) -> None:
+        self._unsubscribe = subscribe_root_heartbeat(run_id, g, self.observe)
+
+    def close(self) -> None:
+        unsubscribe, self._unsubscribe = self._unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
