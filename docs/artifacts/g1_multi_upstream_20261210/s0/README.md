@@ -8,6 +8,10 @@
 | Failing ids | `baseline-failed.txt` (35) | `merge-failed.txt` (35), identical set |
 | G1 suite (`dimos/robot/unitree/g1`) | — | 1269 passed, 4 skipped, exit 0 |
 
+Removed on 2026-12-12: `baseline-junit.xml`, `baseline-pytest.log`, `merge-junit.xml` and
+`merge-pytest.log`. pytest printed an API key from the workstation environment into them. The
+failing ids stay in `baseline-failed.txt` and `merge-failed.txt`.
+
 The merge adds 0 new failures. The 35 failures on both sides fall in three groups:
 
 - LFS-backed tests: "Failed to pull LFS file" (the worktree has no LFS objects). Environment.
