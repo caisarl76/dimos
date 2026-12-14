@@ -25,7 +25,7 @@ the walking commands.
 | Frame format of the pc2 camera server | Checked on pc2_222 (2026-12-03) |
 | `G1HeadCamera` against the live pc2_222 server | Checked: 20 frames in 2 s, colours correct |
 | Agent → MCP → `observe` → image → answer | Checked on the workstation with a saved pc2_222 frame and the real model |
-| `graph-agentic-camera` in the pc2 container | **Not run yet.** Needs a new payload on pc2 |
+| `graph-agentic-camera` in the pc2 container | **Not run yet.** Needs a new payload on pc2 (222 payload assembled from `3832d343fe`, 2026-12-10) |
 | Camera server on pc2_223 | **Not checked.** The path below is from pc2_222 |
 
 Do the first run with the robot supported and with `observe` only (step 6). Add
@@ -65,16 +65,19 @@ Steps 1 to 3 are on pc2. Steps 4 to 6 are on the workstation.
    bash launch.sh --commission operator-ready-<today> graph-agentic-camera
    ```
 
-4. Start the walk harness as in `README.md`. It starts the peer graph and lets the
-   operator begin a request.
+4. Start the walk harness as in `README.md`, with `--pc2 222` on pc2_222. It starts the
+   peer graph. Run the case `agent_session`: it begins a request with the goal-case
+   clearance check and holds it until you press Enter. Wait for `Session open`.
 
 5. Start the agent, in another terminal:
 
    ```bash
-   ulimit -l 1048576
-   AGENT__MCP_SERVER_URL=http://192.168.0.223:9990/mcp dimos run unitree-g1-sonic-navigation-agent
+   ulimit -l 524288  # zenoh SHM is on here: 512 MiB, see D3 in the upstream sync decisions
+   AGENT__MCP_SERVER_URL=http://<pc2 ip>:9990/mcp dimos run unitree-g1-sonic-navigation-agent
    ```
 
+   `<pc2 ip>` is `192.168.0.222` on 222 and `192.168.0.223` on 223. The default model
+   (`openai/gpt-6.1-terra`) is served by genon: set `OPENAI_BASE_URL=https://api.genon.ai/v1`.
    The log must show `Discovered tools from MCP server` with `observe`, `walk_to`,
    `stop_walking` and `navigation_status` in the list. If `observe` is missing, the
    graph of step 3 is not the camera graph: stop here.
