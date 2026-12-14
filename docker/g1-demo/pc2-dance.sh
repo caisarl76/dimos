@@ -66,7 +66,7 @@ case ${1:-} in
     ssh "$host" "mkdir -p $DEST"
     copy "$host:$DEST/"
     source_commit | ssh "$host" "cat > $DEST/SOURCE_COMMIT"
-    ssh "$host" "cd $DEST && PATH=\$HOME/.local/bin:\$PATH CIBUILDWHEEL=1 uv sync --frozen --no-default-groups --extra agents --extra sonic-feedback && .venv/bin/python -m dimos.cli.entry list | grep -qw unitree-g1-sonic-dance"
+    ssh "$host" "cd $DEST && PATH=\$HOME/.local/bin:\$PATH CIBUILDWHEEL=1 uv sync --frozen --no-default-groups --extra agents --extra web --extra sonic-feedback && .venv/bin/python -c 'import dimos.robot.unitree.g1.blueprints.basic.unitree_g1_sonic_dance'"
     echo "deployed to $host:~/$DEST ($(git rev-parse --short HEAD))"
     ;;
   run)

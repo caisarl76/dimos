@@ -81,6 +81,9 @@ class FakeDeploy:
         self.log: list[tuple[float, bytes]] = []
         self.lock = threading.Lock()
         self.silent = threading.Event()
+        # The real deploy publishes no g1_debug before control starts (robot, 2026-12-14).
+        self.quiet_until_start = False
+        self.started = False
         self.gone = threading.Event()
         self.active = 0
         self.after_pose = False
@@ -133,6 +136,7 @@ class FakeDeploy:
                     self.log.append((now, packet))
                     if packet.startswith(b"command"):
                         start, _, planner = packet[-3:]
+                        self.started |= bool(start)
                         if not planner:
                             self.after_pose = True
                             self.active = 0
@@ -145,7 +149,8 @@ class FakeDeploy:
             now = time.monotonic()
             if now >= confirm_at:
                 self.active = 1
-            if now >= nxt and not self.silent.is_set():
+            quiet = self.quiet_until_start and not self.started
+            if now >= nxt and not self.silent.is_set() and not quiet:
                 index += 1
                 self._publish(index)
                 nxt = now + 0.02
@@ -351,11 +356,14 @@ def test_undecodable_feedback_is_not_fresh_feedback(kit, tool_transport):
         with _player(kit, deploy, engage=False) as module:
             wait_until(lambda: time.monotonic() - module._rx_t < 0.1)  # the link is up
             assert module._flag == (-math.inf, None, 0) and not module._fresh()
+            # Engage does not wait for feedback (the real deploy is silent until started); the
+            # undecodable packets never confirm it, and they never admit a play.
             text = module.engage()
+            assert "sent 5/5, not confirmed" in text, text
             assert "packets were still arriving, none with a valid state" in text, text
-            assert "nothing sent" in text and not module._in_planner()
-            time.sleep(0.2)
-            assert deploy.snapshot() == []
+            assert not module._in_planner()
+            assert "No fresh feedback" in module.play_motion("wave", music=False)
+            assert not any(_kind(p) == "pose" for _, p in deploy.snapshot())
     finally:
         deploy.close()
 
@@ -369,12 +377,30 @@ def test_disengage_refused_while_a_motion_runs(player, deploy):
     assert all(_flags(p)[0] == 1 for _, p in deploy.snapshot() if _kind(p) == "command")
 
 
-def test_engage_refused_without_feedback(kit, deploy, tool_transport):
+def test_engage_starts_a_deploy_that_is_silent_until_started(kit, deploy, tool_transport):
+    """The real deploy sends no g1_debug before the first start command: engage must not wait
+    for feedback (it did, and refused on the robot)."""
+    deploy.quiet_until_start = True
+    with _player(kit, deploy, engage=False) as module:
+        time.sleep(0.4)  # ZMQ slow joiner: let the fake subscribe to the module's PUB
+        assert not module._fresh()
+        text = module.engage()
+        assert text.startswith("Engaged: sent 5/5, confirmed"), text
+        commands = [p for _, p in deploy.snapshot() if _kind(p) == "command"]
+        assert len(commands) == 5 and all(p == PLANNER_COMMAND for p in commands)
+        assert "started" in module.play_motion("wave", music=False)
+        wait_until(lambda: module._run is None, WAIT_S)
+        assert any(_kind(p) == "pose" for _, p in deploy.snapshot())
+
+
+def test_engage_without_a_deploy_reply_says_not_confirmed(kit, deploy, tool_transport):
     deploy.silent.set()
     with _player(kit, deploy, engage=False) as module:
-        assert "feedback" in module.engage()
-        time.sleep(0.2)
-        assert deploy.snapshot() == []
+        time.sleep(0.4)
+        text = module.engage()
+        assert "sent 5/5, not confirmed" in text and "no packets were arriving" in text, text
+        assert len([p for _, p in deploy.snapshot() if _kind(p) == "command"]) == 5
+        assert "No fresh feedback" in module.play_motion("wave", music=False)
 
 
 def test_play_refused_before_engage(kit, deploy, tool_transport, mocker):
@@ -1837,8 +1863,13 @@ def test_planner_flag_shapes(shape, value, kit, deploy, tool_transport):
         time.sleep(0.1)
         assert module._flag[1] == value
         assert module._fresh() == (value is not None)
+        # Engage always sends; only a valid [1] confirms it, and only a valid state admits a play.
         text = module.engage()
-        assert text.startswith("Engaged") == (value is not None), text
+        assert ("sent 5/5, confirmed" in text) == (value == 1), text
+        if value is None:
+            assert "No fresh feedback" in module.play_motion("wave", music=False)
+        elif value == 0:
+            assert "does not report planner control" in module.play_motion("wave", music=False)
 
 
 @pytest.mark.parametrize(("shape", "plays"), [([0.0], True), ([False], False)], ids=repr)

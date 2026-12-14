@@ -475,7 +475,10 @@ class SonicMotionPlayer(Module):
     def engage(self) -> str:
         """Operator only (not a skill): start SONIC control in the planner (standing).
 
-        The kit's `k`: the robot moves when the deploy gets this. Needs fresh deploy feedback.
+        The kit's `k`: the robot moves when the deploy gets this. It does not wait for deploy
+        feedback first: the real deploy publishes no g1_debug state until control starts (seen on
+        the robot: only robot_config before the first start command). The reply says whether the
+        deploy confirmed planner control afterwards.
         """
         if self._shutdown.is_set():
             return "Shutting down; nothing sent."
@@ -484,11 +487,6 @@ class SonicMotionPlayer(Module):
                 return "Shutting down; nothing sent."
             if self._run is not None:
                 return "A motion is running; nothing sent."
-            if not self._fresh():
-                return (
-                    f"No fresh feedback from the SONIC deploy ({self._link()}); nothing sent. "
-                    "Start the deploy first."
-                )
             if self._engaged and self._approved and self._in_planner():
                 return "Already engaged."
             # Engaged but the deploy does not report the planner (restarted, or the commands were
@@ -510,7 +508,10 @@ class SonicMotionPlayer(Module):
         head = f"Engaged again ({'; '.join(reasons)})" if again else "Engaged"
         if confirmed:
             return f"{head}: sent 5/5, confirmed: the deploy reports planner control."
-        return f"{head}: sent 5/5, not confirmed: the deploy does not report planner control yet."
+        return (
+            f"{head}: sent 5/5, not confirmed: the deploy does not report planner control yet "
+            f"({self._link()}). Check that the deploy is running, then engage again."
+        )
 
     @rpc
     def disengage(self) -> str:
