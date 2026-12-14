@@ -25,17 +25,19 @@ the walking commands.
 | Frame format of the pc2 camera server | Checked on pc2_222 (2026-12-03) |
 | `G1HeadCamera` against the live pc2_222 server | Checked: 20 frames in 2 s, colours correct |
 | Agent → MCP → `observe` → image → answer | Checked on the workstation with a saved pc2_222 frame and the real model |
-| `graph-agentic-camera` in the pc2 container | **Not run yet.** Needs a new payload on pc2 |
+| `graph-agentic-camera` payload on pc2_222 | Installed from `3832d343fe` (2026-12-10); `--check-only` ready |
+| `graph-agentic-camera` run on the robot | **Not run yet** (222 and 223). 223 also needs a new payload |
 | Camera server on pc2_223 | **Not checked.** The path below is from pc2_222 |
 
-Do the first run with the robot supported and with `observe` only (step 6). Add
-`walk_to` after that works.
+Do it in two phases. Phase 1 (steps 1 to 6) checks `observe` with the robot
+supported and no navigation request open, so `walk_to` is refused. Phase 2 (step 7)
+opens a request for walking, only after phase 1 works.
 
 ## Before you start
 
-1. Provision pc2 with a payload built from a commit that contains this file
-   (`README.md`, "Provision pc2"). The image must be rebuilt: the new modules are
-   Python code inside it.
+1. On pc2_222, use the installed payload listed above. On pc2_223, rebuild the
+   image with the camera modules and provision the new payload before the run
+   (`README.md`, "Provision pc2").
 2. The workstation needs the model key in its environment (`OPENAI_API_KEY`, and
    `OPENAI_BASE_URL` if the model is not served by OpenAI). Do not write the key
    into a file in this repository.
@@ -44,7 +46,7 @@ Do the first run with the robot supported and with `observe` only (step 6). Add
 
 ## Procedure
 
-Steps 1 to 3 are on pc2. Steps 4 to 6 are on the workstation.
+Steps 1 to 3 are on pc2. Steps 4 to 7 are on the workstation.
 
 1. Start the camera server (its own terminal). It does not start by itself.
 
@@ -65,16 +67,25 @@ Steps 1 to 3 are on pc2. Steps 4 to 6 are on the workstation.
    bash launch.sh --commission operator-ready-<today> graph-agentic-camera
    ```
 
-4. Start the walk harness as in `README.md`. It starts the peer graph and lets the
-   operator begin a request.
+4. Start the walk harness as in `README.md`, with `--pc2 222` on pc2_222.
+   If you plan to continue to phase 2, choose any optional flags at startup.
+   Use `--prior-session <session-dir>` to count earlier passes on the same pc2
+   with today's operator token. Only if the support crane is behind the robot,
+   you can use `--ignore-rear-occupancy`. It affects goal clearance checks
+   throughout this harness run, including `agent_session`.
+
+   The harness starts the peer graph and stops at `case (or quit)>`. In phase 1, run no case: leave it at
+   that prompt. No navigation request is open, so the agent cannot walk.
 
 5. Start the agent, in another terminal:
 
    ```bash
-   ulimit -l 1048576
-   AGENT__MCP_SERVER_URL=http://192.168.0.223:9990/mcp dimos run unitree-g1-sonic-navigation-agent
+   ulimit -l 524288  # zenoh SHM is on here: 512 MiB, see D3 in the upstream sync decisions
+   AGENT__MCP_SERVER_URL=http://<pc2 ip>:9990/mcp dimos run unitree-g1-sonic-navigation-agent
    ```
 
+   `<pc2 ip>` is `192.168.0.222` on 222 and `192.168.0.223` on 223. The default model
+   (`openai/gpt-6.1-terra`) is served by genon: set `OPENAI_BASE_URL=https://api.genon.ai/v1`.
    The log must show `Discovered tools from MCP server` with `observe`, `walk_to`,
    `stop_walking` and `navigation_status` in the list. If `observe` is missing, the
    graph of step 3 is not the camera graph: stop here.
@@ -85,8 +96,17 @@ Steps 1 to 3 are on pc2. Steps 4 to 6 are on the workstation.
    Use the observe tool once and tell me what is in front of the robot. Do not walk.
    ```
 
-   Compare the answer with what you see. Then give walking tasks. `walk_to` works
-   only inside a request the operator began in the walk harness.
+   Compare the answer with what you see. If the agent calls `walk_to` anyway, it must
+   be refused with `no active navigation session`. This ends phase 1.
+
+7. Phase 2, walking. Do this only after phase 1 works. Clear the area around the
+   robot, including the object on the left on 222. Run any remaining prerequisites
+   for `agent_session` in order
+   (`idle`, `operator_stop`, `forward_020`, `curve_left_020`, `curve_right_020`,
+   `goal_1m`). These cases include walking and turning.
+   Then run `agent_session`. It begins a
+   request with the goal-case clearance check and holds it until you press Enter.
+   Give walking tasks only after the harness prints `Session open`.
 
 ## If something is wrong
 

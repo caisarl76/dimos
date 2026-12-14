@@ -44,5 +44,5 @@ The robot has no arms or speech tools here.
 """
 
 unitree_g1_sonic_navigation_agent = Agent.blueprint(
-    model="openai:openai/gpt-6.2-astra", system_prompt=G1_SONIC_NAVIGATION_PROMPT
+    model="openai:openai/gpt-6.1-terra", system_prompt=G1_SONIC_NAVIGATION_PROMPT
 )
