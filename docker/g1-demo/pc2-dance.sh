@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Recorded whole-body dances on the robot's own PC2 through the stock SONIC deploy (RUNBOOK.md,
+# "Dance on PC2"). A person presses Play on the dance page; the person at this terminal engages
+# SONIC control and stops the dance. Only a person engages or disengages; the page cannot.
+#
+#   workstation   pc2-dance.sh deploy [ssh-host]   copy this checkout to ~/dimos-dance on PC2, install
+#   workstation   pc2-dance.sh deploy --local DIR  only the copy step, into a local directory (a check)
+#   PC2           pc2-dance.sh run [options]       print the stock deploy command (start it first, in
+#                                                  its own terminal), then run the blueprint here.
+#                                                  Options go to dimos run, e.g.
+#                                                  --sonicmotionplayer.kit-dir=~/dance/kit
+#   PC2           pc2-dance.sh engage              start SONIC control in the planner (robot stands)
+#   PC2           pc2-dance.sh keys [--port N]     key console, open it before Play: p pause, i return,
+#                                                  q quit (one keypress, no start-up). f/SPACE (freeze)
+#                                                  only with --enable-freeze (not yet validated on hardware)
+#   PC2           pc2-dance.sh pause               the dance slows to a stop and holds that pose
+#   PC2           pc2-dance.sh return              pause, then return to the start pose, then planner
+#   PC2           pc2-dance.sh freeze              NOT YET VALIDATED ON HARDWARE: starts slowing down at
+#                                                  once, without waiting for level feet, then a slow return
+#   PC2           pc2-dance.sh play <name> [--no-music]   play without the page
+#   PC2           pc2-dance.sh disengage           stop SONIC control (only when no dance runs)
+#   PC2           pc2-dance.sh stop                return a running dance, wait for it, then dimos stop
+#
+# The page listens on every PC2 interface: anyone on the network can press Play. MCP (pause,
+# return, play, stop) stays on loopback: only a shell on PC2 can use it.
+# PYTHON (default .venv/bin/python) runs the CLI as `python -m dimos.cli.entry` from this checkout.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+DEST=${PC2_DANCE_DIR:-dimos-dance}  # under the PC2 user's home
+PYTHON=${PYTHON:-.venv/bin/python}
+dimos() { "$PYTHON" -m dimos.cli.entry "$@"; }
+# Operator RPCs are not MCP tools: call them over the module RPC, as RUNBOOK.md does elsewhere.
+operator() {
+  "$PYTHON" -c "from dimos.porcelain.dimos import Dimos
+a = Dimos.connect()
+try:
+    print(a.SonicMotionPlayer.$1())
+finally:
+    a.stop()"
+}
+# What deploy copies: tracked files plus untracked, not ignored ones, from the working tree.
+SOURCES=(pyproject.toml uv.lock .python-version setup.py MANIFEST.in README.md dimos docker/g1-demo)
+copy() {  # $1: rsync destination, host:dir/ or a local dir/
+  # ponytail: files deleted from git stay at the destination; remove it for a clean copy.
+  git ls-files -z --cached --others --exclude-standard -- "${SOURCES[@]}" |
+    rsync -a --from0 --files-from=- . "$1"
+}
+source_commit() {
+  git rev-parse HEAD
+  git diff --quiet HEAD -- "${SOURCES[@]}" || echo '+ uncommitted changes'
+  [[ -z $(git ls-files --others --exclude-standard -- "${SOURCES[@]}") ]] || echo '+ untracked files'
+}
+STOCK_DEPLOY='cd ~/GR00T-WholeBodyControl/gear_sonic_deploy && source scripts/setup_env.sh && export LD_PRELOAD="$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so:$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so" && bash deploy.sh --cp policy/sonic_v1_1/model --obs-config policy/sonic_v1_1/observation_config.yaml --input-type zmq_manager --output-type zmq --zmq-host localhost real'
+
+case ${1:-} in
+  deploy)
+    if [[ ${2:-} == --local ]]; then
+      dir=${3:?usage: $0 deploy --local DIR}
+      mkdir -p "$dir"
+      copy "$dir/"
+      source_commit > "$dir/SOURCE_COMMIT"
+      echo "copied to $dir ($(paste -sd' ' "$dir/SOURCE_COMMIT"))"
+      exit 0
+    fi
+    host=${2:-pc2_1}
+    ssh "$host" "mkdir -p $DEST"
+    copy "$host:$DEST/"
+    source_commit | ssh "$host" "cat > $DEST/SOURCE_COMMIT"
+    ssh "$host" "cd $DEST && PATH=\$HOME/.local/bin:\$PATH CIBUILDWHEEL=1 uv sync --frozen --no-default-groups --extra agents --extra sonic-feedback && .venv/bin/python -m dimos.cli.entry list | grep -qw unitree-g1-sonic-dance"
+    echo "deployed to $host:~/$DEST ($(git rev-parse --short HEAD))"
+    ;;
+  run)
+    echo "Start the stock deploy first, in its own terminal, and wait for 'Init Done':"
+    echo "  $STOCK_DEPLOY"
+    echo
+    # Only the page on the LAN. MCP is pinned to loopback so a global listen_host on PC2 cannot open it.
+    dimos --viewer none run unitree-g1-sonic-dance --mcpserver.host=127.0.0.1 --sonicdancepage.host=0.0.0.0 "${@:2}"
+    ;;
+  engage | disengage)
+    operator "$1"
+    ;;
+  pause)
+    dimos mcp call pause_motion
+    ;;
+  return)
+    dimos mcp call stop_motion
+    ;;
+  freeze)
+    dimos mcp call freeze_motion
+    ;;
+  keys)
+    exec "$PYTHON" -m dimos.robot.unitree.g1.sonic_dance_keys "${@:2}"
+    ;;
+  play)
+    [[ -n ${2:-} ]] || { echo "usage: $0 play <name> [--no-music]" >&2; exit 2; }
+    music=true
+    [[ ${3:-} == --no-music ]] && music=false
+    dimos mcp call play_motion --json-args "{\"name\": \"$2\", \"music\": $music}"
+    ;;
+  stop)
+    # The dance first, and wait for its ending: dimos stop alone also ends it safely, but inside
+    # the worker's 10 s shutdown budget.
+    SECONDS=0
+    while ((SECONDS < 30)); do
+      reply=$(dimos mcp call stop_motion 2>&1) || break
+      echo "$reply"
+      [[ $reply == *"No motion is running."* ]] && break
+      sleep 0.5
+    done
+    dimos stop
+    ;;
+  *)
+    sed -n '2,26p' "$0" >&2
+    exit 2
+    ;;
+esac

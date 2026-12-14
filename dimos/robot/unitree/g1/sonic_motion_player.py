@@ -1,0 +1,1412 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Play recorded whole-body G1 motions through the stock SONIC deploy, as the dance kit does.
+
+The module owns the kit's link: a ZMQ PUB the deploy reads commands and references from, and a
+SUB on the deploy's g1_debug feedback. A 50 Hz transmit thread sends planner idle while engaged,
+or the running motion's ticks. Each motion has a supervisor thread for its music, the feedback
+watch, and the final result. `_lock` guards every session call and every change of the running
+motion; only the transmit thread holds it for long (one tick). A stop request never takes it:
+it is recorded in Events and times (the run's, or the module's shutdown) and the transmit thread
+applies it at the top of its next tick. No call that can block outside this module (the tool
+stream) is made while `_lock` or `_lifecycle` is held, and no other thread waits for `_lock`
+without a bound while it holds `_lifecycle`.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+import time
+from typing import IO, Any, ClassVar, Literal
+
+import msgpack  # type: ignore[import-untyped]
+import numpy as np
+from numpy.typing import NDArray
+import zmq
+
+from dimos.agents.annotation import skill
+from dimos.agents.capabilities import CAP_MOVEMENT
+from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
+from dimos.core.core import rpc
+from dimos.core.module import Module, ModuleConfig
+from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
+from dimos.robot.unitree.g1.sonic_feedback import TOPIC, _planner_active
+from dimos.robot.unitree.g1.sonic_motion_core import (
+    _HANDBACK_COMMAND_TICKS,
+    RATE,
+    Motion,
+    MotionPlayer,
+    MotionSession,
+    _nlerp,
+    load_motion,
+)
+from dimos.robot.unitree.g1.sonic_reference import (
+    encode_command,
+    encode_planner_idle,
+    encode_pose_window,
+)
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+R_OPEN = np.array([0.0, 0.724, 0.0, 0.4, 0.0, 0.4, 0.0], np.float32)
+L_OPEN = -R_OPEN  # Keeps the kit's -0.0 entries: the bytes match the kit's.
+TOOL = "play_motion"
+FRESH_S = 0.5  # Feedback older than this counts as lost; a flag older than this is stale.
+_COMMAND_REPEATS = 5
+_COMMAND_GAP_S = 0.1
+_MUSIC_EARLY_EXIT_S = 0.5
+_POLL_S = 0.01
+# A failed pose send is a run error: the return to the start pose goes on from the last pose
+# that was sent. If pose sends fail for POSE_SEND_FAILURE_BOUND_S in a row, no return can be
+# commanded (the socket is dead): the run hands back to the planner as a last resort.
+POSE_SEND_FAILURE_BOUND_S = 0.5
+# Handback timers. Both start at t_h, the first planner-command send attempt of the handback.
+# - Five planner commands, five ticks apart (the session's spacing); a command counts only once
+#   its send returned. If sends keep failing, the handback gives up at t_h + SEND_FAILURE_BOUND_S.
+# - The confirmation window runs in parallel, to t_h + confirm_s, never after the retries. Only
+#   a planner_reference_active == [1] received after the first successful planner-command send
+#   and inside the window confirms; the receive thread latches it (run.confirmed).
+# - So the verdict is final at t_h + max(send-failure bound or the 5th success, confirm_s): the
+#   tail after the settle is at most max(SEND_FAILURE_BOUND_S, confirm_s).
+_HANDBACK_COMMANDS = len(_HANDBACK_COMMAND_TICKS)
+_HANDBACK_SPACING = _HANDBACK_COMMAND_TICKS[1] - _HANDBACK_COMMAND_TICKS[0]
+SEND_FAILURE_BOUND_S = 3.0
+# The worker that hosts this module is SIGTERMed 10 s after shutdown starts (dimos/constants.py,
+# python_worker.py). stop() waits at most STOP_TIMEOUT_S, so the module logs its own result
+# before the kill; the margin also covers a stop during the speed ramp-up, which waits longer
+# than max_stop_wait_s. A motion whose analysed worst ending (safe_ending_s) reaches
+# STOP_TIMEOUT_S is refused at admission. After a stop request or an error, the handback starts
+# no later than STOP_TIMEOUT_S - max(SEND_FAILURE_BOUND_S, confirm_s) - _CUT_MARGIN_S (an
+# emergency return is cut short to keep that), so the verdict comes before stop() gives up.
+WORKER_KILL_S = WORKER_SHUTDOWN_TIMEOUT
+_ENDING_MARGIN_S = 1.0
+STOP_TIMEOUT_S = WORKER_KILL_S - _ENDING_MARGIN_S
+_CUT_MARGIN_S = 0.3
+# stop(), on one clock from its entry: the result by STOP_TIMEOUT_S; if it is late, the transmit
+# thread goes on (a handback in progress) until the run ends, to STOP_TIMEOUT_S +
+# _HANDBACK_GRACE_S at most, while it still ticks; then short bounded cleanup.
+_HANDBACK_GRACE_S = 0.7
+_TX_STALL_S = 0.2  # no tick for this long: the transmit thread is stuck
+# play_motion and stop_motion wait at most this long for the transmit thread to take a request.
+_ACCEPT_S = 0.5
+# engage and disengage answer within this bound: five sends 0.1 s apart (0.4 s), the disengage's
+# stream stop 0.2 s later, and a short feedback check. Whatever is not sent by then is cancelled
+# and never sent later; the reply says what was sent.
+OPERATOR_REPLY_S = 1.0
+_NOT_PROCESSED = "Not processed: the transmit thread is not responding; nothing was sent."
+_IN_FLIGHT_WAIT_S = 0.1
+_DISENGAGE_TAIL_S = 0.2  # the planner stream goes on this long after the fifth stop command  # at the bound, wait this long for a send in progress to return
+# Two ticks never start closer than this (a late tick may not be made up with a short gap).
+_MIN_TICK_GAP_S = 0.9 / RATE
+# stop() waits this long for an admission or operator call in progress (all bounded: about 2 s
+# for a disengage whose lock waits all time out is the longest) before it reads the running
+# motion.
+_LIFECYCLE_WAIT_S = 3.0
+_STOP_REPLY_WAIT_S = _ACCEPT_S  # stop_motion waits this long for the transmit thread to apply it
+# The deploy's switch to the planner needs this many valid state messages in a row reporting [1]
+# (no valid [0] between): to end a motion (fewer are a stray, ignored) and to confirm the return
+# (counted from the first successful planner-command send). The entry check does not use it.
+PLANNER_SEEN_N = 3
+# Everything after the transmit thread is released shares one absolute deadline: the worker
+# kill (from stop() entry) less this margin.
+_SHUTDOWN_MARGIN_S = 0.1
+_LINGER_MS = 100  # PUB LINGER; never longer than the time left
+_LEFT_POSE_MODE = "the deploy left pose mode by itself"
+
+# Who makes a run's ticks: its session; the emergency return after an error; the module's handback.
+Mode = Literal["session", "emergency", "handback"]
+Rows = tuple[NDArray[np.float64], NDArray[np.float64]]  # joints [29] (motor order), quat [4]
+
+
+def _describe(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
+class SonicMotionPlayerConfig(ModuleConfig):
+    kit_dir: Path = Path("~/dance/kit")
+    reference_port: int = 5556  # PUB bind, tcp://*:<port>
+    feedback_endpoint: str = "tcp://localhost:5557"
+    speed: float = 1.0  # 1.0 or 0.5
+    hold_s: float = 2.0
+    ramp_s: float = 0.3
+    return_s: float = 2.0
+    settle_s: float = 1.0
+    look: int = 60
+    music_volume: int = 30  # 0..100
+    music_iface: str = "auto"
+    confirm_s: float = 2.0  # wait for planner_reference_active == 1 after the first planner command
+    # The return after freeze_motion: longer than return_s, as a freeze can stop in any pose
+    # (one foot included). A tuning knob for the hardware test.
+    freeze_return_s: float = 4.0
+
+
+def _confirms(t_h: float | None, first: float | None, recv_t: float, confirm_s: float) -> bool:
+    """A [1] received at recv_t confirms the return: after the first successful planner-command
+    send (a [1] cached before it never counts) and inside the window, to t_h + confirm_s."""
+    return t_h is not None and first is not None and first < recv_t <= t_h + confirm_s
+
+
+def _ones(count: int, active: bool) -> int:
+    """The count of valid [1] messages in a row after one more valid state message."""
+    return count + 1 if active else 0
+
+
+def _planner_seen(count: int) -> bool:
+    return count >= PLANNER_SEEN_N
+
+
+def _step_confirm(
+    count: int,
+    active: bool,
+    recv_t: float,
+    t_h: float | None,
+    first: float | None,
+    confirm_s: float,
+) -> tuple[int, bool]:
+    """One valid state message for the return confirmation: the new count of [1] in a row
+    received after the first successful planner-command send, and whether it confirms (the
+    PLANNER_SEEN_N-th, received inside the window)."""
+    if first is None or recv_t <= first:
+        return 0, False  # A [1] cached before the first send never counts.
+    count = _ones(count, active)
+    return count, _planner_seen(count) and _confirms(t_h, first, recv_t, confirm_s)
+
+
+def _tail_s(c: SonicMotionPlayerConfig) -> float:
+    """The most the ending takes after the handback starts (see the handback timers)."""
+    return max(SEND_FAILURE_BOUND_S, c.confirm_s)
+
+
+def _cut_s(c: SonicMotionPlayerConfig) -> float:
+    """From the shutdown request (stop()) or a run's first error to its latest handback. An
+    ordinary stop (stop_motion) or a motion's own end has no cut."""
+    return STOP_TIMEOUT_S - _tail_s(c) - _CUT_MARGIN_S
+
+
+def safe_ending_s(max_stop_wait_s: float, c: SonicMotionPlayerConfig) -> float:
+    """Analysed worst time from a stop request in play to the final verdict: the stop wait, the
+    ramp-down, the return and settle, pose sends failing up to their bound, the handback tail,
+    and the margin that keeps the cut-short ending's verdict before stop()'s timeout."""
+    return (
+        max_stop_wait_s
+        + c.ramp_s
+        + c.return_s
+        + c.settle_s
+        + POSE_SEND_FAILURE_BOUND_S
+        + _tail_s(c)
+        + _CUT_MARGIN_S
+    )
+
+
+@dataclass
+class _Batch:
+    """One operator call's five commands, 0.1 s apart. The transmit thread takes at most one per
+    tick, when it is due; `lock` makes taking and cancelling exclusive (never held over a send)."""
+
+    command: bytes
+    t0: float
+    engage: bool  # the planner stream starts with the first command
+    disengage: bool  # the planner stream stops 0.2 s after the fifth, if all five were sent
+    lock: threading.Lock = field(default_factory=threading.Lock)
+    taken: int = 0  # handed to a send
+    done: int = 0  # sends that returned
+    sent: int = 0  # sends that succeeded
+    cancelled: bool = False  # the caller's bound passed: nothing more is taken
+    finished: threading.Event = field(default_factory=threading.Event)
+
+
+@dataclass
+class _Run:
+    """One motion from admission to its reported result."""
+
+    name: str
+    motion: Motion
+    player: MotionPlayer
+    session: MotionSession
+    music: tuple[Path, Path, str] | None  # helper, wav, interface
+    # Fields below without a note belong to the transmit thread and change under _lock.
+    mode: Mode = "session"
+    first_planner_t: float | None = None  # when the first planner command was sent
+    error: str | None = None  # a tick failed; the run ends through the emergency path
+    failed_in: str | None = None  # the session phase at the error
+    posture: Literal["returned", "skipped", "none"] | None = None  # what the error path did
+    last_sent: Rows | None = None  # row 0 of the last pose window that was sent
+    pose_mode_t: float | None = None  # when the first pose-mode command was sent
+    pose_fail_t0: float | None = None  # the first of the pose sends failing now in a row
+    pose_gave_up: bool = False  # pose sends failed past their bound: handed back
+    emergency_from: Rows | None = None  # the emergency return's first row
+    emergency_sent: int = 0  # emergency return windows sent: the blend's progress
+    emergency_tried: int = 0  # emergency return windows made (sent or not)
+    error_t: float | None = None  # the first error: an error ending's deadline starts
+    cut_short: bool = False  # the ending hit its deadline: handed back from the commanded pose
+    cut_in: str | None = None  # where the ending was cut (session phase, or "emergency")
+    # A stop request, recorded lock-free (stop_motion, the watch, the supervisor); the transmit
+    # thread applies it at its next tick.
+    stop_requested: threading.Event = field(default_factory=threading.Event)
+    stop_said: str | None = None  # transmit thread: the session's answer to the request
+    # Pause requests, recorded lock-free (pause_motion counts them up); the transmit thread
+    # answers each one (pause_said, then pause_done) at its next tick.
+    pause_asks: int = 0
+    pause_done: int = 0
+    pause_said: str | None = None
+    # A freeze request, recorded lock-free (freeze_motion); applied before a pause or stop.
+    freeze_requested: threading.Event = field(default_factory=threading.Event)
+    freeze_said: str | None = None
+    left_in: str | None = None  # what the switch to the planner by the deploy stopped, and where
+    ret_sent: int = 0  # the session's start-pose return windows sent
+    planner_failed: bool = False  # a planner-command send failed in the handback
+    handback_late: bool = False  # the handback's deadline passed with no failed send (slow ticks)
+    confirm_ones: int = 0  # receive thread: [1] in a row after the first successful send
+    stray_warned: bool = False  # receive thread: a stray [1] during the motion was logged
+    played: bool = False  # the session reached its first play tick
+    pose_mode_missed: bool = False  # no fresh explicit pose-mode flag after the hold
+    left_pose_mode: bool = False  # a fresh explicit [1] after pose-mode entry: handed back
+    handback_t0: float | None = None  # t_h
+    commands_ok: int = 0  # planner commands sent in the handback
+    since_command: int = _HANDBACK_SPACING  # handback ticks since the last one
+    send_failed: bool = False  # the handback gave up: its commands could not be sent
+    max_gap_s: float = 0.0  # transmit thread: largest gap between two ticks' sends
+    confirmed: bool = False  # receive thread: a [1] inside the confirmation window (latched)
+    lost: str | None = None  # supervisor: no valid deploy state before the end (the link's state)
+    supervisor_error: str | None = None  # supervisor: it failed and stopped the motion
+    music_proc: subprocess.Popen[bytes] | None = None
+    music_out: IO[bytes] | None = None
+    ended: threading.Event = field(default_factory=threading.Event)  # last planner command sent
+    # The result was logged (set before the tool stream, which may block): stop() waits on this.
+    reported: threading.Event = field(default_factory=threading.Event)
+    reported_t: float | None = None  # when the result was logged
+    reporting: bool = False  # under _lifecycle: its stream was detached; no same-tool rebind
+
+
+class SonicMotionPlayer(Module):
+    """Plays recorded whole-body motions (dances) through the stock SONIC deploy, kit-style."""
+
+    config: SonicMotionPlayerConfig
+
+    # Its own worker: the worker's 10 s kill clock covers all of a worker's modules stopped in
+    # sequence, so another module's stop() would eat into this module's safe-ending budget.
+    dedicated_worker: ClassVar[bool] = True
+
+    def __init__(self, **kwargs: Any) -> None:
+        self._lock = threading.Lock()  # Session calls, _run, _engaged and every send.
+        # Admission, operator commands and result delivery; may block on the tool stream, so the
+        # transmit thread never takes it. Order: _lifecycle, then _lock.
+        self._lifecycle = threading.Lock()
+        self._run: _Run | None = None
+        self._engaged = False
+        # stop() has begun: set first, with no lock, so it reaches the transmit thread whatever
+        # holds _lifecycle or _lock. _shutdown_t is when (a running motion's ending budget).
+        self._shutdown = threading.Event()
+        self._shutdown_t = math.inf
+        self._stop_once = threading.Lock()  # a second stop() returns at once
+        # The operator's engage holds for plays: cleared by any ending without a confirmed return.
+        # (_engaged stays set: the planner stream must go on.)
+        self._approved = False
+        self._why = ""  # Why the operator must engage again (set by a run's verdict).
+        self._tick_t = -math.inf  # When the transmit thread last finished a tick.
+        self._batch: _Batch | None = None  # The operator call's commands in progress.
+        self._tick = 0  # Pose-window counter (frame_index), as the kit's: planner ticks skip it.
+        self._last_send: float | None = None
+        self._send_failing = False  # Log a run of failed sends once.
+        # Receive thread facts. The flag: time and value of the last valid state message, whose
+        # planner_reference_active parsed as [0] or [1] (one tuple, so a reader never sees a time
+        # from one message and a value from another); its time is the feedback's freshness for
+        # admission, pose-mode entry and the in-motion watch. _rx_t, the last g1_debug message of
+        # any kind, is diagnostics only ("link up, bad data" or "link down"). The third item
+        # counts the valid [1] messages in a row up to this one (0 for a [0]).
+        self._rx_t = -math.inf
+        self._flag: tuple[float, int | None, int] = (-math.inf, None, 0)
+        self._idle = encode_planner_idle(L_OPEN.tolist(), R_OPEN.tolist())
+        self._planner_command = encode_command(start=True, stop=False, planner=True)
+        self._ctx: zmq.Context[Any] | None = None
+        self._pub: zmq.Socket[bytes] | None = None
+        self._sub: zmq.Socket[bytes] | None = None
+        self._rx_halt = threading.Event()
+        self._tx_halt = threading.Event()
+        self._rx: threading.Thread | None = None
+        self._tx: threading.Thread | None = None
+        super().__init__(**kwargs)
+
+    # ------------------------------------------------------------------ lifecycle
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        self._ctx = zmq.Context()
+        self._pub = self._ctx.socket(zmq.PUB)
+        self._pub.setsockopt(zmq.LINGER, _LINGER_MS)
+        self._pub.bind(f"tcp://*:{self.config.reference_port}")
+        self._sub = self._ctx.socket(zmq.SUB)
+        self._sub.setsockopt(zmq.LINGER, 0)
+        self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC)
+        self._sub.connect(self.config.feedback_endpoint)
+        self._rx = threading.Thread(target=self._receive, name="motion-rx", daemon=True)
+        self._tx = threading.Thread(target=self._transmit, name="motion-tx", daemon=True)
+        self._rx.start()
+        self._tx.start()
+
+    @rpc
+    def stop(self) -> None:
+        """Ends a running motion safely (stop target, return, settle, planner) before closing.
+
+        Leaves the deploy engaged in the planner; never disengages.
+        """
+        entry = time.monotonic()
+        if not self._stop_once.acquire(blocking=False):
+            return
+        # First, with no lock: the transmit thread applies it to any running motion at its next
+        # tick, and every admission or operator call refuses from now on.
+        self._shutdown_t = entry
+        self._shutdown.set()
+        # Let an admission in progress finish (it checks _shutdown under _lock before it sets
+        # _run), so a motion it started is seen below. All _lifecycle holders are bounded.
+        if self._lifecycle.acquire(timeout=_LIFECYCLE_WAIT_S):
+            self._lifecycle.release()
+        run = self._run
+        if run is not None:
+            logger.info("Module stop: ending the running motion", motion=run.name)
+            if not run.reported.wait(max(0.0, entry + STOP_TIMEOUT_S - time.monotonic())):
+                # The confirmation window closed before this (t_h <= the cut), so the receive
+                # thread is done. A handback in progress keeps the transmit thread sending.
+                self._rx_halt.set()
+                while (
+                    not run.ended.is_set()
+                    and time.monotonic() < entry + STOP_TIMEOUT_S + _HANDBACK_GRACE_S
+                    and time.monotonic() - self._tick_t < _TX_STALL_S
+                ):
+                    time.sleep(_POLL_S)
+                if not run.reported.is_set():
+                    seen = "return confirmed" if run.confirmed else "return not confirmed"
+                    logger.error(
+                        "Motion did not report before the stop timeout",
+                        motion=run.name,
+                        result=(
+                            f"{run.name} did not report before the stop timeout ({run.mode});"
+                            f" planner commands sent: {run.commands_ok}/{_HANDBACK_COMMANDS};"
+                            f" {seen}"
+                        ),
+                    )
+        released = time.monotonic()
+        self._rx_halt.set()
+        self._tx_halt.set()
+        self._close(entry, released, run)
+
+    def _close(self, entry: float, released: float, run: _Run | None) -> None:
+        """stop()'s cleanup, all on one deadline: entry + WORKER_SHUTDOWN_TIMEOUT - margin. A step
+        that would pass it is skipped and logged; then one timeline line (times from entry)."""
+        deadline = entry + WORKER_SHUTDOWN_TIMEOUT - _SHUTDOWN_MARGIN_S
+        skipped: list[str] = []
+
+        def left() -> float:
+            return deadline - time.monotonic()
+
+        reaped: float | None = None
+        proc = run.music_proc if run is not None else None
+        if run is not None:
+            run.music_proc = None
+        if proc is not None and proc.poll() is None:
+            proc.kill()  # The shutdown path: no polite wait.
+            try:
+                proc.wait(max(0.0, left()))
+                reaped = time.monotonic()
+            except subprocess.TimeoutExpired:
+                skipped.append(f"music helper reap (pid {proc.pid})")
+        if run is not None and run.music_out is not None:
+            run.music_out.close()
+            run.music_out = None
+        for name, thread in (("receive", self._rx), ("transmit", self._tx)):
+            if thread is None or not thread.is_alive():
+                continue
+            if name == "transmit" and time.monotonic() - self._tick_t >= _TX_STALL_S:
+                skipped.append("transmit thread join (stuck)")  # It cannot finish; save the time.
+                continue
+            thread.join(timeout=max(0.0, left()))
+            if thread.is_alive():
+                skipped.append(f"{name} thread join")
+        for sock in (self._pub, self._sub):
+            if sock is not None:
+                sock.close(linger=max(0, min(_LINGER_MS, int(left() * 1000))))
+        if self._ctx is not None:
+            if left() > 0:
+                self._ctx.term()  # Bounded by the linger just set.
+            else:
+                skipped.append("ZMQ context term")
+        closed = time.monotonic()
+        self._pub = self._sub = self._ctx = None
+        super().stop()
+        reported = run.reported_t if run is not None else None
+
+        def since(t: float | None) -> float | None:
+            return None if t is None else round(t - entry, 3)
+
+        log = logger.warning if skipped else logger.info
+        log(
+            "Module stopped",
+            result_logged_s=since(reported),
+            tx_halted_s=since(released),
+            music_reaped_s=since(reaped),
+            sockets_closed_s=since(closed),
+            returned_s=since(time.monotonic()),
+            skipped=skipped or None,
+        )
+
+    # ------------------------------------------------------------------ operator
+
+    @rpc
+    def engage(self) -> str:
+        """Operator only (not a skill): start SONIC control in the planner (standing).
+
+        The kit's `k`: the robot moves when the deploy gets this. Needs fresh deploy feedback.
+        """
+        if self._shutdown.is_set():
+            return "Shutting down; nothing sent."
+        with self._lifecycle:
+            if self._shutdown.is_set():
+                return "Shutting down; nothing sent."
+            if self._run is not None:
+                return "A motion is running; nothing sent."
+            if not self._fresh():
+                return (
+                    f"No fresh feedback from the SONIC deploy ({self._link()}); nothing sent. "
+                    "Start the deploy first."
+                )
+            if self._engaged and self._approved and self._in_planner():
+                return "Already engaged."
+            # Engaged but the deploy does not report the planner (restarted, or the commands were
+            # lost), or the last motion did not end clean and confirmed: send the sequence again.
+            reasons = [] if self._in_planner() else ["the deploy did not report planner control"]
+            if not self._approved:
+                reasons.append(self._why or "the last motion did not end confirmed")
+            again = self._engaged
+            b = self._send_commands(encode_command(start=True, stop=False, planner=True), True)
+            if b.taken == 0:
+                return _NOT_PROCESSED
+            if b.sent < _COMMAND_REPEATS:
+                return f"Engage incomplete: {self._sent_text(b, 'planner')}."
+            # Confirmed: planner control by the 3-in-a-row rule, waited for up to the bound.
+            while not self._planner_reported() and time.monotonic() < b.t0 + OPERATOR_REPLY_S:
+                time.sleep(_POLL_S)
+            confirmed = self._planner_reported()
+            self._approved = True
+        head = f"Engaged again ({'; '.join(reasons)})" if again else "Engaged"
+        if confirmed:
+            return f"{head}: sent 5/5, confirmed: the deploy reports planner control."
+        return f"{head}: sent 5/5, not confirmed: the deploy does not report planner control yet."
+
+    @rpc
+    def disengage(self) -> str:
+        """Operator only (not a skill): stop SONIC control (the kit's `k` off).
+
+        Refused unless engaged and idle in the planner (no motion running).
+        """
+        if self._shutdown.is_set():
+            return "Shutting down; nothing sent."
+        with self._lifecycle:
+            if self._shutdown.is_set():
+                return "Shutting down; nothing sent."
+            if not self._engaged:
+                return "Not engaged; nothing sent."
+            if self._run is not None:
+                return "A motion is running; stop it first. Nothing sent."
+            b = self._send_commands(encode_command(start=False, stop=True, planner=True))
+            if b.sent == _COMMAND_REPEATS:
+                # Here, not only in the transmit thread's finish tick, which a cancelled batch
+                # never reaches. No lock: a stalled transmit thread may hold _lock; these are
+                # single assignments, and its only other write (the finish tick) is the same.
+                self._engaged = self._approved = False  # The planner idle stream stops.
+        if b.taken == 0:
+            return _NOT_PROCESSED
+        if b.sent < _COMMAND_REPEATS:
+            return (
+                f"Disengage incomplete: {self._sent_text(b, 'stop')}; the module still considers"
+                " SONIC engaged, so the planner stream goes on."
+            )
+        # The deploy's feedback has no engaged/disengaged state: there is no evidence to check.
+        return (
+            "Disengaged: sent 5/5 stop commands, not confirmed: the deploy's feedback does not "
+            "report engagement."
+        )
+
+    def _send_commands(self, command: bytes, engage: bool = False) -> _Batch:
+        """Hold _lifecycle. Hand five `command`s, 0.1 s apart, to the transmit thread and wait for
+        them up to OPERATOR_REPLY_S; then cancel what was not taken (never sent later). With
+        `engage` the planner stream starts with the first (as the kit's); otherwise (disengage)
+        it stops 0.2 s after the fifth if all five were sent."""
+        b = _Batch(command, time.monotonic(), engage, disengage=not engage)
+        self._batch = b  # One assignment, no lock: the transmit thread takes it at its next tick.
+        b.finished.wait(OPERATOR_REPLY_S)
+        with b.lock:
+            b.cancelled = True  # From here nothing more is taken.
+        end = time.monotonic() + _IN_FLIGHT_WAIT_S
+        while b.done < b.taken and time.monotonic() < end:
+            time.sleep(_POLL_S / 5)
+        return b
+
+    def _sent_text(self, b: _Batch, what: str) -> str:
+        n = _COMMAND_REPEATS
+        parts = [f"sent {b.sent}/{n} {what} commands"]
+        if b.done - b.sent:
+            parts.append(f"{b.done - b.sent} failed to send")
+        if b.taken > b.done:
+            parts.append(
+                f"command {b.taken} was still being sent when the transmit thread stopped "
+                "responding; it may still go out"
+            )
+        if n - b.taken:
+            parts.append(
+                f"{n - b.taken} cancelled (the transmit thread did not send them within "
+                f"{OPERATOR_REPLY_S:g} s; they are never sent later)"
+            )
+        return "; ".join(parts)
+
+    def _planner_reported(self) -> bool:
+        """Planner control by the deploy's valid, fresh feedback: PLANNER_SEEN_N [1] in a row."""
+        return self._in_planner() and _planner_seen(self._flag[2])
+
+    # ------------------------------------------------------------------ skills
+
+    @rpc
+    def list_motions(self) -> list[str]:
+        """The motion names play_motion accepts: the stems of kit_dir/motion/*.npz, sorted."""
+        motion_dir = Path(self.config.kit_dir).expanduser() / "motion"
+        return sorted(p.stem for p in motion_dir.glob("*.npz"))
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def play_motion(self, name: str, music: bool = True) -> str:
+        """Play a named recorded whole-body motion (a dance) on the robot, legs included.
+
+        Requires the operator to have engaged SONIC control; this skill never starts or stops
+        control. The robot holds the motion's start pose for a moment, plays the motion, then
+        returns to the start pose and SONIC's planner takes over standing. Call stop_motion to
+        stop early. Returns at once; a tool update reports the result.
+
+        Args:
+            name: The motion's name, as in the dance kit's motion folder (for example "bad_hit").
+            music: Play the motion's music on the robot speaker.
+        """
+        if self._shutdown.is_set():
+            return "The motion player is shutting down; nothing started."
+        iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
+        with self._lifecycle:
+            if self._run is not None:
+                if self._run.session.phase in ("pausing", "paused"):
+                    return "A motion is paused; use stop_motion first. Nothing started."
+                if self._run.reporting:  # Its stream was detached: do not rebind to it.
+                    return (
+                        f"{self._run.name} is reporting its result; call play_motion again in a "
+                        "moment. Nothing started."
+                    )
+                self.start_tool(TOOL)  # A same-tool retry: rebind the live stream to it.
+                return (
+                    f"play_motion is already running ({self._run.name}); its result will follow "
+                    "as a tool update. Call stop_motion to stop it."
+                )
+            if self._shutdown.is_set():
+                return "The motion player is shutting down; nothing started."
+            if not self._engaged:
+                return "SONIC control is not engaged (the operator engages it); nothing started."
+            if not self._approved:
+                why = self._why or "the last motion did not end confirmed"
+                return (
+                    f"{why[0].upper()}{why[1:]}; the operator must engage again. Nothing started."
+                )
+            if not self._fresh():
+                return f"No fresh feedback from the SONIC deploy ({self._link()}); nothing started."
+            if not self._in_planner():
+                return (
+                    "The SONIC deploy does not report planner control right now (restarted, or "
+                    "the engage was lost); the operator must engage again. Nothing started."
+                )
+            c = self.config
+            kit = Path(c.kit_dir).expanduser()
+            names = self.list_motions()
+            if name not in names:
+                return (
+                    f"Unknown motion {name!r}; available: {', '.join(names) or 'none'}. "
+                    "Nothing started."
+                )
+            tune: tuple[Path, Path, str] | None = None
+            if music:
+                wav = kit / "music" / f"{name}_x{c.speed:g}.wav"
+                helper = kit / "music_helper" / "build" / "dance_music"
+                if not wav.is_file():
+                    return f"No music file {wav}; nothing started. Play with music=False instead."
+                if not os.access(helper, os.X_OK):
+                    return f"No music helper {helper} (dance_music); nothing started."
+                tune = (helper, wav, iface)
+            try:
+                motion = load_motion(kit / "motion" / f"{name}.npz")
+                player = MotionPlayer(
+                    motion, speed=c.speed, ramp_s=c.ramp_s, return_s=c.return_s, look=c.look
+                )
+                session = MotionSession(
+                    player,
+                    hold_s=c.hold_s,
+                    settle_s=c.settle_s,
+                    freeze_return_s=c.freeze_return_s,
+                )
+            except ValueError as exc:
+                return f"Cannot play {name}: {exc}. Nothing started."
+            wait = motion.max_stop_wait_s(c.speed, c.ramp_s)
+            ending = safe_ending_s(wait, c)
+            if ending >= STOP_TIMEOUT_S:
+                return (
+                    f"{name}'s stop wait is too long for a safe shutdown: a stop can wait "
+                    f"{wait:.2f} s for level feet, so its ending takes up to {ending:.2f} s "
+                    f"(limit {STOP_TIMEOUT_S:.2f} s). Nothing started."
+                )
+            run = _Run(name, motion, player, session, tune)
+            if not self._lock.acquire(timeout=_ACCEPT_S):
+                return _NOT_PROCESSED
+            failed: BaseException | None = None
+            try:
+                if self._shutdown.is_set():  # stop() began: it would not see this run.
+                    return "The motion player is shutting down; nothing started."
+                # start_tool takes only the tool table's own lock; it never waits on the stream.
+                self.start_tool(TOOL)
+                try:
+                    threading.Thread(
+                        target=self._supervise, args=(run,), name=f"motion-{name}", daemon=True
+                    ).start()
+                except BaseException as exc:
+                    failed = exc
+                else:
+                    self._approved = False  # Set again only by a clean, confirmed ending.
+                    self._why = "the last motion did not report a result"  # Until its verdict.
+                    self._run = run  # The transmit thread plays it from the next tick.
+            finally:
+                self._lock.release()
+        if failed is not None:  # No lock held: stop_tool may wait on the stream.
+            self.stop_tool(TOOL)
+            raise failed
+        return (
+            "play_motion started; a tool update reports the result. Call stop_motion to stop early."
+        )
+
+    @skill
+    def stop_motion(self) -> str:
+        """Stop the running motion: it slows to a stop where both feet are level, returns to the start pose, then SONIC's planner takes over standing.
+
+        A paused motion returns at once. The motion's tool update reports where it stopped.
+        """
+        run = self._run
+        if run is None:
+            return "No motion is running."
+        # Answer from what the transmit thread has done, never from the request flag alone.
+        first, applied = not run.stop_requested.is_set(), run.stop_said is not None
+        self._request_stop(run)  # Recorded first, with no lock.
+        deadline = time.monotonic() + _STOP_REPLY_WAIT_S
+        while run.stop_said is None and time.monotonic() < deadline:
+            time.sleep(_POLL_S)
+        if run.stop_said is None:
+            if first:
+                return (
+                    "Stop recorded but not processed: the transmit thread is not responding; "
+                    "nothing was sent yet. It applies when the thread runs again."
+                )
+            return (
+                "Stop request recorded, waiting to be applied: the transmit thread has not "
+                "applied it yet; nothing was sent yet."
+            )
+        said = "already ending" if applied else run.stop_said
+        return f"{said}; the robot returns to the start pose, then SONIC's planner stands it."
+
+    @skill
+    def freeze_motion(self) -> str:
+        """Stop the running motion at once: it slows down where it is, without waiting for level feet, then returns slowly to the start pose and SONIC's planner takes over standing.
+
+        For odd or dangerous motion. The motion's tool update reports where it stopped.
+        """
+        run = self._run
+        if run is None:
+            return "No motion is running."
+        # Answer from what the transmit thread has done, never from the request flag alone.
+        first, applied = not run.freeze_requested.is_set(), run.freeze_said is not None
+        run.freeze_requested.set()  # Recorded first, with no lock; the transmit thread applies it.
+        deadline = time.monotonic() + _STOP_REPLY_WAIT_S
+        while run.freeze_said is None and time.monotonic() < deadline:
+            time.sleep(_POLL_S)
+        said = run.freeze_said
+        if said is None:
+            if first:
+                return (
+                    "Freeze recorded but not processed: the transmit thread is not responding; "
+                    "nothing was sent yet. It applies when the thread runs again."
+                )
+            return (
+                "freeze request recorded, waiting to be applied: the transmit thread has not "
+                "applied it yet; nothing was sent yet."
+            )
+        # The recorded verdict, not the mere existence of a reply: a freeze that was a no-op
+        # ("already ending", the ordinary return goes on) stays one for every later call.
+        if said == "already ending":
+            return "already ending; the robot returns to the start pose."
+        if applied and said.startswith(("freeze:", "returning now")):
+            return (
+                "freeze already applied; the robot returns to the start pose, then SONIC's "
+                "planner stands it."
+            )
+        return f"{said}; then SONIC's planner stands it."  # A first call, or a stop in hold.
+
+    @skill
+    def pause_motion(self) -> str:
+        """Pause the running motion: it slows to a stop where both feet are level and holds that pose. Use stop_motion to return to the start pose."""
+        run = self._run
+        if run is None:
+            return "No motion is running."
+        run.pause_asks += 1  # Recorded first, with no lock; the transmit thread applies it.
+        ask = run.pause_asks
+        deadline = time.monotonic() + _STOP_REPLY_WAIT_S
+        while run.pause_done < ask and time.monotonic() < deadline:
+            time.sleep(_POLL_S)
+        said = run.pause_said
+        if run.pause_done < ask or said is None:
+            return (
+                "Pause recorded but not processed: the transmit thread is not responding; "
+                "nothing was sent yet. It applies when the thread runs again."
+            )
+        if said == "not playing yet":
+            return "Not playing yet (the robot holds the start pose); nothing paused."
+        if said == "already ending":
+            return "already ending; nothing paused."
+        return said  # The session's own answer for the state at the call.
+
+    # ------------------------------------------------------------------ threads
+
+    def _request_stop(self, run: _Run) -> None:
+        """Ask the run to end. No lock: the transmit thread applies it at its next tick."""
+        run.stop_requested.set()
+
+    def _apply_stop(self, run: _Run) -> None:
+        """Hold _lock (transmit thread, top of each tick). Applies a recorded stop request or the
+        module's shutdown to the run, once; and answers each recorded pause request."""
+        if run.freeze_said is None and run.freeze_requested.is_set():
+            # First: a freeze overrides a pause or stop recorded in the same tick.
+            run.freeze_said = (
+                run.session.request_freeze() if run.mode == "session" else "already ending"
+            )
+        if run.pause_done < run.pause_asks:
+            ask = run.pause_asks
+            run.pause_said = (
+                run.session.request_pause() if run.mode == "session" else "already ending"
+            )
+            run.pause_done = ask  # After the answer: pause_motion reads it once this is set.
+        if run.stop_said is not None:
+            return
+        if not (run.stop_requested.is_set() or self._shutdown.is_set()):
+            return
+        run.stop_said = run.session.request_stop() if run.mode == "session" else "already ending"
+
+    def _deadline(self, run: _Run) -> float:
+        """When the ending must hand back: the cut after the shutdown request (stop()) or the
+        run's first error, whichever is first. An ordinary stop or end has none (inf)."""
+        starts = [run.error_t] if run.error_t is not None else []
+        if self._shutdown.is_set():
+            starts.append(self._shutdown_t)
+        return min(starts) + _cut_s(self.config) if starts else math.inf
+
+    def _fresh(self) -> bool:
+        """A valid deploy state (an explicit [0] or [1]) arrived less than FRESH_S ago."""
+        return time.monotonic() - self._flag[0] < FRESH_S
+
+    def _link(self) -> str:
+        """Diagnostics only: tells "link up, bad data" from "link down"."""
+        if time.monotonic() - self._rx_t < FRESH_S:
+            return "packets were still arriving, none with a valid state"
+        return "no packets were arriving"
+
+    def _flag_is(self, value: int, after: float = -math.inf) -> bool:
+        """The last explicit flag is `value`, fresh, and was received after `after`."""
+        t, flag, _ = self._flag
+        return flag == value and t > after and time.monotonic() - t < FRESH_S
+
+    def _in_planner(self) -> bool:
+        """The deploy reports planner_reference_active == [1], explicitly and freshly."""
+        return self._flag_is(1)
+
+    def _receive(self) -> None:
+        sub = self._sub
+        assert sub is not None
+        while not self._rx_halt.is_set():
+            if not sub.poll(100):
+                continue
+            packet = sub.recv()
+            now = time.monotonic()  # Taken first: decoding must not make a message look newer.
+            if not packet.startswith(TOPIC):
+                continue
+            self._rx_t = now
+            try:  # sonic_feedback's rule: one int or float (not bool) equal to 0 or 1.
+                active = _planner_active(msgpack.unpackb(packet[len(TOPIC) :], raw=False))
+            except Exception:
+                continue  # Undecodable, no flag or a bad one: the deploy is alive, nothing more.
+            self._flag = (now, int(active), _ones(self._flag[2], active))
+            run = self._run
+            if run is None:
+                continue
+            # Lock-free reads: the transmit thread sets t_h and first_planner_t under _lock, each
+            # one assignment. A [1] read before first_planner_t is visible does not count.
+            run.confirm_ones, ok = _step_confirm(
+                run.confirm_ones,
+                active,
+                now,
+                run.handback_t0,
+                run.first_planner_t,
+                self.config.confirm_s,
+            )
+            if ok:
+                run.confirmed = True  # Latched at the PLANNER_SEEN_N-th [1] in a row.
+            if active and run.mode != "handback" and run.played and not run.stray_warned:
+                run.stray_warned = True
+                logger.warning(
+                    f"A planner flag arrived during the motion; it ends the motion only after"
+                    f" {PLANNER_SEEN_N} in a row",
+                    motion=run.name,
+                )
+
+    def _transmit(self) -> None:
+        nxt = time.monotonic()
+        while not self._tx_halt.is_set():
+            start = time.monotonic()
+            with self._lock:
+                try:
+                    self._send_tick()
+                except Exception as exc:  # Never die silently: a running motion still ends safely.
+                    if self._run is not None:
+                        self._fail(self._run, _describe(exc), exc)
+                    else:
+                        logger.exception("Transmit tick failed")
+            now = self._tick_t = time.monotonic()
+            nxt += 1 / RATE
+            if nxt < now:
+                # Behind (a stall or slow ticks): drop the missed ticks, never catch up. The
+                # motion runs late; it never runs faster than 50 Hz on the wire.
+                nxt = now + 1 / RATE
+            nxt = max(nxt, start + _MIN_TICK_GAP_S)  # Never a short gap to make up a late tick.
+            time.sleep(max(0.0, nxt - now))
+
+    def _send_tick(self) -> None:
+        """One 50 Hz tick: queued commands, then the run's tick or planner idle. Hold _lock."""
+        run = self._run
+        msgs: list[tuple[str, bytes]] = []
+        batch = self._take_command(msgs)
+        row0: Rows | None = None
+        if run is not None:
+            self._apply_stop(run)
+            more, row0 = self._run_tick(run)
+            msgs += more
+        elif self._engaged:
+            msgs.append(("idle", self._idle))
+        if not msgs:
+            return
+        now = time.monotonic()
+        if run is not None and self._last_send is not None:
+            run.max_gap_s = max(run.max_gap_s, now - self._last_send)
+        self._last_send = now
+        sent: dict[str, bool] = {}
+        for kind, m in msgs:
+            ok = self._send(m)
+            sent[kind] = ok or sent.get(kind, False)
+            if kind == "queued" and batch is not None:
+                batch.sent += ok
+                batch.done += 1
+        if run is not None and sent.get("command") and run.pose_mode_t is None:
+            run.pose_mode_t = time.monotonic()  # After the send: only later flags count.
+        if run is not None and "pose" in sent:
+            if sent["pose"]:
+                self._tick += 1
+                run.last_sent = row0
+                run.pose_fail_t0 = None
+                run.emergency_sent += run.mode == "emergency"
+                run.ret_sent += run.mode == "session" and run.session.phase == "ret"
+            else:
+                self._pose_send_failed(run, now)
+        if run is None or run.mode != "handback":
+            return
+        if sent.get("planner") is False:
+            run.planner_failed = True
+        if sent.get("planner"):
+            run.commands_ok += 1
+            # This tick counts as one: the next command goes out _HANDBACK_SPACING ticks later.
+            run.since_command = 1
+            if run.first_planner_t is None:
+                run.first_planner_t = time.monotonic()  # After the send: a cached 1 never counts.
+        else:
+            run.since_command += 1
+        if run.commands_ok >= _HANDBACK_COMMANDS:
+            run.ended.set()
+        elif not run.ended.is_set() and now - (run.handback_t0 or now) >= SEND_FAILURE_BOUND_S:
+            if run.planner_failed:
+                logger.error("Planner commands could not be sent; giving up", motion=run.name)
+                run.send_failed = True
+            else:
+                logger.error("Handback deadline passed (slow ticks); giving up", motion=run.name)
+                run.handback_late = True
+            run.ended.set()
+
+    def _take_command(self, msgs: list[tuple[str, bytes]]) -> _Batch | None:
+        """Hold _lock. Take the operator call's next command if it is due (one per tick, never
+        after the call cancelled), and finish the call once all are done. Returns the batch if a
+        command was taken this tick."""
+        b = self._batch
+        if b is None:
+            return None
+        now = time.monotonic()
+        with b.lock:
+            # Never cleared here (the caller may already have handed over a new batch): a
+            # cancelled or finished batch is just ignored.
+            if b.cancelled or b.finished.is_set():
+                return None
+            if b.taken < _COMMAND_REPEATS:
+                if now < b.t0 + b.taken * _COMMAND_GAP_S:
+                    return None
+                b.taken += 1
+                msgs.append(("queued", b.command))
+                if b.engage:
+                    self._engaged = True  # The planner stream starts with the commands.
+                return b
+            last = b.t0 + (_COMMAND_REPEATS - 1) * _COMMAND_GAP_S
+            if b.done < b.taken or now < last + (_DISENGAGE_TAIL_S if b.disengage else 0.0):
+                return None
+            if b.disengage and b.sent == _COMMAND_REPEATS:
+                self._engaged = self._approved = False
+            b.finished.set()
+        return None
+
+    def _pose_send_failed(self, run: _Run, now: float) -> None:
+        """A pose window was not sent. Hold _lock. A run error: from the session, return to the
+        start pose from the last pose sent; past POSE_SEND_FAILURE_BOUND_S of failures in a row,
+        hand back to the planner (no return can be commanded over a dead socket)."""
+        if run.pose_fail_t0 is None:
+            run.pose_fail_t0 = now
+        if run.mode == "session":
+            self._fail(run, "pose send failed")
+        elif run.mode == "emergency" and now - run.pose_fail_t0 >= POSE_SEND_FAILURE_BOUND_S:
+            logger.error("Pose windows could not be sent; handing back", motion=run.name)
+            run.pose_gave_up = True
+            self._begin_handback(run)
+
+    def _send(self, message: bytes) -> bool:
+        assert self._pub is not None
+        try:
+            self._pub.send(message)
+        except Exception:
+            if not self._send_failing:
+                logger.exception("Send to the SONIC deploy failed")
+            self._send_failing = True
+            return False
+        self._send_failing = False
+        return True
+
+    def _run_tick(self, run: _Run) -> tuple[list[tuple[str, bytes]], Rows | None]:
+        """The run's messages for this tick and the row 0 of its pose window. Hold _lock.
+
+        The session plays the motion; on an error the emergency return takes over; the module's
+        own handback sends the planner commands and counts only the ones that were sent.
+        """
+        advanced = False
+        _, _, ones = self._flag
+        if (
+            run.mode in ("session", "emergency")
+            and run.played
+            and not run.pose_mode_missed
+            and self._in_planner()
+            and _planner_seen(ones)
+        ):
+            self._left_pose_mode(run)
+        if run.mode == "session" and time.monotonic() >= self._deadline(run):
+            # Worker shutdown with slow ticks: the session's ending, counted in ticks, would pass
+            # the shutdown deadline. (An ordinary stop is never cut.)
+            logger.error("Motion ending cut short by the shutdown deadline", motion=run.name)
+            run.cut_short = True
+            run.cut_in = run.session.phase
+            self._begin_handback(run)
+        if run.mode == "session":
+            try:
+                t = run.session.advance(self._tick)
+                advanced = True
+                if run.session.phase == "play" and not run.played:
+                    run.played = True
+                    if run.pose_mode_t is None or not self._flag_is(0, after=run.pose_mode_t):
+                        # No fresh, explicit 0 since the first pose-mode command: no evidence
+                        # the robot left the planner. Do not play; hand back as usual.
+                        logger.error("Pose mode was not confirmed; not playing", motion=run.name)
+                        run.pose_mode_missed = True
+                        self._begin_handback(run)
+                if run.mode == "session" and run.session.phase not in ("handback", "done"):
+                    msgs = [
+                        ("command", encode_command(start=s, stop=False, planner=p))
+                        for s, p in t.commands
+                    ]
+                    if t.pose is None:
+                        return [*msgs, ("idle", self._idle)], None
+                    window = self._pose_window(*t.pose)
+                    return [*msgs, ("pose", window)], (t.pose[0][0], t.pose[1][0])
+                if run.mode == "session":
+                    self._begin_handback(run)  # Its commands are the module's to send and count.
+            except Exception as exc:
+                self._fail(run, _describe(exc), exc)
+        if run.mode == "emergency":
+            try:
+                emergency = self._emergency_tick(run)
+                if emergency is not None:
+                    return emergency
+                self._begin_handback(run)
+            except Exception as exc:
+                self._fail(run, _describe(exc), exc)
+        if (
+            not advanced
+            and run.error is None
+            and not run.pose_mode_missed
+            and run.session.phase == "handback"
+        ):
+            run.session.advance(self._tick)  # Only for its outcome; it sends no pose here.
+        msgs = [("idle", self._idle)]
+        if (
+            not run.ended.is_set()
+            and run.commands_ok < _HANDBACK_COMMANDS
+            and run.since_command >= _HANDBACK_SPACING
+        ):
+            msgs.insert(0, ("planner", self._planner_command))
+        return msgs, None
+
+    def _left_pose_mode(self, run: _Run) -> None:
+        """A fresh explicit [1] after pose-mode entry: the robot is under the planner already.
+        Hold _lock. A run error; no more pose windows, no return blend: straight to the handback."""
+        logger.error("The deploy left pose mode by itself; handing back", motion=run.name)
+        if run.mode == "emergency":
+            c = self.config
+            total = math.ceil(c.return_s * RATE) + round(c.settle_s * RATE) + 1
+            lead, where = (
+                "return stopped",
+                f"start-pose return ({run.emergency_sent} of {total} windows sent)",
+            )
+        else:
+            # The blend's end row included; the run's own return length (a freeze's is longer).
+            m = math.ceil(run.session.return_s_used * RATE) + 1
+            windows = f"({run.ret_sent} of {m} return windows sent)"
+            lead, where = {
+                "play": ("no return blend", "dance"),
+                "stopping": ("no return blend", "slowdown"),
+                "pausing": ("no return blend", "pause slowdown"),
+                "paused": ("no return blend", "pause"),
+                "ret": (f"return stopped {windows}", "start-pose return"),
+                "settle": (f"return complete {windows}", "settle"),
+            }.get(run.session.phase, ("no return blend", run.session.phase))
+        run.left_in = f"{lead}: the deploy switched to the planner during the {where}"
+        if run.error is None:
+            run.error = _LEFT_POSE_MODE
+            run.failed_in = run.session.phase
+        if run.error_t is None:
+            run.error_t = time.monotonic()
+        run.left_pose_mode = True
+        self._begin_handback(run)
+
+    def _begin_handback(self, run: _Run) -> None:
+        run.mode = "handback"
+        run.handback_t0 = time.monotonic()
+        run.since_command = _HANDBACK_SPACING
+
+    def _fail(self, run: _Run, error: str, exc: Exception | None = None) -> None:
+        """A run's tick failed. Hold _lock. From the session: return to the start pose at once from
+        the last sent pose; if that fails too, or nothing was sent: straight to the handback."""
+        logger.error(
+            "Motion tick failed", motion=run.name, mode=run.mode, error=error, exc_info=exc
+        )
+        if run.error is None:
+            run.error = error
+            run.failed_in = run.session.phase
+        if run.error_t is None:
+            run.error_t = time.monotonic()
+        if run.mode == "session" and run.last_sent is not None:
+            run.mode = "emergency"
+            run.emergency_from = run.last_sent
+            run.posture = "returned"
+        elif run.mode in ("session", "emergency"):
+            run.posture = "skipped" if run.last_sent is not None else "none"
+            self._begin_handback(run)
+
+    def _emergency_tick(self, run: _Run) -> tuple[list[tuple[str, bytes]], Rows] | None:
+        """The kit's immediate return (no pause): blend from the last sent row 0 to the start pose
+        with the session's smoothstep over return_s, hold it settle_s, then None (hand back).
+        The blend moves on only with windows that were sent."""
+        assert run.emergency_from is not None
+        c = self.config
+        span = c.return_s * RATE
+        k = run.emergency_sent
+        if k > math.ceil(span) + round(c.settle_s * RATE):
+            return None
+        if time.monotonic() >= self._deadline(run):
+            # A second fault late in the ending: the shutdown budget is spent. Hand back from
+            # the pose commanded last instead of finishing the return.
+            logger.error("Emergency return cut short by the ending's budget", motion=run.name)
+            run.cut_short = True
+            run.cut_in = "emergency"
+            return None
+        j0, u0 = run.emergency_from
+        jm, qm = run.motion.joints[0], run.motion.quat[0]
+        joints, quats = [], []
+        for j in range(c.look + 1):
+            s = min(1.0, (k + j) / span)
+            s = s * s * (3 - 2 * s)
+            joints.append((1 - s) * j0 + s * jm)
+            quats.append(_nlerp(u0, qm, s))
+        rows_j, rows_q = np.array(joints), np.array(quats)
+        window = self._pose_window(rows_j, rows_q)
+        run.emergency_tried += 1
+        return [("pose", window)], (rows_j[0], rows_q[0])
+
+    def _pose_window(self, joints: NDArray[np.float64], quat: NDArray[np.float64]) -> bytes:
+        velocity = np.gradient(joints, 1.0 / RATE, axis=0)
+        return encode_pose_window(
+            joints[:, ISAAC_FROM_MOTOR],
+            velocity[:, ISAAC_FROM_MOTOR],
+            quat,
+            np.arange(self._tick, self._tick + len(joints)),
+            L_OPEN.tolist(),
+            R_OPEN.tolist(),
+        )
+
+    def _supervise(self, run: _Run) -> None:
+        """Music, feedback watch and the result of one motion; then releases it."""
+        text = f"{run.name} failed: the motion supervisor stopped"
+        try:
+            try:
+                self._watch(run)
+            except Exception as exc:
+                # Without the watch nothing guards the motion: end it safely, report as usual.
+                logger.exception("Motion supervisor failed; stopping the motion", motion=run.name)
+                run.supervisor_error = f"{type(exc).__name__}: {exc}"
+                self._stop_music(run)
+                self._request_stop(run)
+                while not run.ended.wait(_POLL_S) and not self._tx_halt.is_set():
+                    pass  # Never release the motion before the transmit thread has handed back.
+            text = self._verdict(run)
+        except Exception:
+            logger.exception("Motion result failed", motion=run.name)
+        finally:
+            try:
+                self._stop_music(run)
+                logger.info("Motion result", tool=TOOL, result=text)
+                run.reported_t = time.monotonic()
+                run.reported.set()  # stop() waits on this, never on the tool stream below.
+                with self._lifecycle:
+                    run.reporting = True  # A same-tool retry no longer rebinds the stream.
+                    key = self._detach_stream(run)
+                with self._lock:
+                    if self._run is run:
+                        self._run = None  # The motion is over: operator calls work again.
+                # Only this run's own (detached) stream from here: a new run has its own.
+                try:
+                    self.tool_update(key, text)  # May block: no lock held.
+                finally:
+                    self.stop_tool(key)
+            finally:
+                run.reported.set()
+
+    def _detach_stream(self, run: _Run) -> str:
+        """Hold _lifecycle. Move the run's tool stream from TOOL to a key of its own, so its late
+        report touches only its own stream and a new play_motion opens a fresh one. Module keys
+        streams by name; this uses its table and lock (dimos/core/module.py)."""
+        key = f"{TOOL}#{id(run):x}"
+        with self._tools_lock:
+            stream = self._tools.pop(TOOL, None)
+            if stream is not None:
+                self._tools[key] = stream
+        return key
+
+    def _watch(self, run: _Run) -> None:
+        """Until the last planner command is sent: music while playing, stop on feedback loss."""
+        check_music_at: float | None = None
+        while not run.ended.wait(_POLL_S) and not self._tx_halt.is_set():
+            with self._lock:
+                playing = run.player.state == "play" and run.mode == "session" and not run.lost
+                cursor = run.player.cursor
+            if playing and run.music is not None and check_music_at is None:
+                self._start_music(run, cursor)
+                check_music_at = time.monotonic() + _MUSIC_EARLY_EXIT_S
+            elif not playing:
+                self._stop_music(run)
+            if check_music_at is not None and time.monotonic() >= check_music_at:
+                check_music_at = math.inf
+                self._warn_if_music_exited(run)
+            if not run.lost and not self._fresh():
+                run.lost = self._link()
+                logger.warning(
+                    "Deploy feedback lost during a motion; ending it",
+                    motion=run.name,
+                    link=run.lost,
+                )
+                self._stop_music(run)
+                self._request_stop(run)
+
+    def _verdict(self, run: _Run) -> str:
+        """After the run ended: wait out the confirmation window (to t_h + confirm_s) and word
+        the result. Only a clean, confirmed ending gives the operator's engage back to plays."""
+        with self._lock:
+            sent = run.first_planner_t  # the first successful planner-command send
+            t_h = run.handback_t0
+        if sent is not None and t_h is not None:
+            deadline = t_h + self.config.confirm_s
+            while not run.confirmed and time.monotonic() < deadline:
+                time.sleep(_POLL_S)
+        confirmed = run.confirmed  # Only the receive thread's latch counts.
+        with self._lock:
+            session = run.session
+            outcome = f"failed: {run.error}" if run.error else session.outcome or session.ending
+        if run.pose_mode_missed:
+            outcome = "pose mode was not confirmed; motion not played"
+        parts = [outcome or "did not finish"]
+        if run.posture == "returned":
+            slowing = ("play", "stopping", "pausing")
+            lead = "slowdown skipped, " if run.failed_in in slowing else ""
+            sent_n, tried = run.emergency_sent, run.emergency_tried
+            if run.cut_short:
+                parts.append(
+                    f"{lead}start-pose return started ({sent_n} of {tried} return windows sent)"
+                )
+            elif run.pose_gave_up or sent_n == 0:
+                parts.append(
+                    "start-pose return command could not be sent "
+                    f"({sent_n} of {tried} return windows sent)"
+                )
+            elif sent_n < tried:
+                parts.append(f"{lead}{sent_n}/{tried} start-pose return windows sent")
+            else:
+                parts.append(f"{lead}start-pose return command sent")
+        elif run.posture == "skipped":
+            parts.append("POSTURE RETURN SKIPPED, handed to the planner from the dance pose")
+        elif run.posture == "none":
+            parts.append("no pose had been sent, handed to the planner")
+        if run.cut_short and run.cut_in == "emergency":
+            parts.append(
+                "ending cut short to fit the shutdown budget: handed to the planner from the "
+                "current commanded pose"
+            )
+        elif run.cut_short:
+            # The blend's end row included; the run's own return length (a freeze's is longer).
+            m = math.ceil(run.session.return_s_used * RATE) + 1
+            what = {
+                "ret": f"the start-pose return was shortened ({run.ret_sent} of {m} return"
+                " windows sent)",
+                "settle": f"the settle was shortened (the start-pose return was complete:"
+                f" {run.ret_sent} of {m} return windows sent)",
+            }.get(
+                run.cut_in or "",
+                f"the start-pose return was skipped (cut in the {run.cut_in}; 0 of {m} return"
+                " windows sent)",
+            )
+            parts.append(
+                f"shutdown deadline: {what}; handed to the planner from the current commanded pose"
+            )
+        if run.supervisor_error:
+            parts.append(f"the motion supervisor failed ({run.supervisor_error})")
+        if run.lost:
+            parts.append(f"deploy feedback was lost ({run.lost})")
+        if run.commands_ok < _HANDBACK_COMMANDS or run.posture == "skipped" or run.pose_gave_up:
+            parts.append(f"planner commands sent: {run.commands_ok}/{_HANDBACK_COMMANDS}")
+        if run.send_failed:
+            parts.append("planner command send failed")
+        if run.handback_late:
+            parts.append("the handback deadline passed before all planner commands were sent")
+        if run.left_pose_mode:
+            if run.error != _LEFT_POSE_MODE:
+                parts.append(_LEFT_POSE_MODE)
+            parts.append(run.left_in or "the deploy switched to the planner")
+        if confirmed:
+            parts.append("control returned to SONIC's planner")
+        elif sent is None:
+            parts.append("no planner command was sent; return not confirmed")
+        else:
+            parts.append("planner return requested, not confirmed")
+        text = f"{run.name} {'; '.join(parts)} (max tick gap {run.max_gap_s * 1000:.0f} ms)"
+        clean = not (
+            run.error
+            or run.posture
+            or run.lost
+            or run.supervisor_error
+            or run.send_failed
+            or run.handback_late
+            or run.pose_mode_missed
+            or run.cut_short
+        )
+        if confirmed and clean:
+            self._approved = True
+        elif not clean:
+            self._why = "the last motion ended with an error"
+        else:
+            self._why = "the last motion's return to the planner was not confirmed"
+        return text
+
+    # ------------------------------------------------------------------ music
+
+    def _music_iface(self) -> str:
+        if self.config.music_iface != "auto":
+            return self.config.music_iface
+        try:
+            out = subprocess.run(
+                ["ip", "-o", "-4", "addr", "show"], capture_output=True, text=True, timeout=2.0
+            ).stdout
+        except (OSError, subprocess.SubprocessError):
+            return "eth0"
+        return next((ln.split()[1] for ln in out.splitlines() if " 192.168.123." in ln), "eth0")
+
+    def _start_music(self, run: _Run, cursor: float) -> None:
+        assert run.music is not None
+        helper, wav, iface = run.music
+        c = self.config
+        offset = cursor / RATE / c.speed - c.ramp_s / 2
+        cmd = [str(helper), iface, str(wav), f"{offset:.3f}", str(c.music_volume)]
+        out: IO[bytes] | None = None
+        try:
+            out = tempfile.TemporaryFile()
+            run.music_proc = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
+        except OSError as exc:
+            if out is not None:
+                out.close()
+            logger.warning("Music helper did not start; the motion plays on", error=str(exc))
+            return
+        run.music_out = out
+        logger.info("Music started", motion=run.name, offset_s=round(offset, 3))
+
+    def _warn_if_music_exited(self, run: _Run) -> None:
+        proc, out = run.music_proc, run.music_out
+        if proc is None or out is None or proc.poll() is None:
+            return
+        out.seek(0)
+        logger.warning(
+            "Music helper exited at start; the motion plays on",
+            code=proc.returncode,
+            output=out.read().decode(errors="replace")[-2000:],
+        )
+
+    def _stop_music(self, run: _Run) -> None:
+        proc, run.music_proc = run.music_proc, None
+        out, run.music_out = run.music_out, None
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(1.5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if out is not None:
+            out.close()

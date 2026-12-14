@@ -17,9 +17,15 @@ import json
 from pathlib import Path
 import struct
 
+import numpy as np
 import pytest
 
-from dimos.robot.unitree.g1.sonic_reference import encode_command, encode_token_reference
+from dimos.robot.unitree.g1.sonic_reference import (
+    encode_command,
+    encode_planner_idle,
+    encode_pose_window,
+    encode_token_reference,
+)
 
 
 @pytest.fixture
@@ -127,3 +133,111 @@ def test_reference_preserves_int64_boundaries(reference_args, index):
     reference_args["frame_index"] = index
     packet = encode_token_reference(**reference_args)
     assert struct.unpack_from("<q", packet, 1540) == (index,)
+
+
+# Tiny local copy of the kit's wire builders (zmq_planner_sender.py), so tests do not import the kit.
+_DT = {np.dtype(np.float32): "f32", np.dtype(np.int64): "i64"}
+_R_OPEN = [0.0, 0.724, 0.0, 0.4, 0.0, 0.4, 0.0]
+_L_OPEN = [-v for v in _R_OPEN]
+
+
+def _kit_header(fields, version=1):
+    h = json.dumps(
+        {"v": version, "endian": "le", "count": 1, "fields": fields}, separators=(",", ":")
+    ).encode("utf-8")
+    return h.ljust(1280, b"\x00")
+
+
+def _kit_command(start, stop, planner):
+    fields = [{"name": n, "dtype": "u8", "shape": [1]} for n in ("start", "stop", "planner")]
+    return b"command" + _kit_header(fields) + struct.pack("BBB", start, stop, planner)
+
+
+def _kit_planner_idle(left, right):
+    fields = [
+        {"name": "mode", "dtype": "i32", "shape": [1]},
+        {"name": "movement", "dtype": "f32", "shape": [3]},
+        {"name": "facing", "dtype": "f32", "shape": [3]},
+        {"name": "speed", "dtype": "f32", "shape": [1]},
+        {"name": "height", "dtype": "f32", "shape": [1]},
+    ]
+    payload = struct.pack("<i", 0) + struct.pack("<3f", 0, 0, 0) + struct.pack("<3f", 1, 0, 0)
+    payload += struct.pack("<ff", -1.0, -1.0)
+    for name, v in (("left_hand_joints", left), ("right_hand_joints", right)):
+        fields.append({"name": name, "dtype": "f32", "shape": [len(v)]})
+        payload += struct.pack(f"<{len(v)}f", *v)
+    return b"planner" + _kit_header(fields) + payload
+
+
+def _kit_pose(arrays):
+    fields = [{"name": k, "dtype": _DT[v.dtype], "shape": list(v.shape)} for k, v in arrays.items()]
+    body = b"".join(np.ascontiguousarray(v).tobytes() for v in arrays.values())
+    return b"pose" + _kit_header(fields, 1) + body
+
+
+def test_planner_idle_matches_kit_bytes():
+    assert encode_planner_idle(_L_OPEN, _R_OPEN) == _kit_planner_idle(_L_OPEN, _R_OPEN)
+
+
+def test_pose_window_matches_kit_bytes():
+    ramp = np.arange(61 * 29, dtype=np.float64).reshape(61, 29) / 100.0
+    quat = np.tile([1.0, 0.0, 0.0, 0.0], (61, 1))
+    frames = np.arange(7, 68)
+    expected = _kit_pose(
+        {
+            "joint_pos": ramp.astype(np.float32),
+            "joint_vel": (ramp * 2).astype(np.float32),
+            "body_quat": quat.astype(np.float32),
+            "frame_index": frames.astype(np.int64),
+            "left_hand_joints": np.array(_L_OPEN, np.float32),
+            "right_hand_joints": np.array(_R_OPEN, np.float32),
+        }
+    )
+    assert encode_pose_window(ramp, ramp * 2, quat, frames, _L_OPEN, _R_OPEN) == expected
+
+
+@pytest.mark.parametrize(
+    "start,stop,planner",
+    [(True, False, True), (True, False, False), (False, True, False), (False, False, True)],
+)
+def test_command_matches_kit_bytes(start, stop, planner):
+    assert encode_command(start=start, stop=stop, planner=planner) == _kit_command(
+        start, stop, planner
+    )
+
+
+def _pose_args():
+    n = 3
+    return {
+        "joint_pos": np.zeros((n, 29)),
+        "joint_vel": np.zeros((n, 29)),
+        "body_quat": np.tile([1.0, 0.0, 0.0, 0.0], (n, 1)),
+        "frame_index": np.arange(n),
+        "left_hand": _L_OPEN,
+        "right_hand": _R_OPEN,
+    }
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("joint_pos", np.zeros((3, 28))),
+        ("joint_vel", np.zeros((2, 29))),
+        ("body_quat", np.zeros((3, 3))),
+        ("frame_index", np.arange(2)),
+        ("frame_index", np.arange(3, dtype=float)),
+        ("left_hand", [0.0] * 6),
+        ("right_hand", [0.0] * 8),
+        ("joint_pos", np.full((3, 29), np.nan)),
+        ("joint_vel", np.full((3, 29), np.inf)),
+        ("joint_pos", np.full((3, 29), 1e300)),
+        ("body_quat", np.full((3, 4), np.nan)),
+        ("left_hand", [np.nan] * 7),
+        ("joint_pos", np.zeros((0, 29))),
+    ],
+)
+def test_pose_window_rejects_bad_input(key, value):
+    args = _pose_args()
+    args[key] = value
+    with pytest.raises(ValueError):
+        encode_pose_window(**args)
