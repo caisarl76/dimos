@@ -912,6 +912,7 @@ ignore = [
     "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
     "dimos/robot/unitree/g1/sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_arm_skill.py",
+    "dimos/robot/unitree/g1/test_sonic_motion_player.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.
