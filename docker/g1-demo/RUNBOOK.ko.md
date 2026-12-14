@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 03d0433ddb66e055c8c89edc12310d4a9f59a85d3b4086bad792e0c2930d021f
+source_hash: 0c49e4f02eb7e70590f63068546e6cf1d4b2188b01895673eba5f66dad18e76c
 lang: ko
 ---
 
@@ -220,7 +220,9 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 | `Engaged again (<why>): sent 5/5, confirmed ...` | engage가 planner 명령을 다시 보냈다 |
 | `Engaged: sent 5/5, not confirmed ...` | deploy가 1 s 안에 planner 제어를 알리지 않았다: 터미널 1을 확인하고 다시 engage한다 |
 
-로그의 `Motion result`: `<name> finished`, `stopped at X s`, `paused at X s, then stopped`, `failed: ...` 중 하나. 끝이 정상이 아니었으면 그 뒤에 설명이 붙는다. 그다음 `control returned to SONIC's planner`(planner 복귀 확인) 또는 `planner return requested, not confirmed`, 그리고 두 tick 사이의 최대 간격이 나온다. 다음 Play는 춤이 정상으로 끝났고 복귀도 확인되었을 때만 된다. 즉 `finished`, `stopped at`, `paused at ..., then stopped` 중 하나이고, 중간 설명이 없고, `control returned to SONIC's planner`로 끝날 때다. 그 밖의 경우(`failed: ...`, `start-pose return ...` 같은 설명, `deploy feedback was lost`, `shutdown deadline`, `not confirmed`)에는 다음 Play 전에 `engage`를 다시 실행한다. 같은 줄에 `control returned to SONIC's planner`가 있어도 마찬가지다.
+로그의 `Motion result`: 먼저 춤이 어떻게 끝났는지가 나온다(`<name> finished`, `stopped at X s`, `paused at X s, then stopped`, `stopped before the motion started`, `freeze at X s`, `paused at X s, then freeze`, `failed: ...`). 문제가 있었으면 그 뒤에 설명이 붙는다. 그다음 `control returned to SONIC's planner`(planner 복귀 확인) 또는 `planner return requested, not confirmed`, 그리고 두 tick 사이의 최대 간격이 나온다.
+
+실행 중 오류가 없고 planner 복귀가 확인되면 다음 Play가 가능하다. 오류가 기록되었거나(`failed: ...`, 또는 `start-pose return ...`, `deploy feedback was lost`, `shutdown deadline` 같은 설명) 복귀가 확인되지 않았으면, 다음 Play 전에 `engage`를 다시 실행한다. 같은 줄에 `control returned to SONIC's planner`가 있어도 마찬가지다.
 
 ### 알려진 한계
 

@@ -289,15 +289,16 @@ The page and `play` only say that the dance started. The result of each dance is
 | `Engaged again (<why>): sent 5/5, confirmed ...` | engage sent the planner commands again |
 | `Engaged: sent 5/5, not confirmed ...` | the deploy did not report planner control within 1 s: check terminal 1 |
 
-`Motion result` in the log: `<name> finished`, `stopped at X s`, `paused at X s, then stopped`, or
-`failed: ...`, then notes on the ending if it was not normal, then `control returned to SONIC's
-planner` (the planner return was confirmed) or `planner return requested, not confirmed`, and the
-largest gap between two ticks. The next Play works only when the dance ended normally AND the return
-was confirmed: `finished`, `stopped at` or `paused at ..., then stopped`, no notes in between, and
-`control returned to SONIC's planner`. After anything else (`failed: ...`, a note such as
-`start-pose return ...`, `deploy feedback was lost`, `shutdown deadline`, or `not confirmed`), run
-`engage` again before the next Play, even when the line also says `control returned to SONIC's
-planner`.
+`Motion result` in the log: how the dance ended (`<name> finished`, `stopped at X s`,
+`paused at X s, then stopped`, `stopped before the motion started`, `freeze at X s`,
+`paused at X s, then freeze`, or `failed: ...`), then notes if something went wrong, then
+`control returned to SONIC's planner` (the planner return was confirmed) or
+`planner return requested, not confirmed`, and the largest gap between two ticks.
+
+The next Play works when the run recorded no error and the planner return was confirmed. If an
+error was recorded (`failed: ...`, or a note such as `start-pose return ...`,
+`deploy feedback was lost`, `shutdown deadline`) or the return was not confirmed, run `engage` again
+before the next Play, even when the line also says `control returned to SONIC's planner`.
 
 ### Known limits
 
