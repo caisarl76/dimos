@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: b309abd55dab41c708ba4296195b314d03cd3d4c8768a0ad3961af109c54f6d0
+source_hash: 03d0433ddb66e055c8c89edc12310d4a9f59a85d3b4086bad792e0c2930d021f
 lang: ko
 ---
 
@@ -174,7 +174,7 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 
 권장: 키 콘솔 `pc2-dance.sh keys`(MCP가 다른 포트면 `--port N`). 키 하나만 누르고 Enter는 필요 없다. 데모의 정지 키는 `p`와 `i`다. 콘솔은 먼저 터미널을 키 모드로 바꾸고, 살아 있는 키를 출력한다(`READY: keys are live: p i q`). 시작 중에 누른 키는 보관했다가 한 번 보낸다.
 
-속도. 워크스테이션에서 가짜 deploy로 잰 값(`p` 5회): 키를 누른 뒤 모듈이 요청을 적용하기까지 13~58 ms. 아래의 일회성 명령은 먼저 Python CLI를 띄우므로 약 0.8 s가 더 든다. 이 값은 몸이 멈추는 시간이 아니다. 몸은 두 발이 나란한 지점이 가까우면 약 0.3 s 뒤에 서고, catch_long의 최악 지점에서는 약 2.1 s 뒤에 선다(`p`, `i` 모두). 224 실물(2026-12-14, 6회 재생): `i`부터 `control returned to SONIC's planner`까지 3.4 s, 두 tick 사이의 최대 간격은 21~24 ms.
+속도. 워크스테이션에서 가짜 deploy로 잰 값(`p` 5회): 키를 누른 뒤 모듈이 요청을 적용하기까지 13~58 ms. 아래의 일회성 명령은 먼저 Python CLI를 띄우므로 약 0.8 s가 더 든다. 이 값은 몸이 멈추는 시간이 아니다. 가짜 deploy에서, 재생기가 보내는 자세가 정지 자세에 닿기까지 요청 뒤 약 0.3 s 걸렸다(두 발이 나란한 지점이 가까울 때). catch_long의 최악 지점에서는 약 2.1 s 걸렸다(`p`, `i` 모두). 몸 자체의 정지 시간은 재지 않았다. 224 실물(2026-12-14, 6회 재생): `i` 키부터 로그의 `control returned to SONIC's planner`까지 3.4 s 걸렸다(감속, 시작 자세 복귀, 유지, planner 확인 포함). 두 tick 사이의 최대 간격은 21~24 ms였다.
 
 | 키 | 도구 | 로봇의 동작 |
 |---|---|---|
@@ -206,10 +206,12 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 | `SONIC control is not engaged ...` | 먼저 `engage`를 실행한다 |
 | `... the operator must engage again. Nothing started.` | 직전 춤이 깨끗하게 확인되며 끝나지 않았거나 deploy가 재시작되었다: `engage`를 실행한다 |
 | `No fresh feedback from the SONIC deploy (...)` | (Play) 기본 deploy가 돌지 않거나 feedback을 보내지 않는다. `engage`는 feedback이 필요 없다: deploy는 첫 start 명령 전까지 아무것도 보내지 않는다 |
-| `No music file ...` | `music` 체크를 끈다(또는 `play <name> --no-music`) |
+| `No music file ...` | 이 동작에는 음악 파일이 없다. 페이지에서는 버튼에 `(no music)`이 붙고 음악 없이 재생된다. 터미널에서는 `play <name> --no-music`을 쓴다 |
 | `A motion is paused; use stop_motion first.` | 먼저 `return`을 실행한다 |
 | `play_motion is already running (<name>)` | 한 번에 춤 하나만 |
-| `pausing at X s; ...` / `already paused at X s; ...` | 일시정지 접수. X는 멈춰 있을 동작 시각 |
+| `pause requested; slowing to a level-feet stop near X s. ...` | 일시정지 접수, 아직 감속 중. X는 멈춰 있을 동작 시각 |
+| `paused at X s; holding this pose until stop_motion` | 멈췄다: 동작 시각 X의 자세를 유지한다 |
+| `the motion reached its end; returning to the start pose (not paused)` | 동작 끝이 먼저 왔다: 춤을 다 춘 때처럼 시작 자세로 돌아간다 |
 | `Not playing yet (the robot holds the start pose); nothing paused.` | 대신 `return`을 쓴다 |
 | `stopping at X s; ...` / `returning from the pause at X s; ...` | 복귀 접수 |
 | `already ending; ...` | 이미 복귀 중이다 |
@@ -218,7 +220,7 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 | `Engaged again (<why>): sent 5/5, confirmed ...` | engage가 planner 명령을 다시 보냈다 |
 | `Engaged: sent 5/5, not confirmed ...` | deploy가 1 s 안에 planner 제어를 알리지 않았다: 터미널 1을 확인하고 다시 engage한다 |
 
-로그의 `Motion result`: `<name> finished`, `stopped at X s`, `paused at X s, then stopped`, `failed: ...` 중 하나. 그 뒤에 `control returned to SONIC's planner`(깨끗함: 다음 Play 가능) 또는 `planner return requested, not confirmed`(다음 Play 전에 `engage`를 다시 실행), 그리고 두 tick 사이의 최대 간격이 나온다.
+로그의 `Motion result`: `<name> finished`, `stopped at X s`, `paused at X s, then stopped`, `failed: ...` 중 하나. 끝이 정상이 아니었으면 그 뒤에 설명이 붙는다. 그다음 `control returned to SONIC's planner`(planner 복귀 확인) 또는 `planner return requested, not confirmed`, 그리고 두 tick 사이의 최대 간격이 나온다. 다음 Play는 춤이 정상으로 끝났고 복귀도 확인되었을 때만 된다. 즉 `finished`, `stopped at`, `paused at ..., then stopped` 중 하나이고, 중간 설명이 없고, `control returned to SONIC's planner`로 끝날 때다. 그 밖의 경우(`failed: ...`, `start-pose return ...` 같은 설명, `deploy feedback was lost`, `shutdown deadline`, `not confirmed`)에는 다음 Play 전에 `engage`를 다시 실행한다. 같은 줄에 `control returned to SONIC's planner`가 있어도 마찬가지다.
 
 ### 알려진 한계
 

@@ -227,10 +227,12 @@ while it starts is kept and sent once.
 
 Speed, measured on a workstation against the fake deploy (5 presses of `p`): 13-58 ms from the key
 press to the request applied by the module. The commands below first start a Python CLI, about
-0.8 s. This is NOT the time for the body to stop: the body comes to rest about 0.3 s later when
-level feet are near, and up to about 2.1 s later at the worst point of catch_long, for `p` and `i`.
-On 224 (2026-12-14, 6 plays): from `i` to `control returned to SONIC's planner` took 3.4 s, and the
-largest gap between two ticks was 21 to 24 ms.
+0.8 s. This is NOT the time for the body to stop. Against the fake deploy, the pose the player sends
+reached its stop pose about 0.3 s after the request when level feet were near, and up to about
+2.1 s after it at the worst point of catch_long, for `p` and `i`. The body itself was not timed.
+On 224 (2026-12-14, 6 plays): from the `i` key to the log's `control returned to SONIC's planner`
+took 3.4 s (slowdown, return to the start pose, hold, planner confirmed), and the largest gap
+between two ticks was 21 to 24 ms.
 
 | Key | Tool | What the robot does |
 |---|---|---|
@@ -273,10 +275,12 @@ The page and `play` only say that the dance started. The result of each dance is
 | `SONIC control is not engaged ...` | run `engage` first |
 | `... the operator must engage again. Nothing started.` | the last dance did not end clean and confirmed, or the deploy restarted: run `engage` |
 | `No fresh feedback from the SONIC deploy (...)` | (Play) the stock deploy is not running or not publishing. `engage` does not need feedback: the deploy is silent until its first start command |
-| `No music file ...` | untick `music` (or `play <name> --no-music`) |
+| `No music file ...` | the motion has no music file. On the page its button shows `(no music)` and plays without music; in the terminal use `play <name> --no-music` |
 | `A motion is paused; use stop_motion first.` | run `return` first |
 | `play_motion is already running (<name>)` | one dance at a time |
-| `pausing at X s; ...` / `already paused at X s; ...` | pause taken; X is the motion time where it holds |
+| `pause requested; slowing to a level-feet stop near X s. ...` | pause taken, still slowing down; X is the motion time where it will hold |
+| `paused at X s; holding this pose until stop_motion` | stopped: the robot holds the pose at motion time X |
+| `the motion reached its end; returning to the start pose (not paused)` | the end came first: the robot returns as after a full dance |
 | `Not playing yet (the robot holds the start pose); nothing paused.` | use `return` instead |
 | `stopping at X s; ...` / `returning from the pause at X s; ...` | return taken |
 | `already ending; ...` | a return is already in progress |
@@ -286,9 +290,14 @@ The page and `play` only say that the dance started. The result of each dance is
 | `Engaged: sent 5/5, not confirmed ...` | the deploy did not report planner control within 1 s: check terminal 1 |
 
 `Motion result` in the log: `<name> finished`, `stopped at X s`, `paused at X s, then stopped`, or
-`failed: ...`, then `control returned to SONIC's planner` (clean: the next Play works) or
-`planner return requested, not confirmed` (run `engage` again before the next Play), and the
-largest gap between two ticks.
+`failed: ...`, then notes on the ending if it was not normal, then `control returned to SONIC's
+planner` (the planner return was confirmed) or `planner return requested, not confirmed`, and the
+largest gap between two ticks. The next Play works only when the dance ended normally AND the return
+was confirmed: `finished`, `stopped at` or `paused at ..., then stopped`, no notes in between, and
+`control returned to SONIC's planner`. After anything else (`failed: ...`, a note such as
+`start-pose return ...`, `deploy feedback was lost`, `shutdown deadline`, or `not confirmed`), run
+`engage` again before the next Play, even when the line also says `control returned to SONIC's
+planner`.
 
 ### Known limits
 
