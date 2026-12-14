@@ -313,6 +313,8 @@ class SonicMotionPlayer(Module):
         self._lifecycle = threading.Lock()
         self._run: _Run | None = None
         self._engaged = False
+        # The operator's music volume for the next play (the page sets it); None = the config's.
+        self._volume_set: int | None = None
         # stop() has begun: set first, with no lock, so it reaches the transmit thread whatever
         # holds _lifecycle or _lock. _shutdown_t is when (a running motion's ending budget).
         self._shutdown = threading.Event()
@@ -590,6 +592,32 @@ class SonicMotionPlayer(Module):
         """The motion names play_motion accepts: the stems of kit_dir/motion/*.npz, sorted."""
         motion_dir = Path(self.config.kit_dir).expanduser() / "motion"
         return sorted(p.stem for p in motion_dir.glob("*.npz"))
+
+    @rpc
+    def list_music(self) -> list[str]:
+        """The motions that have a music file (kit_dir/music/<name>_x<speed>.wav), sorted."""
+        c = self.config
+        music_dir = Path(c.kit_dir).expanduser() / "music"
+        return [n for n in self.list_motions() if (music_dir / f"{n}_x{c.speed:g}.wav").is_file()]
+
+    @rpc
+    def get_music_volume(self) -> int:
+        """The speaker volume (0..100) the next play with music uses."""
+        return self.config.music_volume if self._volume_set is None else self._volume_set
+
+    @rpc
+    def set_music_volume(self, volume: int) -> str:
+        """Operator setting (not a skill): the speaker volume, 0..100, for the next play with music.
+
+        The music helper sets the robot's speaker volume when a play starts, so a change made
+        during a dance is heard from the next play.
+        """
+        if isinstance(volume, bool) or not isinstance(volume, int) or not 0 <= volume <= 100:
+            return f"Bad volume {volume!r}: a whole number from 0 to 100. Kept {self.get_music_volume()}."
+        self._volume_set = volume
+        logger.info("Music volume set", volume=volume)
+        when = "the next play" if self._run is None else "the next play (not the one running)"
+        return f"Music volume {volume}: used from {when}."
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def play_motion(self, name: str, music: bool = True) -> str:
@@ -1375,7 +1403,7 @@ class SonicMotionPlayer(Module):
         helper, wav, iface = run.music
         c = self.config
         offset = cursor / RATE / c.speed - c.ramp_s / 2
-        cmd = [str(helper), iface, str(wav), f"{offset:.3f}", str(c.music_volume)]
+        cmd = [str(helper), iface, str(wav), f"{offset:.3f}", str(self.get_music_volume())]
         out: IO[bytes] | None = None
         try:
             out = tempfile.TemporaryFile()

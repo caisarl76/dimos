@@ -419,6 +419,22 @@ def test_play_unknown_or_unsafe_name_lists_available(player, mocker):
     assert start_tool.call_count == 0 and player._run is None
 
 
+def test_list_music_is_the_motions_with_a_music_file(player, kit):
+    assert player.list_music() == sorted(
+        n for n in player.list_motions() if (kit / "music" / f"{n}_x1.wav").is_file()
+    )
+    assert "wave" in player.list_music() and "flat" not in player.list_music()
+
+
+def test_music_volume_is_set_for_the_next_play(player):
+    assert player.get_music_volume() == player.config.music_volume
+    assert player.set_music_volume(80) == "Music volume 80: used from the next play."
+    assert player.get_music_volume() == 80
+    for bad in (101, -1, True, "50", 7.5):
+        assert player.set_music_volume(bad).startswith("Bad volume"), bad
+    assert player.get_music_volume() == 80
+
+
 def test_list_motions_is_the_sorted_npz_stems(player, kit):
     (kit / "motion" / "notes.txt").write_text("not a motion")
     assert player.list_motions() == ["flat", "lean", "wave"]
@@ -883,6 +899,17 @@ def test_stop_timeout_result_says_no_planner_command_was_sent(
 
 
 # ---------------------------------------------------------------- music
+
+
+def test_the_music_helper_gets_the_volume_that_was_set(player, kit):
+    player.set_music_volume(85)
+    player.play_motion("wave", music=True)
+    _wait_phase(player, "play")
+    wait_until(lambda: (kit / "music.log").exists())
+    assert (kit / "music.log").read_text().split()[4] == "85"
+    assert "not the one running" in player.set_music_volume(40)
+    player.stop_motion()
+    _result(player)
 
 
 def test_music_starts_at_play_and_stops_on_stop(player, kit):

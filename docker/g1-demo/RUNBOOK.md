@@ -201,6 +201,7 @@ Options for `run` (after the blueprint name; defaults in brackets):
 | `--sonicmotionplayer.kit-dir=DIR` | dance kit: `motion/*.npz`, `music/`, `music_helper/` [`~/dance/kit`] |
 | `--sonicmotionplayer.reference-port=N` | PUB the deploy reads commands and poses from, `tcp://*:N` [5556] |
 | `--sonicmotionplayer.feedback-endpoint=URL` | the deploy's g1_debug feedback [`tcp://localhost:5557`] |
+| `--sonicmotionplayer.music-volume=N` | speaker volume at start, 0 to 100 [30]; the page's volume slider changes it for the next play |
 | `--sonicdancepage.port=N` | the page [7790] |
 | `--mcpserver.port=N` | MCP, used by the page and the commands below [9990] |
 

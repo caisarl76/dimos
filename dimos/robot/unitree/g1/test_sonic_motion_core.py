@@ -31,6 +31,7 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     Tick,
     load_motion,
 )
+from dimos.robot.unitree.g1.tool_make_wave_x3 import build as build_wave_x3
 
 DATA = Path(__file__).parent / "test_data" / "motion_player"
 
@@ -867,3 +868,12 @@ def test_freeze_in_hold_and_twice() -> None:
 def test_session_rejects_bad_freeze_return(value: float) -> None:
     with pytest.raises(ValueError):
         _session(freeze_return_s=value)
+
+
+def test_wave_x3_fixture_matches_its_generator_and_never_waits_to_stop():
+    stored = np.load(DATA / "wave_x3.npz")
+    assert np.array_equal(stored["q"], build_wave_x3().astype(np.float32))
+    motion = load_motion(DATA / "wave_x3.npz")
+    assert motion.level.all() and motion.max_stop_wait_s(1.0, 0.3) == 0.0
+    assert np.allclose(motion.joints[0], motion.joints[-1])
+    assert np.allclose(motion.joints[0], load_motion(DATA / "bad_hit.npz").joints[0], atol=1e-6)

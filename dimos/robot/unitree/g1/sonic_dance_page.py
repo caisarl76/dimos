@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""One web page with a Play button per motion of SonicMotionPlayer, and nothing else.
+"""One web page with a Play button per motion of SonicMotionPlayer and a music volume slider.
 
-GET / is the page, GET /motions the names (the player's list_motions RPC), POST /play calls the
-play_motion skill through the blueprint's McpServer, server-side (no CORS). On purpose there is
+GET / is the page, GET /motions the names and which of them have music, POST /play calls the
+play_motion skill through the blueprint's McpServer, server-side (no CORS). GET and POST /volume
+read and set the player's music volume for the next play. On purpose there is
 no engage, disengage, pause or stop here: a person at the robot's terminal does those. Anyone who
 can reach host:port can press Play.
 """
@@ -42,6 +43,9 @@ _PLAY_TIMEOUT_S = 10  # play_motion answers at once (it waits at most about 2.5 
 
 class MotionListSpec(Spec, Protocol):
     def list_motions(self) -> list[str]: ...
+    def list_music(self) -> list[str]: ...
+    def get_music_volume(self) -> int: ...
+    def set_music_volume(self, volume: int) -> str: ...
 
 
 class McpUrlSpec(Spec, Protocol):
@@ -60,24 +64,40 @@ PAGE = """<!DOCTYPE html>
 #status{margin-top:1em;white-space:pre-wrap}</style></head>
 <body><h1>G1 dance</h1>
 <label><input type="checkbox" id="music" checked> music</label>
+<div><label>volume <input type="range" id="vol" min="0" max="100" step="5"></label>
+<span id="volnum"></span> <small>(used from the next play)</small></div>
 <div id="motions">loading...</div>
 <div id="status"></div>
 <script>
 const status = document.getElementById("status");
+let withMusic = [];
 async function play(name) {
   status.textContent = "sending " + name + "...";
+  // A motion with no music file plays without music, whatever the checkbox says.
+  const music = document.getElementById("music").checked && withMusic.includes(name);
   try {
     const r = await fetch("play", {method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({name, music: document.getElementById("music").checked})});
+      body: JSON.stringify({name, music})});
     status.textContent = (await r.json()).reply;
   } catch (e) { status.textContent = "error: " + e; }
 }
+const vol = document.getElementById("vol"), volnum = document.getElementById("volnum");
+fetch("volume").then(r => r.json()).then(j => { vol.value = j.volume; volnum.textContent = j.volume; });
+vol.oninput = () => { volnum.textContent = vol.value; };
+vol.onchange = async () => {
+  try {
+    const r = await fetch("volume", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({volume: Number(vol.value)})});
+    status.textContent = (await r.json()).reply;
+  } catch (e) { status.textContent = "error: " + e; }
+};
 fetch("motions").then(r => r.json()).then(j => {
   const box = document.getElementById("motions");
   box.textContent = j.error || "";
+  withMusic = j.music || [];
   for (const name of j.motions || []) {
     const b = document.createElement("button");
-    b.textContent = "Play " + name;
+    b.textContent = "Play " + name + (withMusic.includes(name) ? "" : " (no music)");
     b.onclick = () => play(name);
     box.appendChild(b);
   }
@@ -105,13 +125,26 @@ class SonicDancePage(Module):
                     self._send(200, PAGE.encode(), "text/html; charset=utf-8")
                 elif self.path == "/motions":
                     try:
-                        self._json({"motions": page._player.list_motions()})
+                        self._json(
+                            {
+                                "motions": page._player.list_motions(),
+                                "music": page._player.list_music(),
+                            }
+                        )
                     except Exception as exc:
                         self._json({"error": f"cannot list motions: {exc}"})
+                elif self.path == "/volume":
+                    try:
+                        self._json({"volume": page._player.get_music_volume()})
+                    except Exception as exc:
+                        self._json({"error": f"cannot read the volume: {exc}"})
                 else:
                     self._send(404, b"not found", "text/plain")
 
             def do_POST(self) -> None:
+                if self.path == "/volume":
+                    self._volume()
+                    return
                 if self.path != "/play":
                     self._send(404, b"not found", "text/plain")
                     return
@@ -132,6 +165,22 @@ class SonicDancePage(Module):
                 except Exception as exc:
                     reply = f"Error: {exc}"
                 logger.info("Dance page: reply", motion=name, reply=reply)
+                self._json({"reply": reply})
+
+            def _volume(self) -> None:
+                try:
+                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
+                    volume = body["volume"]
+                    if isinstance(volume, bool) or not isinstance(volume, int):
+                        raise ValueError("volume must be a whole number")
+                except (ValueError, KeyError, TypeError) as exc:
+                    self._json({"reply": f"Bad request: {exc}"}, 400)
+                    return
+                logger.info("Dance page: volume", volume=volume, client=self.client_address[0])
+                try:
+                    reply = page._player.set_music_volume(volume)
+                except Exception as exc:
+                    reply = f"Error: {exc}"
                 self._json({"reply": reply})
 
             def _json(self, obj: dict[str, Any], code: int = 200) -> None:
