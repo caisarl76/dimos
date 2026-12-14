@@ -29,6 +29,7 @@ tests prove acceptance/rejection, not goal reaching.
 
 from __future__ import annotations
 
+import base64
 from collections import deque
 from dataclasses import asdict
 import hashlib
@@ -45,19 +46,33 @@ import threading
 import time
 from typing import Any
 
+import cv2
 from demo_navigation_blockers import blocker_cases
 from demo_navigation_sim import PhysicsProof, native_command, native_env, yaw
 import numpy as np
 import psutil
 import zmq
 
+from dimos.agents.mcp.constants import mcp_url
+from dimos.agents.mcp.mcp_server import DEFAULT_MCP_PORT, McpServer
 from dimos.core.coordination.blueprint_config.parser import BlueprintConfigParser
 from dimos.core.coordination.module_coordinator import ModuleCoordinator
+from dimos.core.rpc_client import RPCClient
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2 import (
     unitree_g1_sonic_navigation_pc2,
+)
+from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic import (
+    unitree_g1_sonic_navigation_pc2_agentic,
+)
+from dimos.robot.unitree.g1.blueprints.navigation.unitree_g1_sonic_navigation_pc2_agentic_camera import (
+    unitree_g1_sonic_navigation_pc2_agentic_camera,
+)
+from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools.walk_agent import (
+    SAMPLE_PERIOD_S,
+    Agent as NativeSampler,
 )
 from dimos.robot.unitree.g1.sonic_execution_module import SonicExecutionModule
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
@@ -358,8 +373,48 @@ def observe_peer(
                 log.write(json.dumps({"monotonic": time.monotonic(), "error": repr(exc)}) + "\n")
 
 
-def build_pc2(output: Path) -> ModuleCoordinator:
-    blueprint = unitree_g1_sonic_navigation_pc2.solidify()
+MCP_HOST = "127.0.0.1"  # the graph validator refuses all interfaces
+# Per call. The default is 120 s: one call into a frozen or killed owner held the sampler that long.
+SAMPLER_RPC_TIMEOUTS = {"get_feedback": 0.5, "get_navigation_status": 0.5}
+
+
+def sampler_client(execution: RPCClient, **backend: Any) -> RPCClient:
+    """The native sampler's own client on execution's router, with SAMPLER_RPC_TIMEOUTS.
+
+    execution keeps its timeouts, so harness commands and verdicts do not change.
+    """
+    rpc = type(execution.rpc)(
+        rpc_timeouts=SAMPLER_RPC_TIMEOUTS, **execution.rpc.config.model_dump(), **backend
+    )
+    rpc.start()
+    return RPCClient.remote(SonicExecutionModule, execution.remote_name, rpc=rpc)
+
+
+def serve_camera_frames(endpoint: str = "tcp://127.0.0.1:5555", hz: float = 10.0) -> None:
+    """Stand-in for pc2's g1_head_camera_server.py: one gray 640x480 JPEG, resent at 10 Hz.
+
+    It checks the topic path (pc2 router -> monitor), not the image: MuJoCo renders nothing here.
+    """
+    _, jpeg = cv2.imencode(".jpg", np.full((480, 640, 3), 128, np.uint8))
+    image = base64.b64encode(jpeg.tobytes()).decode("ascii")
+    socket_ = zmq.Context.instance().socket(zmq.PUB)
+    socket_.bind(endpoint)
+    while True:
+        stamp = time.time()
+        socket_.send_string(
+            json.dumps({"timestamps": {"egocentric": stamp}, "images": {"egocentric": image}})
+        )
+        time.sleep(1.0 / hz)
+
+
+def build_pc2(output: Path, agentic: bool = False, camera: bool = False) -> ModuleCoordinator:
+    blueprint = (
+        unitree_g1_sonic_navigation_pc2_agentic_camera
+        if camera
+        else unitree_g1_sonic_navigation_pc2_agentic
+        if agentic
+        else unitree_g1_sonic_navigation_pc2
+    ).solidify()
     parsed = BlueprintConfigParser(blueprint).parse(
         environ={},
         overrides={
@@ -392,6 +447,7 @@ def build_pc2(output: Path) -> ModuleCoordinator:
                 "zenoh_gossip": True,
                 "serve_coordinator_rpc": False,
             },
+            **({McpServer.name: {"host": MCP_HOST}} if agentic else {}),
         },
     )
     return ModuleCoordinator.build(blueprint, parsed)
@@ -485,6 +541,9 @@ def run_two_host(args: Any) -> None:
         "interfaces": socket.if_nameindex(),
         "gpu": args.gpu,
         "ports": PORTS,
+        "pid": os.getpid(),
+        **({"mcp_url": mcp_url(MCP_HOST, DEFAULT_MCP_PORT)} if args.agentic else {}),
+        **({"camera": True} if args.camera else {}),
         "peer_clock_offsets_s": PEER_CLOCK_OFFSETS,
         "binary_sha256": sha(binary),
         "peer_native_sha256": {name: sha(path) for name, path in natives.items()},
@@ -547,6 +606,7 @@ def run_two_host(args: Any) -> None:
     peer: PeerHost | None = None
     pc2: ModuleCoordinator | None = None
     execution: Any = None
+    sampler: RPCClient | None = None  # the native sampler's own client; None while pc2 is away
     inputs_seen: list[dict[str, Any]] = []
     unsubscribe: list[Any] = []
     stopped: list[int] = []
@@ -573,6 +633,27 @@ def run_two_host(args: Any) -> None:
 
     def feedback() -> Any:
         return execution.get_feedback()
+
+    sampling = threading.Event()
+
+    def sample_native() -> None:
+        # The same 25 Hz rows walk_agent.py writes on pc2, for the monitor's --native-log.
+        # Error rows (no pc2, or a call past SAMPLER_RPC_TIMEOUTS) are skipped by the monitor.
+        with (args.output / "native-sampler.jsonl").open("a", buffering=1) as log:
+            while not sampling.wait(SAMPLE_PERIOD_S):
+                client = sampler
+                try:
+                    if client is None:
+                        raise RuntimeError("no pc2 graph attached")
+                    row = NativeSampler(client).sample()
+                except Exception as error:
+                    row = {
+                        "monotonic": time.monotonic(),
+                        "error": f"{type(error).__name__}: {error}",
+                    }
+                log.write(json.dumps(row) + "\n")
+
+    threading.Thread(target=sample_native, daemon=True).start()
 
     last_telemetry = [0.0]
 
@@ -732,15 +813,23 @@ def run_two_host(args: Any) -> None:
         inputs_log.write(json.dumps(row) + "\n")
 
     def attach_pc2() -> None:
-        nonlocal pc2, execution
-        pc2 = build_pc2(args.output)
+        nonlocal pc2, execution, sampler
+        pc2 = build_pc2(args.output, args.agentic, args.camera)
         execution = pc2.get_instance(SonicExecutionModule)
+        sampler = sampler_client(execution)
         unsubscribe.append(
             pc2.transports[("navigation_input", NavigationInput)].subscribe(record_input)
         )
 
+    def drop_sampler() -> None:
+        nonlocal sampler
+        client, sampler = sampler, None
+        if client is not None:
+            client.rpc.stop()
+
     def detach_pc2() -> None:
         nonlocal pc2, execution
+        drop_sampler()
         for undo in unsubscribe:
             undo()
         unsubscribe.clear()
@@ -888,6 +977,8 @@ def run_two_host(args: Any) -> None:
             # Start both hosts while the support band still holds the robot: process
             # startup on this shared workstation stalls physics steps (observed 130-270 ms).
             routers.append(open_router(PORTS["router_pc2"]))
+            if args.camera:
+                threading.Thread(target=serve_camera_frames, daemon=True).start()
             attach_pc2()
             assert pc2 is not None
             case(
@@ -1449,11 +1540,13 @@ def run_two_host(args: Any) -> None:
             tele(0.2, 0.0)
             pump(0.5)
             owner = worker_pid(pc2, "SonicExecutionModule")
-            stalled, execution = execution, None  # no RPCs into the frozen owner
+            # No RPCs into the frozen or killed owner, from the harness or the sampler,
+            # until attach_pc2 builds the new one. detach_pc2 cleans up through pc2.
+            execution = None
+            drop_sampler()
             stop_pid(owner)
             proof.settled_start = None
             pump(0.6)  # the native watchdog must act with no publisher at all
-            execution = stalled
             os.kill(owner, signal.SIGKILL)
             stopped.remove(owner)
             detach_pc2()
@@ -1764,6 +1857,7 @@ def run_two_host(args: Any) -> None:
             proxy.close()
         for router in routers:
             router.close()
+        sampling.set()
         (args.output / "sim-stop").touch()
         for process in reversed(processes):
             if process.poll() is None:
