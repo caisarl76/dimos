@@ -52,3 +52,4 @@ docs/artifacts/g1_multi_upstream_20261210/s4/**/raw/** filter=lfs diff=lfs merge
 docs/artifacts/g1_multi_upstream_20261210/s4/**/ss.jsonl filter=lfs diff=lfs merge=lfs -text
 docs/artifacts/g1_multi_upstream_20261210/s4/**/load.jsonl filter=lfs diff=lfs merge=lfs -text
 docs/artifacts/g1_multi_upstream_20261210/s4/**/root-a.log filter=lfs diff=lfs merge=lfs -text
+dimos/robot/unitree/g1/test_data/motion_player/*.npz filter=lfs diff=lfs merge=lfs -text

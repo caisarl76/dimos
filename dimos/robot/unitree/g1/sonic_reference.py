@@ -27,6 +27,9 @@ from numbers import Real
 import struct
 from typing import Any
 
+import numpy as np
+from numpy.typing import NDArray
+
 HEADER_SIZE = 1280
 
 
@@ -104,3 +107,64 @@ def encode_token_reference(
         {"name": "right_hand_joints", "dtype": "f32", "shape": [1, 7]},
     ]
     return _message(b"pose", 4, fields, payload)
+
+
+def encode_planner_idle(left_hand: Sequence[float], right_hand: Sequence[float]) -> bytes:
+    """Encode a planner message that stands still (mode 0, speed and height unset)."""
+    fields = [
+        {"name": "mode", "dtype": "i32", "shape": [1]},
+        {"name": "movement", "dtype": "f32", "shape": [3]},
+        {"name": "facing", "dtype": "f32", "shape": [3]},
+        {"name": "speed", "dtype": "f32", "shape": [1]},
+        {"name": "height", "dtype": "f32", "shape": [1]},
+        {"name": "left_hand_joints", "dtype": "f32", "shape": [7]},
+        {"name": "right_hand_joints", "dtype": "f32", "shape": [7]},
+    ]
+    payload = (
+        struct.pack("<i3f3f2f", 0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, -1.0)
+        + _float32_vector(left_hand, 7, "left_hand")
+        + _float32_vector(right_hand, 7, "right_hand")
+    )
+    return _message(b"planner", 1, fields, payload)
+
+
+def encode_pose_window(
+    joint_pos: NDArray[Any],
+    joint_vel: NDArray[Any],
+    body_quat: NDArray[Any],
+    frame_index: NDArray[Any],
+    left_hand: Sequence[float],
+    right_hand: Sequence[float],
+) -> bytes:
+    """Encode one v1 pose window; inputs are already in IsaacLab joint order."""
+    frames = np.asarray(frame_index)
+    if not np.issubdtype(frames.dtype, np.integer):
+        raise ValueError("frame_index must have an integer dtype")
+    arrays: dict[str, NDArray[Any]] = {
+        "joint_pos": np.asarray(joint_pos, np.float32),
+        "joint_vel": np.asarray(joint_vel, np.float32),
+        "body_quat": np.asarray(body_quat, np.float32),
+        "frame_index": frames.astype(np.int64),
+        "left_hand_joints": np.asarray(left_hand, np.float32),
+        "right_hand_joints": np.asarray(right_hand, np.float32),
+    }
+    n = len(arrays["joint_pos"])
+    shapes = {
+        "joint_pos": (n, 29),
+        "joint_vel": (n, 29),
+        "body_quat": (n, 4),
+        "frame_index": (n,),
+        "left_hand_joints": (7,),
+        "right_hand_joints": (7,),
+    }
+    for name, shape in shapes.items():
+        if n < 1 or arrays[name].shape != shape:
+            raise ValueError(f"{name} must have shape {shape} with N >= 1")
+        if arrays[name].dtype == np.float32 and not np.isfinite(arrays[name]).all():
+            raise ValueError(f"{name} must be finite float32")
+    dtypes = {np.dtype(np.float32): "f32", np.dtype(np.int64): "i64"}
+    fields = [
+        {"name": k, "dtype": dtypes[v.dtype], "shape": list(v.shape)} for k, v in arrays.items()
+    ]
+    payload = b"".join(np.ascontiguousarray(v).tobytes() for v in arrays.values())
+    return _message(b"pose", 1, fields, payload)

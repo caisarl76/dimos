@@ -151,3 +151,160 @@ tunnel holds: `docker compose -f compose.demo.yaml stop tunnel dimos`, then the 
   is the workstation on Wi-Fi?), then either put the workstation on the wired robot network or
   move the tick source onto pc2 so the link carries commands only.
 - 222: unstable from the visual gap between the demo room and the training data. Out of scope here.
+
+## 9. Dance on PC2
+
+Recorded whole-body dances (`unitree-g1-sonic-dance`) through the stock SONIC deploy, all on the
+robot's PC2 (224: `ssh pc2_1`). A person presses Play on a web page; the person at the PC2 terminal
+engages SONIC control and stops the dance. No LLM agent. Commands are `docker/g1-demo/pc2-dance.sh`
+in `~/dimos-dance` (copied there by `pc2-dance.sh deploy [ssh-host]` from the workstation;
+`PC2_DANCE_DIR` changes the directory under the PC2 user's home).
+
+On 224 the copy is `~/jihun/dimos-dance` and the dance kit is `~/jihun/dance-kit`
+(deploy: `PC2_DANCE_DIR=jihun/dimos-dance docker/g1-demo/pc2-dance.sh deploy pc2_1`). The kit holds
+`motion/{bad_hit,catch_long,wave_x3}.npz`; `music` and `music_helper` are links to `~/dance/kit`.
+`~/dance/kit` and the event deploy are not changed. `wave_x3` (3 waves, `tool_make_wave_x3.py`) is
+the gentle test motion and has no music.
+
+Rule: only a person starts or stops SONIC control (`engage`, `disengage`, at the PC2 terminal). The
+page has no engage, disengage, pause or stop control.
+
+Who can reach what: the page (port 7790) listens on every PC2 interface, so anyone on the network
+who can reach it can press Play. MCP (port 9990: play, pause, return, stop) listens on PC2's
+loopback only, so only a shell on PC2 can use it; the page forwards Play to it on PC2 itself.
+Engage and disengage are not MCP tools: the operator runs them on PC2, over the DimOS RPC bus.
+
+`pc2-dance.sh deploy --local DIR` does only the copy step into a local directory, to check what a
+deploy would send (tracked files plus untracked files that git does not ignore).
+
+Greeter and dance cannot run together: both use PC2's port 5556 for the reference stream. Stop the
+greeter (`pc2-greeter.sh stop`) and its controller first.
+
+Hardware results (224, 2026-12-14) and open items: fork issue #44
+(<https://github.com/caisarl76/dimos/issues/44>).
+
+### Start
+
+1. Terminal 1, the stock deploy (`pc2-dance.sh run` prints this command too). Wait for `Init Done`.
+
+   ```
+   cd ~/GR00T-WholeBodyControl/gear_sonic_deploy && source scripts/setup_env.sh && export LD_PRELOAD="$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so:$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so" && bash deploy.sh --cp policy/sonic_v1_1/model --obs-config policy/sonic_v1_1/observation_config.yaml --input-type zmq_manager --output-type zmq --zmq-host localhost real
+   ```
+
+2. Terminal 2: `~/dimos-dance/docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/dance/kit`
+   Wait for `Blueprint started` and `Dance page serving`. On 224, at the event (volume 100):
+
+   ```
+   cd ~/jihun/dimos-dance && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/dance-kit --sonicmotionplayer.music-volume=100
+   ```
+
+3. Terminal 3: `pc2-dance.sh engage`. The robot stands under SONIC's planner.
+   Expected: `Engaged: sent 5/5, confirmed: the deploy reports planner control.`
+4. Terminal 4, BEFORE the first Play: `pc2-dance.sh keys` (the key console, below). Wait for
+   `READY: keys are live: p i q`. Keep it open and in front of the person who stops the dance.
+5. On any machine on the network: open `http://<pc2-ip>:7790/` (224: `http://192.168.0.224:7790/`).
+   Press `Play <name>`. A motion without a music file shows `(no music)` on its button and plays
+   without music. The volume slider applies from the next Play. The volume is the robot speaker's
+   own setting: it stays after the dance, and the greeter's voice uses it too.
+
+Options for `run` (after the blueprint name; defaults in brackets):
+
+| Option | Meaning |
+|---|---|
+| `--sonicmotionplayer.kit-dir=DIR` | dance kit: `motion/*.npz`, `music/`, `music_helper/` [`~/dance/kit`] |
+| `--sonicmotionplayer.reference-port=N` | PUB the deploy reads commands and poses from, `tcp://*:N` [5556] |
+| `--sonicmotionplayer.feedback-endpoint=URL` | the deploy's g1_debug feedback [`tcp://localhost:5557`] |
+| `--sonicmotionplayer.music-volume=N` | speaker volume at start, 0 to 100 [30]; the page's volume slider changes it for the next play |
+| `--sonicdancepage.port=N` | the page [7790] |
+| `--mcpserver.port=N` | MCP, used by the page and the commands below [9990] |
+
+### Stop (PC2 terminal)
+
+Recommended: the key console, `pc2-dance.sh keys` (`--port N` if MCP runs on another port). One
+keypress, no Enter. The stop keys for the demo are `p` and `i`. The console switches the terminal
+to key mode first, then prints which keys are live (`READY: keys are live: p i q`); a key typed
+while it starts is kept and sent once.
+
+Speed, measured on a workstation against the fake deploy (5 presses of `p`): 13-58 ms from the key
+press to the request applied by the module. The commands below first start a Python CLI, about
+0.8 s. This is NOT the time for the body to stop. Against the fake deploy, the pose the player sends
+reached its stop pose about 0.3 s after the request when level feet were near, and up to about
+2.1 s after it at the worst point of catch_long, for `p` and `i`. The body itself was not timed.
+On 224 (2026-12-14, 6 plays): from the `i` key to the log's `control returned to SONIC's planner`
+took 3.4 s (slowdown, return to the start pose, hold, planner confirmed), and the largest gap
+between two ticks was 21 to 24 ms.
+
+| Key | Tool | What the robot does |
+|---|---|---|
+| `p` | `pause_motion` | slows to a stop where both feet are level and holds that pose |
+| `i` | `stop_motion` | slows to a level-feet stop (or leaves the pause), returns to the start pose, planner |
+| `f` or SPACE | `freeze_motion` | OFF by default. With `pc2-dance.sh keys --enable-freeze` only: starts slowing down at once, without waiting for level feet, then a slow return to the start pose. Not yet validated on hardware. Without the flag the key sends nothing and says so. |
+| `q` or Ctrl-C | none | closes the console only; a running dance goes on |
+
+After each key the console prints one line: time, key, tool, reply, round trip. A key pressed while
+another call is still waiting for its reply goes out at once on its own. A failed call never stays
+silent: `NOT SENT` only when the connection could not be made (the request never left; is the
+blueprint running?); any other failure prints `NO REPLY: it may or may not have been applied -
+press the key again`. No key plays, engages or disengages.
+
+None of these keys, and none of the commands below, is an emergency stop: they do not cut motor
+control, SONIC keeps balancing the robot. The usual hardware safety measures stay in place.
+
+The same as one-shot commands:
+
+- `pc2-dance.sh pause`: the dance slows to a stop where both feet are level and holds that pose.
+- `pc2-dance.sh return`: the dance slows to a stop (or leaves the pause), returns to its start pose
+  in 2 s, holds 1 s, then sends 5 planner commands: SONIC's planner stands the robot.
+- `pc2-dance.sh freeze`: as the console's `f` with `--enable-freeze`. Not yet validated on
+  hardware.
+- `pc2-dance.sh play <name> [--no-music]`: Play without the page.
+- `pc2-dance.sh stop`: `return`, wait until the dance has ended, then stop the blueprint. SONIC
+  stays engaged in the planner. `dimos stop` or Ctrl-C alone also ends a running dance safely, but
+  inside the 10 s shutdown budget. Checked on 224 (2026-12-14): Ctrl-C during `wave_x3` returned
+  the robot to planner idle.
+- `pc2-dance.sh disengage`: stop SONIC control. Refused while a dance runs.
+
+The page and `play` only say that the dance started. The result of each dance is in the log:
+`.venv/bin/dimos log -f`, line `Motion result`.
+
+### Replies
+
+| Reply | Meaning |
+|---|---|
+| `play_motion started; ...` | the dance holds its start pose 2 s, then plays |
+| `SONIC control is not engaged ...` | run `engage` first |
+| `... the operator must engage again. Nothing started.` | the last dance did not end clean and confirmed, or the deploy restarted: run `engage` |
+| `No fresh feedback from the SONIC deploy (...)` | (Play) the stock deploy is not running or not publishing. `engage` does not need feedback: the deploy is silent until its first start command |
+| `No music file ...` | the motion has no music file. On the page its button shows `(no music)` and plays without music; in the terminal use `play <name> --no-music` |
+| `A motion is paused; use stop_motion first.` | run `return` first |
+| `play_motion is already running (<name>)` | one dance at a time |
+| `pause requested; slowing to a level-feet stop near X s. ...` | pause taken, still slowing down; X is the motion time where it will hold |
+| `paused at X s; holding this pose until stop_motion` | stopped: the robot holds the pose at motion time X |
+| `the motion reached its end; returning to the start pose (not paused)` | the end came first: the robot returns as after a full dance |
+| `Not playing yet (the robot holds the start pose); nothing paused.` | use `return` instead |
+| `stopping at X s; ...` / `returning from the pause at X s; ...` | return taken |
+| `already ending; ...` | a return is already in progress |
+| `No motion is running.` | nothing to pause or return |
+| `... not processed: the transmit thread is not responding ...` | the module is stuck: stop the robot by the stock deploy's own means |
+| `Engaged again (<why>): sent 5/5, confirmed ...` | engage sent the planner commands again |
+| `Engaged: sent 5/5, not confirmed ...` | the deploy did not report planner control within 1 s: check terminal 1 |
+
+`Motion result` in the log: how the dance ended (`<name> finished`, `stopped at X s`,
+`paused at X s, then stopped`, `stopped before the motion started`, `freeze at X s`,
+`paused at X s, then freeze`, or `failed: ...`), then notes if something went wrong, then
+`control returned to SONIC's planner` (the planner return was confirmed) or
+`planner return requested, not confirmed`, and the largest gap between two ticks.
+
+The next Play works when the run recorded no error and the planner return was confirmed. If an
+error was recorded (`failed: ...`, or a note such as `start-pose return ...`,
+`deploy feedback was lost`, `shutdown deadline`) or the return was not confirmed, run `engage` again
+before the next Play, even when the line also says `control returned to SONIC's planner`.
+
+### Known limits
+
+- One failed pose send ends the dance: the robot returns to the start pose from the last pose that
+  was sent, then the planner takes over (`failed: ...` in the result).
+- Planner commands that the deploy lost are not retried by the module: the result says
+  `not confirmed`, and the operator's `engage` sends them again.
+- After a stall (the module's 50 Hz loop late), the dance is not sped up to catch up: it lags the
+  music from then on.
