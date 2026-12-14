@@ -14,7 +14,7 @@
 
 """G1 with a frontier LLM agent: planner walking and the head camera, on the GR00T WBC MuJoCo sim.
 
-The default model is gpt-6.2-astra on genon, which serves only chat completions and
+The default model is gpt-6.1-terra on genon, which serves only chat completions and
 names models ``openai/<model>``; set ``OPENAI_BASE_URL=https://api.genon.ai/v1`` and
 ``OPENAI_API_KEY`` to the genon key. Pick another model with
 ``--agent.model anthropic:claude-opus-5-5`` (or ``google_genai:...``, ``openai:...``).
@@ -50,5 +50,5 @@ unitree_g1_agentic = autoconnect(
     MoveToSkillContainer.blueprint(),
     ObserveSkill.blueprint(),
     McpServer.blueprint(),
-    Agent.blueprint(model="openai:openai/gpt-6.2-astra", system_prompt=G1_SYSTEM_PROMPT),
+    Agent.blueprint(model="openai:openai/gpt-6.1-terra", system_prompt=G1_SYSTEM_PROMPT),
 ).requirements(_requires_mujoco)
