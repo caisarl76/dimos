@@ -157,7 +157,14 @@ tunnel holds: `docker compose -f compose.demo.yaml stop tunnel dimos`, then the 
 Recorded whole-body dances (`unitree-g1-sonic-dance`) through the stock SONIC deploy, all on the
 robot's PC2 (224: `ssh pc2_1`). A person presses Play on a web page; the person at the PC2 terminal
 engages SONIC control and stops the dance. No LLM agent. Commands are `docker/g1-demo/pc2-dance.sh`
-in `~/dimos-dance` (copied there by `pc2-dance.sh deploy [ssh-host]` from the workstation).
+in `~/dimos-dance` (copied there by `pc2-dance.sh deploy [ssh-host]` from the workstation;
+`PC2_DANCE_DIR` changes the directory under the PC2 user's home).
+
+On 224 the copy is `~/jihun/dimos-dance` and the dance kit is `~/jihun/dance-kit`
+(deploy: `PC2_DANCE_DIR=jihun/dimos-dance docker/g1-demo/pc2-dance.sh deploy pc2_1`). The kit holds
+`motion/{bad_hit,catch_long,wave_x3}.npz`; `music` and `music_helper` are links to `~/dance/kit`.
+`~/dance/kit` and the event deploy are not changed. `wave_x3` (3 waves, `tool_make_wave_x3.py`) is
+the gentle test motion and has no music.
 
 Rule: only a person starts or stops SONIC control (`engage`, `disengage`, at the PC2 terminal). The
 page has no engage, disengage, pause or stop control.
@@ -173,9 +180,8 @@ deploy would send (tracked files plus untracked files that git does not ignore).
 Greeter and dance cannot run together: both use PC2's port 5556 for the reference stream. Stop the
 greeter (`pc2-greeter.sh stop`) and its controller first.
 
-Before the first hardware run, work through the checklist in fork issue #44
-(<https://github.com/caisarl76/dimos/issues/44>, decisions and measurements before the first
-hardware run).
+Hardware results (224, 2026-12-14) and open items: fork issue #44
+(<https://github.com/caisarl76/dimos/issues/44>).
 
 ### Start
 
@@ -186,13 +192,20 @@ hardware run).
    ```
 
 2. Terminal 2: `~/dimos-dance/docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/dance/kit`
-   Wait for `Blueprint started` and `Dance page serving`.
+   Wait for `Blueprint started` and `Dance page serving`. On 224, at the event (volume 100):
+
+   ```
+   cd ~/jihun/dimos-dance && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/dance-kit --sonicmotionplayer.music-volume=100
+   ```
+
 3. Terminal 3: `pc2-dance.sh engage`. The robot stands under SONIC's planner.
    Expected: `Engaged: sent 5/5, confirmed: the deploy reports planner control.`
 4. Terminal 4, BEFORE the first Play: `pc2-dance.sh keys` (the key console, below). Wait for
    `READY: keys are live: p i q`. Keep it open and in front of the person who stops the dance.
-5. On any machine on the network: open `http://<pc2-ip>:7790/`. Untick `music` if the kit has no
-   music for the motion. Press `Play <name>`.
+5. On any machine on the network: open `http://<pc2-ip>:7790/` (224: `http://192.168.0.224:7790/`).
+   Press `Play <name>`. A motion without a music file shows `(no music)` on its button and plays
+   without music. The volume slider applies from the next Play. The volume is the robot speaker's
+   own setting: it stays after the dance, and the greeter's voice uses it too.
 
 Options for `run` (after the blueprint name; defaults in brackets):
 
@@ -214,8 +227,12 @@ while it starts is kept and sent once.
 
 Speed, measured on a workstation against the fake deploy (5 presses of `p`): 13-58 ms from the key
 press to the request applied by the module. The commands below first start a Python CLI, about
-0.8 s. This is NOT the time for the body to stop: the body comes to rest about 0.3 s later when
-level feet are near, and up to about 2.1 s later at the worst point of catch_long, for `p` and `i`.
+0.8 s. This is NOT the time for the body to stop. Against the fake deploy, the pose the player sends
+reached its stop pose about 0.3 s after the request when level feet were near, and up to about
+2.1 s after it at the worst point of catch_long, for `p` and `i`. The body itself was not timed.
+On 224 (2026-12-14, 6 plays): from the `i` key to the log's `control returned to SONIC's planner`
+took 3.4 s (slowdown, return to the start pose, hold, planner confirmed), and the largest gap
+between two ticks was 21 to 24 ms.
 
 | Key | Tool | What the robot does |
 |---|---|---|
@@ -243,7 +260,8 @@ The same as one-shot commands:
 - `pc2-dance.sh play <name> [--no-music]`: Play without the page.
 - `pc2-dance.sh stop`: `return`, wait until the dance has ended, then stop the blueprint. SONIC
   stays engaged in the planner. `dimos stop` or Ctrl-C alone also ends a running dance safely, but
-  inside the 10 s shutdown budget.
+  inside the 10 s shutdown budget. Checked on 224 (2026-12-14): Ctrl-C during `wave_x3` returned
+  the robot to planner idle.
 - `pc2-dance.sh disengage`: stop SONIC control. Refused while a dance runs.
 
 The page and `play` only say that the dance started. The result of each dance is in the log:
@@ -256,11 +274,13 @@ The page and `play` only say that the dance started. The result of each dance is
 | `play_motion started; ...` | the dance holds its start pose 2 s, then plays |
 | `SONIC control is not engaged ...` | run `engage` first |
 | `... the operator must engage again. Nothing started.` | the last dance did not end clean and confirmed, or the deploy restarted: run `engage` |
-| `No fresh feedback from the SONIC deploy (...)` | the stock deploy is not running or not publishing |
-| `No music file ...` | untick `music` (or `play <name> --no-music`) |
+| `No fresh feedback from the SONIC deploy (...)` | (Play) the stock deploy is not running or not publishing. `engage` does not need feedback: the deploy is silent until its first start command |
+| `No music file ...` | the motion has no music file. On the page its button shows `(no music)` and plays without music; in the terminal use `play <name> --no-music` |
 | `A motion is paused; use stop_motion first.` | run `return` first |
 | `play_motion is already running (<name>)` | one dance at a time |
-| `pausing at X s; ...` / `already paused at X s; ...` | pause taken; X is the motion time where it holds |
+| `pause requested; slowing to a level-feet stop near X s. ...` | pause taken, still slowing down; X is the motion time where it will hold |
+| `paused at X s; holding this pose until stop_motion` | stopped: the robot holds the pose at motion time X |
+| `the motion reached its end; returning to the start pose (not paused)` | the end came first: the robot returns as after a full dance |
 | `Not playing yet (the robot holds the start pose); nothing paused.` | use `return` instead |
 | `stopping at X s; ...` / `returning from the pause at X s; ...` | return taken |
 | `already ending; ...` | a return is already in progress |
@@ -269,10 +289,16 @@ The page and `play` only say that the dance started. The result of each dance is
 | `Engaged again (<why>): sent 5/5, confirmed ...` | engage sent the planner commands again |
 | `Engaged: sent 5/5, not confirmed ...` | the deploy did not report planner control within 1 s: check terminal 1 |
 
-`Motion result` in the log: `<name> finished`, `stopped at X s`, `paused at X s, then stopped`, or
-`failed: ...`, then `control returned to SONIC's planner` (clean: the next Play works) or
-`planner return requested, not confirmed` (run `engage` again before the next Play), and the
-largest gap between two ticks.
+`Motion result` in the log: how the dance ended (`<name> finished`, `stopped at X s`,
+`paused at X s, then stopped`, `stopped before the motion started`, `freeze at X s`,
+`paused at X s, then freeze`, or `failed: ...`), then notes if something went wrong, then
+`control returned to SONIC's planner` (the planner return was confirmed) or
+`planner return requested, not confirmed`, and the largest gap between two ticks.
+
+The next Play works when the run recorded no error and the planner return was confirmed. If an
+error was recorded (`failed: ...`, or a note such as `start-pose return ...`,
+`deploy feedback was lost`, `shutdown deadline`) or the return was not confirmed, run `engage` again
+before the next Play, even when the line also says `control returned to SONIC's planner`.
 
 ### Known limits
 

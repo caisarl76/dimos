@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: a1cfffba2689747679c42f993785efbb55285bdfda0777f26102ee97090c4ff3
+source_hash: 0c49e4f02eb7e70590f63068546e6cf1d4b2188b01895673eba5f66dad18e76c
 lang: ko
 ---
 
@@ -122,3 +122,110 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 
 - 223: 제스처와 음성이 실행 도중 끊겼다. 둘 다 제스처마다 워크스테이션과 pc2 사이의 네트워크를 건넌다. tick은 ssh tunnel(`-R 5556`)을 통해 나가고 feedback은 같은 tunnel(`-L 5557`)로 돌아오며 reference가 오래되면 pc2의 guard가 planner로 해제하고 음성 한 줄마다 pc2로 ssh 명령을 보낸다. 링크가 약 100 ms 넘게 멈추면 동작이 끊기고 ssh가 멈추면 대사가 끊긴다. 미해결이다. 다음에는 먼저 측정하고(제스처 중 `ping -i 0.2 192.168.0.223`, 재전송 확인용 `ss -ti dst 192.168.0.223`, 워크스테이션이 Wi-Fi인지 여부), 워크스테이션을 유선 로봇 네트워크에 연결하거나 tick 소스를 pc2로 옮겨 링크에는 명령만 흐르게 한다.
 - 222: 데모 공간과 학습 데이터 사이의 시각적 차이 때문에 불안정하다. 여기서는 범위 밖이다.
+
+## 9. PC2에서 춤
+
+녹화된 전신 춤(`unitree-g1-sonic-dance`)을 기본 SONIC deploy로 재생한다. 모든 것이 로봇의 PC2(224: `ssh pc2_1`)에서 돈다. 한 사람이 웹 페이지에서 Play를 누르고, PC2 터미널 앞의 사람이 SONIC 제어를 켜고(engage) 춤을 멈춘다. LLM 에이전트는 쓰지 않는다. 명령은 `~/dimos-dance` 안의 `docker/g1-demo/pc2-dance.sh`다. 워크스테이션에서 `pc2-dance.sh deploy [ssh-host]`로 복사한다. `PC2_DANCE_DIR`로 PC2 사용자 홈 아래의 디렉터리를 바꾼다.
+
+224에서는 복사본이 `~/jihun/dimos-dance`이고 춤 키트가 `~/jihun/dance-kit`이다(배포: `PC2_DANCE_DIR=jihun/dimos-dance docker/g1-demo/pc2-dance.sh deploy pc2_1`). 키트에는 `motion/{bad_hit,catch_long,wave_x3}.npz`가 있고, `music`과 `music_helper`는 `~/dance/kit`을 가리키는 링크다. `~/dance/kit`과 행사용 deploy는 건드리지 않는다. `wave_x3`(인사 3회, `tool_make_wave_x3.py`)는 시험용 순한 동작이며 음악이 없다.
+
+규칙: SONIC 제어를 켜고 끄는 것은 사람만 한다(PC2 터미널에서 `engage`, `disengage`). 페이지에는 engage, disengage, 일시정지, 정지 버튼이 없다.
+
+누가 무엇에 닿는가: 페이지(포트 7790)는 PC2의 모든 인터페이스에서 듣는다. 네트워크에서 페이지에 닿는 사람은 누구나 Play를 누를 수 있다. MCP(포트 9990: play, pause, return, stop)는 PC2의 loopback에서만 듣는다. 그래서 PC2의 셸만 MCP를 쓸 수 있고, 페이지는 PC2 안에서 Play를 MCP로 넘긴다. engage와 disengage는 MCP 도구가 아니다. 운영자가 PC2에서 DimOS RPC 버스로 실행한다.
+
+`pc2-dance.sh deploy --local DIR`은 복사 단계만 로컬 디렉터리에 한다. 배포가 무엇을 보낼지 확인하는 용도다(추적 파일과, git이 무시하지 않는 미추적 파일).
+
+그리터와 춤은 같이 돌릴 수 없다. 둘 다 PC2의 5556 포트를 reference 스트림에 쓴다. 그리터(`pc2-greeter.sh stop`)와 그 controller를 먼저 멈춘다.
+
+실물 결과(224, 2026-12-14)와 남은 항목: fork 이슈 #44(<https://github.com/caisarl76/dimos/issues/44>).
+
+### 시작
+
+1. 터미널 1, 기본 deploy(`pc2-dance.sh run`도 이 명령을 출력한다). `Init Done`이 나올 때까지 기다린다.
+
+   ```
+   cd ~/GR00T-WholeBodyControl/gear_sonic_deploy && source scripts/setup_env.sh && export LD_PRELOAD="$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so:$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so" && bash deploy.sh --cp policy/sonic_v1_1/model --obs-config policy/sonic_v1_1/observation_config.yaml --input-type zmq_manager --output-type zmq --zmq-host localhost real
+   ```
+
+2. 터미널 2: `~/dimos-dance/docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/dance/kit`.
+   `Blueprint started`와 `Dance page serving`이 나올 때까지 기다린다. 224의 행사 설정(음량 100):
+
+   ```
+   cd ~/jihun/dimos-dance && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/dance-kit --sonicmotionplayer.music-volume=100
+   ```
+
+3. 터미널 3: `pc2-dance.sh engage`. 로봇이 SONIC planner 아래에서 선다.
+   기대 출력: `Engaged: sent 5/5, confirmed: the deploy reports planner control.`
+4. 터미널 4, 첫 Play 전에: `pc2-dance.sh keys`(아래 키 콘솔). `READY: keys are live: p i q`가 나올 때까지 기다린다. 콘솔을 열어 두고, 춤을 멈추는 사람 앞에 둔다.
+5. 네트워크의 아무 기기에서 `http://<pc2-ip>:7790/`을 연다(224: `http://192.168.0.224:7790/`). `Play <name>`을 누른다. 음악 파일이 없는 동작은 버튼에 `(no music)`이 붙고 음악 없이 재생된다. 음량 슬라이더는 다음 Play부터 적용된다. 음량은 로봇 스피커 자체의 설정이다. 춤이 끝나도 남고, 그리터의 음성도 이 음량으로 나온다.
+
+`run`의 옵션(blueprint 이름 뒤에 쓴다. 대괄호는 기본값):
+
+| 옵션 | 뜻 |
+|---|---|
+| `--sonicmotionplayer.kit-dir=DIR` | 춤 키트: `motion/*.npz`, `music/`, `music_helper/` [`~/dance/kit`] |
+| `--sonicmotionplayer.reference-port=N` | deploy가 명령과 자세를 읽는 PUB, `tcp://*:N` [5556] |
+| `--sonicmotionplayer.feedback-endpoint=URL` | deploy의 g1_debug feedback [`tcp://localhost:5557`] |
+| `--sonicmotionplayer.music-volume=N` | 시작 시 스피커 음량, 0~100 [30]. 페이지의 음량 슬라이더가 다음 재생부터 바꾼다 |
+| `--sonicdancepage.port=N` | 페이지 [7790] |
+| `--mcpserver.port=N` | MCP. 페이지와 아래 명령이 쓴다 [9990] |
+
+### 정지 (PC2 터미널)
+
+권장: 키 콘솔 `pc2-dance.sh keys`(MCP가 다른 포트면 `--port N`). 키 하나만 누르고 Enter는 필요 없다. 데모의 정지 키는 `p`와 `i`다. 콘솔은 먼저 터미널을 키 모드로 바꾸고, 살아 있는 키를 출력한다(`READY: keys are live: p i q`). 시작 중에 누른 키는 보관했다가 한 번 보낸다.
+
+속도. 워크스테이션에서 가짜 deploy로 잰 값(`p` 5회): 키를 누른 뒤 모듈이 요청을 적용하기까지 13~58 ms. 아래의 일회성 명령은 먼저 Python CLI를 띄우므로 약 0.8 s가 더 든다. 이 값은 몸이 멈추는 시간이 아니다. 가짜 deploy에서, 재생기가 보내는 자세가 정지 자세에 닿기까지 요청 뒤 약 0.3 s 걸렸다(두 발이 나란한 지점이 가까울 때). catch_long의 최악 지점에서는 약 2.1 s 걸렸다(`p`, `i` 모두). 몸 자체의 정지 시간은 재지 않았다. 224 실물(2026-12-14, 6회 재생): `i` 키부터 로그의 `control returned to SONIC's planner`까지 3.4 s 걸렸다(감속, 시작 자세 복귀, 유지, planner 확인 포함). 두 tick 사이의 최대 간격은 21~24 ms였다.
+
+| 키 | 도구 | 로봇의 동작 |
+|---|---|---|
+| `p` | `pause_motion` | 두 발이 나란한 지점에서 감속해 멈추고 그 자세를 유지한다 |
+| `i` | `stop_motion` | 두 발이 나란한 지점에서 감속해 멈추고(또는 일시정지에서 나와), 시작 자세로 돌아간 뒤 planner로 넘긴다 |
+| `f` 또는 SPACE | `freeze_motion` | 기본으로 꺼져 있다. `pc2-dance.sh keys --enable-freeze`일 때만 동작한다: 발 위치를 기다리지 않고 바로 감속하고, 천천히 시작 자세로 돌아간다. 실물 검증 전이다. 플래그가 없으면 아무것도 보내지 않고 그렇다고 출력한다. |
+| `q` 또는 Ctrl-C | 없음 | 콘솔만 닫는다. 재생 중인 춤은 계속된다 |
+
+키마다 콘솔은 한 줄을 출력한다: 시각, 키, 도구, 응답, 왕복 시간. 이전 호출이 응답을 기다리는 중에 누른 키도 바로 따로 나간다. 실패한 호출은 반드시 출력된다. `NOT SENT`는 연결 자체가 안 된 경우뿐이다(요청이 나가지 않았다. blueprint가 돌고 있는가?). 다른 실패는 모두 `NO REPLY: it may or may not have been applied - press the key again`을 출력한다. 어떤 키도 재생, engage, disengage를 하지 않는다.
+
+이 키들과 아래 명령은 비상 정지가 아니다. 모터 제어를 끊지 않으며 SONIC은 계속 로봇의 균형을 잡는다. 평소의 하드웨어 안전 조치는 그대로 유지한다.
+
+같은 동작의 일회성 명령:
+
+- `pc2-dance.sh pause`: 두 발이 나란한 지점에서 감속해 멈추고 그 자세를 유지한다.
+- `pc2-dance.sh return`: 감속해 멈추고(또는 일시정지에서 나와), 2 s에 걸쳐 시작 자세로 돌아가 1 s 유지한 뒤 planner 명령 5개를 보낸다. SONIC planner가 로봇을 세운다.
+- `pc2-dance.sh freeze`: `--enable-freeze`를 준 콘솔의 `f`와 같다. 실물 검증 전이다.
+- `pc2-dance.sh play <name> [--no-music]`: 페이지 없이 Play.
+- `pc2-dance.sh stop`: `return`을 하고 춤이 끝나기를 기다린 뒤 blueprint를 멈춘다. SONIC은 planner 상태로 켜져 있다. `dimos stop`이나 Ctrl-C만으로도 재생 중인 춤을 안전하게 끝내지만, 10 s 종료 예산 안에서 한다. 224에서 `wave_x3` 도중 Ctrl-C로 planner idle 복귀를 확인했다(2026-12-14).
+- `pc2-dance.sh disengage`: SONIC 제어를 끈다. 춤이 재생 중이면 거부한다.
+
+페이지와 `play`는 춤이 시작되었다는 것만 알려 준다. 각 춤의 결과는 로그에 있다: `.venv/bin/dimos log -f`, `Motion result` 줄.
+
+### 응답
+
+| 응답 | 뜻 |
+|---|---|
+| `play_motion started; ...` | 시작 자세를 2 s 유지한 뒤 재생한다 |
+| `SONIC control is not engaged ...` | 먼저 `engage`를 실행한다 |
+| `... the operator must engage again. Nothing started.` | 직전 춤이 깨끗하게 확인되며 끝나지 않았거나 deploy가 재시작되었다: `engage`를 실행한다 |
+| `No fresh feedback from the SONIC deploy (...)` | (Play) 기본 deploy가 돌지 않거나 feedback을 보내지 않는다. `engage`는 feedback이 필요 없다: deploy는 첫 start 명령 전까지 아무것도 보내지 않는다 |
+| `No music file ...` | 이 동작에는 음악 파일이 없다. 페이지에서는 버튼에 `(no music)`이 붙고 음악 없이 재생된다. 터미널에서는 `play <name> --no-music`을 쓴다 |
+| `A motion is paused; use stop_motion first.` | 먼저 `return`을 실행한다 |
+| `play_motion is already running (<name>)` | 한 번에 춤 하나만 |
+| `pause requested; slowing to a level-feet stop near X s. ...` | 일시정지 접수, 아직 감속 중. X는 멈춰 있을 동작 시각 |
+| `paused at X s; holding this pose until stop_motion` | 멈췄다: 동작 시각 X의 자세를 유지한다 |
+| `the motion reached its end; returning to the start pose (not paused)` | 동작 끝이 먼저 왔다: 춤을 다 춘 때처럼 시작 자세로 돌아간다 |
+| `Not playing yet (the robot holds the start pose); nothing paused.` | 대신 `return`을 쓴다 |
+| `stopping at X s; ...` / `returning from the pause at X s; ...` | 복귀 접수 |
+| `already ending; ...` | 이미 복귀 중이다 |
+| `No motion is running.` | 멈추거나 복귀할 춤이 없다 |
+| `... not processed: the transmit thread is not responding ...` | 모듈이 멈췄다: 기본 deploy 자체의 수단으로 로봇을 멈춘다 |
+| `Engaged again (<why>): sent 5/5, confirmed ...` | engage가 planner 명령을 다시 보냈다 |
+| `Engaged: sent 5/5, not confirmed ...` | deploy가 1 s 안에 planner 제어를 알리지 않았다: 터미널 1을 확인하고 다시 engage한다 |
+
+로그의 `Motion result`: 먼저 춤이 어떻게 끝났는지가 나온다(`<name> finished`, `stopped at X s`, `paused at X s, then stopped`, `stopped before the motion started`, `freeze at X s`, `paused at X s, then freeze`, `failed: ...`). 문제가 있었으면 그 뒤에 설명이 붙는다. 그다음 `control returned to SONIC's planner`(planner 복귀 확인) 또는 `planner return requested, not confirmed`, 그리고 두 tick 사이의 최대 간격이 나온다.
+
+실행 중 오류가 없고 planner 복귀가 확인되면 다음 Play가 가능하다. 오류가 기록되었거나(`failed: ...`, 또는 `start-pose return ...`, `deploy feedback was lost`, `shutdown deadline` 같은 설명) 복귀가 확인되지 않았으면, 다음 Play 전에 `engage`를 다시 실행한다. 같은 줄에 `control returned to SONIC's planner`가 있어도 마찬가지다.
+
+### 알려진 한계
+
+- 자세 전송이 한 번 실패하면 춤이 끝난다. 로봇은 마지막으로 보낸 자세에서 시작 자세로 돌아가고, planner가 이어받는다(결과에 `failed: ...`).
+- deploy가 잃어버린 planner 명령은 모듈이 다시 보내지 않는다. 결과에 `not confirmed`가 나오고, 운영자의 `engage`가 다시 보낸다.
+- 50 Hz 루프가 늦어진 뒤에는 따라잡으려고 춤을 빠르게 하지 않는다. 그때부터 음악보다 늦게 간다.
