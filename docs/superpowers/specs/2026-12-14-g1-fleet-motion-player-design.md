@@ -233,9 +233,14 @@ New or changed RPCs (names are the builder's call; the meaning is fixed):
 - `lag_s`, `lag_max_s` (the largest lag since the run's first play tick; no call resets it, so
   one reader cannot hide a value from another), `max_tick_gap_s`, and
   `sampled_wall_s`, the PC2 wall time of this sample (section 6.6).
-- `leaving`: empty while a run goes on as planned. It is set at the moment a stop, pause or
-  freeze request is recorded, or an error or expiry is seen, with the reason. It is set before
-  the ending starts, not when it finishes (section 6.10).
+- `leaving`: empty while a run goes on as planned. It is set when the executor applies a stop,
+  freeze or pause that the motion accepted (at the next 50 Hz tick after the request), or when
+  a fault is seen, with the reason. A refused request ("already ending" during the motion's own
+  ending, "not playing yet" for a pause in the hold) never sets it. It is set before the ending
+  starts, not when it finishes (section 6.10). The first reason stays.
+- End reason priority (C2 review): a fault seen in the run (deploy left pose mode, feedback
+  lost, send failure, error) names the end first; otherwise the first applied stop's reason; a
+  later stop, a retry or a later fault does not replace it; with no stop, `completed`.
 - `fleet_contact_fresh` (section 6.7).
 - The last result: text, and `end_reason`, one of `completed`, `stopped_by_request`,
   `stopped_local`, `heartbeat_expired`, `fleet_lost`, `sync_cancelled`, `feedback_lost`,
@@ -349,7 +354,7 @@ What is still in the error after B1, and how each part is measured:
 | Clock offset | Clock difference between PC2s | The clock check above; `chronyc tracking` in the preflight | Every run |
 | Start dispatch skew | Difference between robots of the first play send | Each Executor logs the wall and monotonic time of that send, and the error against `T` | Every run. In simulation the fake deploys' receive times are on one clock, so this is exact |
 | Applied start skew | Difference of when the robots really start | Per robot: best time shift between commanded joints and the measured `body_q` in the deploy feedback, over the first seconds. Check with one video of both robots (240 fps where possible) | Hardware |
-| Playback lag and drift | Lag of each robot against its schedule; drift = largest lag minus smallest lag | Executor, every tick: `lag_s = (now - T) - motion_time / speed`. The status gives `lag_s`, `lag_max_s` and `sampled_wall_s`. The fleet computes drift from the samples of one 10 Hz poll round | Every run |
+| Playback lag and drift | Lag of each robot against its schedule; drift = largest lag minus smallest lag | Executor, every play window sent: `lag_s = (now - T) - n / 50`, with `n` the play windows sent since `T` (the cursor, its speed ramp included, is a pure function of `n`; `motion_time / speed` would count the start ramp as lag). The status gives `lag_s`, `lag_max_s` and `sampled_wall_s`. The fleet computes drift from the samples of one 10 Hz poll round | Every run |
 | Audio-motion offset | Time between the music and the motion | Video with sound of the music robot; tuned with a new config value `music_trim_s` (default 0) | Hardware |
 
 Uncertainty of these measures:
@@ -480,6 +485,11 @@ In the fleet run the PC2 has no McpServer, so the key console loses its target. 
   `disengage` and `status` by direct method calls inside the Executor process. No RPC, no
   zenoh, no workstation is in this path.
 - The key console gets an option to talk to this endpoint. Keys and texts stay the same.
+- `/freeze` (C2): the endpoint also serves `freeze_motion` for the key console's `f` and SPACE,
+  which stay off unless the console is started with `--enable-freeze` (unchanged from the
+  single-robot console). Freeze is not an MCP tool and not on the fleet page in the fleet
+  (section 6.4). Serving it locally approves no hardware use: freeze has no hardware record,
+  and its use on a robot needs its own go-ahead, as today.
 - `engage` and `disengage` exist only here: a person at the robot's terminal (or an operator's
   ssh session to that PC2) gives them. The workstation page, the skills and the fleet module
   cannot (anti-goal A5; user decision of 2026-12-10). This answers the issue's open choice
@@ -558,7 +568,7 @@ refused request change no run state.
 | Stop from the page or MCP for that robot, or Stop all | It is an explicit request of a person: `stop_motion` is sent and the paused robot returns to the start pose at once (today's stop from `paused`). An explicit stop always wins over a local pause |
 | Root heartbeat expires | The 6.7 rule applies as for any `paused` robot: ordinary stop from the pause |
 | Fleet contact is lost | Nothing; the lease rule does not apply to a detached member |
-| A second pause from the local keys (the resume of today's `pause_motion`) | The robot plays on alone, still detached |
+| A second pause from the local keys | It holds the pose (today's `pause_motion` has no resume); still detached |
 
 - The sync run is over when every member has ended or is detached; the fleet then reports each
   member's result and state.

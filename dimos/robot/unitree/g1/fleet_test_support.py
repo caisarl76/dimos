@@ -30,9 +30,11 @@ import importlib.util
 import json
 from pathlib import Path
 import socket
+import time
 from typing import Any
 
 import pytest
+import requests
 
 from dimos.agents.agent import Agent
 from dimos.agents.mcp.mcp_server import McpServer
@@ -50,9 +52,15 @@ from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.protocol.rpc.zenohrpc import ZenohRPC
 from dimos.protocol.service.zenohservice import ZenohSessionPool
+from dimos.robot.unitree.g1.sonic_dance_fleet import (
+    dance_fleet_parts,
+    validate_dance_fleet,
+    validate_dance_fleet_placement,
+)
 from dimos.robot.unitree.g1.sonic_navigation_fleet import HOSTS_FILE_ENV
 from dimos.robot.unitree.g1.sonic_navigation_mount import torso_to_mid360
 from dimos.robot.unitree.g1.sonic_navigation_skills import SonicNavigationSkills
+from dimos.robot.unitree.g1.test_sonic_motion_player import FakeDeploy, _make_kit
 
 NAMESPACES = {"g1-222": "g1_222", "g1-224": "g1_224"}
 
@@ -306,3 +314,99 @@ def load_public_blueprint(name: str) -> MetaBlueprint:
     spec.loader.exec_module(module)
     blueprint: MetaBlueprint = getattr(module, name)
     return blueprint
+
+
+# ---------------------------------------------------------------- fleet dance (motion executor)
+
+DANCE_FAST: dict[str, Any] = dict(
+    hold_s=0.5, return_s=0.4, settle_s=0.2, confirm_s=0.6, music_iface="test0"
+)
+
+
+@dataclass
+class DanceFleet:
+    mcp_url: str
+    placement: dict[str, str]  # module -> Host name
+    hosts: ThreeHosts
+    deploys: dict[str, FakeDeploy]  # robot id -> its fake stock deploy
+    local_urls: dict[str, str]  # robot id -> the executor's local control endpoint
+
+    def local(self, robot: str, action: str) -> str:
+        reply = requests.post(self.local_urls[robot] + action, timeout=10)
+        reply.raise_for_status()
+        return str(reply.json()["text"])
+
+    def status(self, robot: str) -> dict[str, Any]:
+        reply = requests.get(self.local_urls[robot] + "/status", timeout=10)
+        reply.raise_for_status()
+        body: dict[str, Any] = reply.json()
+        return body
+
+    def engage(self, robot: str) -> None:
+        deadline = time.monotonic() + 30.0
+        while True:
+            try:
+                if self.local(robot, "/engage").startswith("Engaged"):
+                    return
+            except requests.RequestException:
+                pass
+            assert time.monotonic() < deadline, f"robot {robot} never engaged"
+            time.sleep(0.2)
+
+
+@pytest.fixture
+def dance_fleet(
+    three_hosts: ThreeHosts, tmp_path: Path, mcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[DanceFleet]:
+    """Two robots: per robot a fake stock deploy (in this process) and its executor hosted on
+    the robot's stand-in Host; the skills and one McpServer on the workstation."""
+    (tmp_path / "kit").mkdir()
+    kit = _make_kit(tmp_path / "kit")
+    deploys = {robot: FakeDeploy() for robot in FLEET_ROBOTS}
+    local_ports = {robot: free_port() for robot in FLEET_ROBOTS}
+    profiles = {
+        robot: {
+            "ip": f"192.168.0.{robot}",
+            "kit_dir": str(kit),
+            "reference_port": deploys[robot].reference_port,
+            "feedback_endpoint": deploys[robot].endpoint,
+            "local_control_port": local_ports[robot],
+        }
+        for robot in FLEET_ROBOTS
+    }
+    hosts_file = tmp_path / "dance-hosts.json"
+    hosts_file.write_text(json.dumps(profiles, indent=2))
+    monkeypatch.setenv(HOSTS_FILE_ENV, str(hosts_file))
+    g = global_config.model_copy(
+        update={"robot_ips": ",".join(f"192.168.0.{r}" for r in FLEET_ROBOTS)}
+    )
+    app = (
+        autoconnect(dance_fleet_parts(g), McpServer.blueprint(host="127.0.0.1", port=mcp_port))
+        .placement_validators(validate_dance_fleet_placement)
+        .validators(validate_dance_fleet)
+        .solidify()
+        .global_config(n_workers=1)
+    )
+    overrides = {f"g1_{robot}/sonicmotionexecutor": DANCE_FAST for robot in FLEET_ROBOTS}
+    try:
+        with deployed(
+            app,
+            three_hosts.root,
+            run_id="fleet-dance-1",
+            local_host_id=three_hosts.workstation_id,
+            descriptors=three_hosts.descriptors,
+            overrides=overrides,
+        ) as placement:
+            fleet = DanceFleet(
+                f"http://127.0.0.1:{mcp_port}/mcp",
+                dict(placement),
+                three_hosts,
+                deploys,
+                {r: f"http://127.0.0.1:{p}" for r, p in local_ports.items()},
+            )
+            for robot in FLEET_ROBOTS:
+                fleet.engage(robot)
+            yield fleet
+    finally:
+        for d in deploys.values():
+            d.close()

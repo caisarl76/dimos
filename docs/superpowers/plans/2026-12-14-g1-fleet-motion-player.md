@@ -59,6 +59,17 @@ Tasks 4 and 6 are each done in two parts. Run order:
 - External review happens at C1-C5, not per task. The main session checks every task's diff and test output itself. Report at once, whatever the checkpoint, when Task 1 breaks a design assumption or one of the four unchanged single-robot test files fails.
 - Who does what (model routing of the user's instructions; no reviewer agents): the main session does Tasks 0, 1, 2, 3, 5, 7, 9, 10 and the Executor side of 6A. An `implementer` agent gets, one at a time and never on a file another agent has open: 4A, the HTTP and key-console part of 6A, 8, 11, and the first draft of 12.
 
+## Changes made during C2 (2026-12-14)
+
+- **The Executor stays in `sonic_motion_player.py`**, not a new `sonic_motion_executor.py`. The unchanged player tests patch that module's globals (`STOP_TIMEOUT_S`, `_cut_s`, `encode_pose_window`); a class in another module would not see the patches. Wherever this plan says `sonic_motion_executor.py`, read `sonic_motion_player.py`; `SonicMotionExecutorConfig` and `SonicMotionExecutor` are imported from there.
+- Hooks are `_on_rebind`, `_on_started`, `_on_start_failed`, `_detach_result(run) -> str | None`, `_deliver_result(key, text)` (not one `_on_result`): the player's stream must be detached under `_lifecycle` before the run is released, and the update sent after, with no lock.
+- Lag (Task 3) counts play windows, not the cursor: `lag_s = (now - t0) - n / 50`. `motion_time / speed` would count the 0.3 s start ramp as lag. Spec 6.6 is corrected. `lag_max_s` is the run's maximum; no read resets it.
+- `freeze_motion` from the local endpoint ends the run with `stopped_local`; the endpoint has `/freeze` (the key console's `f`, off unless `--enable-freeze`; spec 6.8). The local `/pause` detaches a sync member in Task 7 (not yet: no sync runs before Task 7). `pause_motion` has no resume: a second pause holds.
+- C2 review fixes: `leaving` and `stop_reason` are set when the transmit thread applies a request the session accepted (`_applied`), never for a refused one; the first applied stop's reason wins. The local endpoint starts before the ZMQ link and threads, and any start failure releases the endpoint and the heartbeat subscription (`_release_start`). The fleet validator refuses `local_control_port=None`. Registry check before a commit: `CI=1 .venv/bin/python -m pytest dimos/robot/test_all_blueprints_generation.py -q`.
+- `LOCAL_CONTROL_PORT = 7791` (beside the single-robot page's 7790), per robot overridable in the hosts file.
+- Task 4A was done in the main session (small, and its follow loop depends on the executor's status shape); 6A's key-console part went to an implementer.
+- The key console no longer imports `urllib3` (fixes the fork lint DEP003 from PR #49).
+
 ## File Structure
 
 All paths are under `dimos/robot/unitree/g1/` unless a full path is given.
@@ -357,7 +368,12 @@ def test_gate_hashes_the_bytes_it_plays(executor, kit):                         
     assert executor.sync_prepare("r1", "bad_hit", False, soon())["conditions"]["motion_sha256"] != listed
 def test_music_played_is_the_music_hashed(executor, kit, helper_stub):      # replace the .wav after prepare, same size and mtime: the helper stub's recorded sha256 of the file it was given == conditions["music_sha256"]
 def test_local_stop_and_local_pause_end_differently(executor_with_local):   # sync run: /stop → stopped_local, detached False; /pause → state paused, detached True, leaving set
-def test_resume_after_local_pause_plays_alone(executor_with_local):         # second /pause: plays on, detached stays True, no fleet_lost
+def test_second_local_pause_holds(executor_with_local):                    # second /pause: still paused, detached stays True, no fleet_lost
+def test_refused_local_pause_does_not_detach(executor_with_local):          # /pause in hold ("not playing yet") or during the ending: detached stays False, leaving stays empty
+def test_status_has_sync(executor):                                          # "sync": False for an independent play and idle, True from prepare to the end of a sync run
+def test_executor_refuses_rpc_pause_of_a_sync_member(executor):             # pause_motion() RPC on an attached sync member: refused with SYNC_PAUSE text, no state change (the skills' status check is only a fast path; the executor decides)
+def test_end_reason_priority(executor):                                     # fleet_lost then stopped_local then sync_cancelled requests: the first applied wins; a fault seen later (feedback lost) still names the end (fault first)
+def test_start_error_is_reported(executor):                                  # status/last carry start_error_s = first play send - T (monotonic), apart from lag_s
 def test_uncommitted_run_never_reaches_the_deploy(executor, fake_deploy): ...   # prepare only → no pose-mode command, state back to idle
 def test_cancel_in_hold_goes_to_planner / test_cancel_in_play_is_the_ordinary_stop
 def test_heartbeat_expiry_while_committed_cancels(hb_executor, fake_deploy): ...
@@ -383,7 +399,7 @@ def test_stale_ids(executor): ...   # commit/stop_run/cancel of the run before l
   `ready(status: dict[str, Any]) -> str | None` (the reason a robot cannot join, or `None`).
   `left_plan(status: dict[str, Any] | None, expected: set[str], link_lost: bool) -> str | None`.
   `action_for(state: str, detached: bool) -> Literal["cancel", "stop_run", "none"]` (the table of 6.10).
-  `class DriftWatch` with `update(lags: dict[str, tuple[float, float]], now: float) -> DriftVerdict` (`drift_s`, `mark: Literal["ok", "drift", "out_of_sync"]`, `stop: bool`; values 0.020, 0.050 for 1.0 s, 0.2 on `lag_max_s`; `drift_action: Literal["warn", "stop"] = "warn"`).
+  `class DriftWatch` with `update(lags: dict[str, tuple[float, float]], now: float) -> DriftVerdict` — per robot `(behind_s, lag_max_s)` with `behind_s = start_error_s + lag_s` (C2 review: start error and playback lag both count; drift = max − min of `behind_s`) — (`drift_s`, `mark: Literal["ok", "drift", "out_of_sync"]`, `stop: bool`; values 0.020, 0.050 for 1.0 s, 0.2 on `lag_max_s`; `drift_action: Literal["warn", "stop"] = "warn"`).
   `class PollHealth(link_lost_s: float = 0.8)` (`ok(now)`, `failed(now)`, `lost(now) -> bool`: true when the last good answer is older than `link_lost_s`; it is asked by a timer, so it does not wait for a call to return).
 
 - [ ] **Step 1: Failing tests,** with these fixed cases: offsets `+4 ms` and `-4 ms`, `u = 1 ms` each → pass (10 ms); `+5` and `-5`, `u = 1` → fail (12 ms); one robot → pass; conditions differing in `speed` only → `[("224", "speed")]`; `music_sha256` `None` on both → no difference, `None` on one → difference; `left_plan` for `leaving="stopped_local"`, for state `paused`, for `ended` + `completed` (→ `None`), for a link lost by `PollHealth` (no good answer for 0.8 s; 0.7 s → not lost), for a status with a missing key (→ counted as a failed poll, not an exception; Review Focus 4); `action_for` for each row of the 6.10 table and for a detached member (`none`); drift 0.019 → `ok`, 0.021 → `drift`, 0.051 for 0.9 s → `drift`, for 1.0 s → `out_of_sync` and `stop=False`, `lag_max_s` 0.21 on one robot → `stop=True`, `drift_action="stop"` → `stop=True` at `out_of_sync`.
@@ -406,6 +422,8 @@ def test_stale_ids(executor): ...   # commit/stop_run/cancel of the run before l
   One poll thread per robot (5 Hz; 10 Hz and `sync_keepalive` for the members the fleet wants to keep playing; one call in flight per robot). One lock makes `play_motion_all` single: a second call while a run is being set up or is active returns `"A synchronized run is already active (<name>); nothing started."`.
   `stop_one` on a sync member = a person's stop: `stop_run(run_id)` to every member at once. `stop_one` on a detached or independent robot = `stop_motion()` once. `stop_motion_all` = for each robot, `stop_run(current id)` if it has a run, sent at once to all, plus `stop_motion()` to detached robots.
 
+- [ ] **Step 0 (C2 review additions):** `SonicMotionSkills._follow` ends with the module (a stop event checked each poll; `stop()` joins it); its status call uses the Task 1 call helper with a timeout, so "link lost" takes about `3 × (poll + timeout)` and the test asserts that bound; a malformed status (not a dict, missing keys, wrong types) counts as a failed read, never an exception out of the thread; 100 plays in a row leave no follow thread and no callback behind.
+- [ ] **Step 0b (C2 review; DriftWatch itself is Task 8):** the poll feeds DriftWatch both measures: `start_error_s` (first play send minus `T`, per robot) and `lag_s` (since the first play send). The fleet's drift is `max_i(start_error_i + lag_i) - min_i(start_error_i + lag_i)`; the DriftWatch of Task 8 takes these sums, and its tests include a case where the lags are equal and the start errors differ.
 - [ ] **Step 0: Before the poll loop (C1 review).** (a) Callback growth: with the toy graph of Task 1, call a busy instance 600 times with a 0.3 s timeout (one minute of 10 Hz timeouts), then 600 good calls. Record the size of the RPC layer's response map (or whatever holds pending callbacks; find it in `dimos/protocol/rpc/`), thread count and open file count before and after. Pass: no growth beyond a fixed small number. If it grows, fix it in the fleet's call helper (or report the RPC layer bug at C3) before Step 3. (b) The slot limit is one constant, `MAX_FLEET_ROBOTS = 8`, beside the slots; `dance_fleet_parts` raises at build for 9 or more robots with a message naming the limit.
 - [ ] **Step 1: Failing tests** (fixture `dance_fleet` with both robots, the fleet module added; switches through `sync_test_switches`):
 
