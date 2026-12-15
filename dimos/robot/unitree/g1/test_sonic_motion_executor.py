@@ -183,6 +183,8 @@ STATUS_KEYS = {
     "sampled_wall_s",
     "leaving",
     "last",
+    "sync",
+    "start_error_s",
 }
 
 

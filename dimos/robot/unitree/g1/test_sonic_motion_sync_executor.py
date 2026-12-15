@@ -1,0 +1,502 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The executor's side of a synchronized run (fleet motion design 6.5-6.7, 6.10-6.11; plan Task 7)
+against a fake deploy. The pure slot rules are in test_sonic_motion_sync.py."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import threading
+import time
+from typing import Any
+import uuid
+
+import numpy as np
+import pytest
+import requests
+
+from dimos.core.global_config import GlobalConfig
+from dimos.robot.unitree.g1 import sonic_motion_player
+from dimos.robot.unitree.g1.sonic_motion_player import SYNC_PAUSE, SonicMotionExecutor
+from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
+from dimos.robot.unitree.g1.test_sonic_motion_executor import _phase_is
+from dimos.robot.unitree.g1.test_sonic_motion_player import (
+    FAST,
+    FakeDeploy,
+    _assert_safe_ending,
+    _free_port,
+    _joint_pos,
+    _kind,
+    _make_kit,
+)
+
+
+@pytest.fixture
+def kit(tmp_path: Path) -> Path:
+    return _make_kit(tmp_path)
+
+
+@pytest.fixture
+def deploy() -> Iterator[FakeDeploy]:
+    d = FakeDeploy()
+    yield d
+    d.close()
+
+
+@contextmanager
+def _sync_executor(
+    kit: Path, deploy: FakeDeploy, **config: Any
+) -> Iterator[tuple[SonicMotionExecutor, str]]:
+    port = _free_port()
+    executor = SonicMotionExecutor(
+        kit_dir=kit,
+        reference_port=deploy.reference_port,
+        feedback_endpoint=deploy.endpoint,
+        local_control_port=port,
+        **(FAST | config),
+    )
+    executor.start()
+    url = f"http://127.0.0.1:{port}"
+    try:
+        wait_until(executor._fresh)
+        time.sleep(0.2)
+        wait_until(lambda: executor._engage().startswith("Engaged"))
+        yield executor, url
+    finally:
+        executor.stop()
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex
+
+
+def _prepare_commit(
+    executor: SonicMotionExecutor, name: str = "wave", lead: float = 2.0, music: bool = False
+) -> tuple[str, float]:
+    run_id, start = _new_id(), time.time() + lead
+    reply = executor.sync_prepare(run_id, name, music, start)
+    assert reply["ok"], reply
+    assert executor.sync_commit(run_id)["ok"]
+    return run_id, start
+
+
+def _keep_alive(executor: SonicMotionExecutor, run_id: str, until: Any) -> None:
+    while not until():
+        executor.sync_keepalive(run_id)
+        time.sleep(0.1)
+
+
+def _first_play_recv(deploy: FakeDeploy) -> float:
+    """Receive time (monotonic) of the first pose window that differs from the hold pose."""
+    first = None
+    for t, p in deploy.log:
+        if _kind(p) != "pose":
+            continue
+        if first is None:
+            first = _joint_pos(p)
+            continue
+        if not np.array_equal(_joint_pos(p), first):
+            return t  # the first play window: the cursor has moved off the start pose
+    raise AssertionError("no play windows")
+
+
+def _last(executor: SonicMotionExecutor) -> dict[str, Any]:
+    wait_until(lambda: executor._run is None and executor._pending is None, WAIT_S)
+    last = executor.get_motion_status()["last"]
+    assert last is not None
+    return dict(last)
+
+
+def test_prepare_reports_the_play_conditions(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        reply = executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)
+        status = executor.get_motion_status()
+        executor.sync_cancel(run_id)
+    c = reply["conditions"]
+    assert (
+        c["motion_sha256"] == hashlib.sha256((kit / "motion" / "wave.npz").read_bytes()).hexdigest()
+    )
+    assert (
+        c["music_sha256"]
+        == hashlib.sha256((kit / "music" / "wave_x1.wav").read_bytes()).hexdigest()
+    )
+    assert c["speed"] == 1.0 and c["hold_s"] == FAST["hold_s"] and c["revision"]
+    assert c["frames"] > 0 and c["duration_s"] > 0
+    assert status["state"] == "prepared" and status["sync"] and status["run_id"] == run_id
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_uncommitted_run_never_reaches_the_deploy(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        assert executor.sync_prepare(run_id, "wave", False, time.time() + 2.0)["ok"]
+        last = _last(executor)
+        assert executor.get_motion_status()["state"] == "idle"
+        assert not executor.sync_commit(run_id)["ok"]  # after the self-cancel: a stale id
+    assert last["end_reason"] == "sync_cancelled" and "no commit" in last["text"]
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+    assert sum(_kind(p) == "command" and p[-1] == 0 for _, p in deploy.log) == 0  # no pose mode
+
+
+def test_first_play_send_is_at_T(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, start = _prepare_commit(executor, lead=2.0)
+        t_start = time.monotonic() + (start - time.time())
+        _keep_alive(executor, run_id, lambda: executor._run is None and executor._pending is None)
+        last = executor.get_motion_status()["last"]
+        run_error = executor._last
+    assert last["end_reason"] == "completed", last
+    first = _first_play_recv(deploy)
+    assert abs(first - t_start) < 0.010, first - t_start
+    poses = [t for t, p in deploy.log if _kind(p) == "pose"]
+    gaps = np.diff(poses)
+    assert gaps.min() >= 0.012 and gaps.max() <= 0.045, (gaps.min(), gaps.max())
+    assert run_error is not None
+
+
+def test_start_error_is_reported(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, _ = _prepare_commit(executor, lead=2.0)
+        reading = {}
+
+        def playing() -> bool:
+            s = executor.get_motion_status()
+            if s["state"] == "play" and s["start_error_s"] is not None:
+                reading.update(s)
+                return True
+            return False
+
+        _keep_alive(executor, run_id, playing)
+        executor.stop_run(run_id)
+        _keep_alive(executor, run_id, lambda: executor._run is None)
+    assert abs(reading["start_error_s"]) < 0.002, reading["start_error_s"]
+    assert abs(reading["lag_s"]) < 0.01
+
+
+def test_wall_clock_step_after_prepare_does_not_move_the_start(
+    kit: Path, deploy: FakeDeploy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, start = _prepare_commit(executor, lead=2.0)
+        t_start = time.monotonic() + (start - time.time())
+        real = time.time
+        monkeypatch.setattr(time, "time", lambda: real() + 5.0)  # chrony steps the clock
+        _keep_alive(executor, run_id, lambda: executor._run is None and executor._pending is None)
+        monkeypatch.setattr(time, "time", real)
+    assert abs(_first_play_recv(deploy) - t_start) < 0.010
+
+
+def test_gate_hashes_the_bytes_it_plays(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        reply = executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)
+        motion = kit / "motion" / "wave.npz"
+        stat = motion.stat()
+        motion.write_bytes(b"replaced after the prepare")
+        os.utime(motion, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        played = (executor._pending.private_dir / "motion.npz").read_bytes()  # type: ignore[union-attr]
+        executor.sync_cancel(run_id)
+    assert hashlib.sha256(played).hexdigest() == reply["conditions"]["motion_sha256"]
+
+
+def test_music_played_is_the_music_hashed(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, _ = _prepare_commit(executor, lead=2.0, music=True)
+        conditions = executor._prepared_reply["conditions"]  # type: ignore[index]
+        wav = kit / "music" / "wave_x1.wav"
+        stat = wav.stat()
+        wav.write_bytes(b"RIFX")  # same size, other bytes
+        os.utime(wav, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        log = kit / "music.log"
+        _keep_alive(executor, run_id, log.exists)
+        args = log.read_text().split()
+        played = Path(args[2])  # pid, iface, wav, offset, volume
+        played_hash = hashlib.sha256(played.read_bytes()).hexdigest()
+        executor.stop_run(run_id)
+        _keep_alive(executor, run_id, lambda: executor._run is None)
+    assert played != wav and played_hash == conditions["music_sha256"]
+    assert not played.exists()  # the private copy is gone with the run
+
+
+def test_cancel_in_hold_goes_to_planner(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, _ = _prepare_commit(executor, lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "hold"))
+        executor.sync_cancel(run_id)
+        last = _last(executor)
+    assert last["end_reason"] == "sync_cancelled", last
+    poses = [p for _, p in deploy.log if _kind(p) == "pose"]
+    assert poses and all(np.ptp(_joint_pos(p), 0).max() == 0 for p in poses)
+
+
+def test_cancel_in_play_is_the_ordinary_stop(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        executor.sync_cancel(run_id)
+        last = _last(executor)
+    assert last["end_reason"] == "sync_cancelled" and "stopped at" in last["text"], last
+    _assert_safe_ending(deploy.log)
+
+
+def test_contact_lost_before_the_start_drops_the_run(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        _prepare_commit(executor, lead=3.0)  # no keepalives at all
+        last = _last(executor)
+    assert last["end_reason"] == "fleet_lost", last
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_contact_lost_in_play_ends_with_fleet_lost(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        t_last = time.monotonic()  # the keepalives stop here
+        wait_until(lambda: executor.get_motion_status()["leaving"] == "fleet_lost", 2.0)
+        entered = time.monotonic() - t_last
+        last = _last(executor)
+    assert 0.9 <= entered <= 1.2, entered
+    assert last["end_reason"] == "fleet_lost", last
+    _assert_safe_ending(deploy.log)
+
+
+def test_executor_refuses_rpc_pause_of_a_sync_member(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        assert executor.pause_motion() == SYNC_PAUSE
+        status = executor.get_motion_status()
+        assert status["leaving"] == "" and not status["detached"] and _phase_is(executor, "play")
+        executor.stop_run(run_id)
+        _keep_alive(executor, run_id, lambda: executor._run is None)
+
+
+def test_local_pause_detaches(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, _ = _prepare_commit(executor, name="wave", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        assert requests.post(url + "/pause", timeout=5).json()["text"].startswith("pause requested")
+        status = executor.get_motion_status()
+        assert status["detached"] and status["leaving"] == "paused"
+        assert status["fleet_contact_fresh"] is None
+        assert executor.sync_keepalive(run_id)["renewed"] is False
+        wait_until(lambda: _phase_is(executor, "paused"))
+        time.sleep(1.3)  # past the lease: nothing happens to a detached member
+        assert _phase_is(executor, "paused") and executor.get_motion_status()["leaving"] == "paused"
+        # A second local pause holds; a person's stop ends it.
+        assert requests.post(url + "/pause", timeout=5).json()["text"].startswith("paused at")
+        executor.stop_motion()
+        last = _last(executor)
+    assert last["end_reason"] == "stopped_by_request", last
+
+
+def test_refused_local_pause_does_not_detach(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, _ = _prepare_commit(executor, lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "hold"))
+        assert requests.post(url + "/pause", timeout=5).json()["text"].startswith("Not playing yet")
+        status = executor.get_motion_status()
+        assert not status["detached"] and status["leaving"] == ""
+        _keep_alive(executor, run_id, lambda: executor._run is None)
+        assert executor.get_motion_status()["last"]["end_reason"] == "completed"
+
+
+def test_stale_ids(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        old, _ = _prepare_commit(executor, lead=1.6)
+        executor.sync_cancel(old)
+        _last(executor)
+        new, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        _keep_alive(executor, new, lambda: _phase_is(executor, "play"))
+        assert not executor.sync_commit(old)["ok"]
+        assert executor.stop_run(old) == {"ok": False, "text": "not current"}
+        assert executor.sync_cancel(old)["text"] == "nothing to cancel"
+        assert not executor.sync_prepare(old, "wave", False, time.time() + 3)["ok"]
+        assert executor.get_motion_status()["leaving"] == "" and _phase_is(executor, "play")
+        executor.stop_run(new)
+        _keep_alive(executor, new, lambda: executor._run is None)
+
+
+def test_duplicate_prepare_and_commit_change_nothing(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, start = _new_id(), time.time() + 3.0
+        first = executor.sync_prepare(run_id, "wave", False, start)
+        assert executor.sync_prepare(run_id, "wave", False, start + 5) == first
+        c1, c2 = executor.sync_commit(run_id), executor.sync_commit(run_id)
+        assert c1 == c2 and c1["ok"]
+        other = executor.sync_prepare(_new_id(), "wave", False, start)
+        assert not other["ok"] and "busy" in other["text"]
+        executor.sync_cancel(run_id)
+
+
+def test_play_refused_while_a_sync_run_is_prepared(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)
+        reply = executor.play("wave", music=False)
+        executor.sync_cancel(run_id)
+    assert not reply["ok"] and "synchronized run is prepared" in reply["text"]
+
+
+def test_heartbeat_expiry_while_committed_drops_the_run(
+    kit: Path, deploy: FakeDeploy, mocker: Any
+) -> None:
+    mocker.patch(
+        "dimos.robot.unitree.g1.sonic_motion_player.subscribe_root_heartbeat",
+        return_value=lambda: None,
+    )
+    with _sync_executor(
+        kit, deploy, require_root_heartbeat=True, g=GlobalConfig(zenoh_domain="run-1")
+    ) as (executor, _):
+        for seq in range(1, 4):
+            executor._on_heartbeat(seq)
+        run_id, _ = _prepare_commit(executor, lead=3.0)
+        executor.sync_keepalive(run_id)  # the fleet is alive; only the root heartbeat stops
+        last = _last(executor)
+    assert last["end_reason"] == "heartbeat_expired", last
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_test_switches(kit: Path, deploy: FakeDeploy, tmp_path: Path) -> None:
+    switches = tmp_path / "switches.json"
+    with _sync_executor(kit, deploy, sync_test_switches=switches) as (executor, _):
+        run_id = _new_id()
+        executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)
+        switches.write_text(json.dumps({"drop_commit": True}))
+        with pytest.raises(RuntimeError, match="commit was dropped"):
+            executor.sync_commit(run_id)
+        switches.write_text(json.dumps({"drop_cancel": True, "clock_offset_s": 0.015}))
+        with pytest.raises(RuntimeError, match="cancel was dropped"):
+            executor.sync_cancel(run_id)
+        assert abs(executor.clock_probe()["wall_s"] - time.time() - 0.015) < 0.005
+        switches.write_text("{}")
+        executor.sync_cancel(run_id)
+
+
+def test_end_reason_priority(kit: Path, deploy: FakeDeploy) -> None:
+    """The first applied stop names the end; later stops and retries do not; a fault seen later
+    (the deploy feedback lost) does, because a fault is named first."""
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        run = executor._run
+        assert run is not None
+        executor._request_stop(run, "fleet_lost")
+        wait_until(lambda: run.leaving == "fleet_lost", 1.0)
+        requests.post(url + "/stop", timeout=5)
+        executor.sync_cancel(run_id)
+        executor.stop_run(run_id)
+        assert _last(executor)["end_reason"] == "fleet_lost"
+        run_id, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        executor.sync_cancel(run_id)
+        deploy.silent.set()  # the feedback is lost during the ending
+        assert _last(executor)["end_reason"] == "feedback_lost"
+
+
+@pytest.mark.parametrize("stage", ["prepared", "committed"])
+@pytest.mark.parametrize("how", ["local /stop", "local /freeze", "stop_motion RPC"])
+def test_person_stop_drops_a_scheduled_run(
+    kit: Path, deploy: FakeDeploy, stage: str, how: str
+) -> None:
+    """C3 review R1: a stop before the hold time cancels the scheduled start."""
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, start = _new_id(), time.time() + 2.0
+        assert executor.sync_prepare(run_id, "wave", False, start)["ok"]
+        if stage == "committed":
+            assert executor.sync_commit(run_id)["ok"]
+            executor.sync_keepalive(run_id)
+        assert executor.get_motion_status()["state"] == stage
+        if how == "stop_motion RPC":
+            reply = executor.stop_motion()
+        else:
+            reply = requests.post(url + how.split()[1], timeout=5).json()["text"]
+        assert "dropped before the start" in reply, reply
+        last = executor.get_motion_status()["last"]
+        reason = "stopped_by_request" if how == "stop_motion RPC" else "stopped_local"
+        assert last["run_id"] == run_id and last["end_reason"] == reason, last
+        while time.time() < start + 0.5:  # past T: the fleet keeps renewing; nothing starts
+            executor.sync_keepalive(run_id)
+            time.sleep(0.1)
+        assert executor.get_motion_status()["state"] == "idle"
+        assert not executor.sync_commit(run_id)["ok"]
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_unconfirmed_commit_drops_at_the_hold_time(kit: Path, deploy: FakeDeploy) -> None:
+    """C3 review R3: committed, then nothing from the fleet (its commit elsewhere failed)."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        assert executor.sync_prepare(run_id, "wave", False, time.time() + 1.6)["ok"]
+        assert executor.sync_commit(run_id)["ok"]
+        last = _last(executor)
+    assert last["end_reason"] in ("sync_cancelled", "fleet_lost"), last
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_scheduled_run_stop_during_a_transmit_stall(kit: Path, deploy: FakeDeploy) -> None:
+    """The stop never waits on the executor lock (a stalled transmit thread holds it); the
+    drop is applied at the next tick, before any start."""
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, start = _new_id(), time.time() + 3.0
+        assert executor.sync_prepare(run_id, "wave", False, start)["ok"]
+        assert executor.sync_commit(run_id)["ok"]
+        executor.sync_keepalive(run_id)
+        with executor._lock:  # what a send stuck inside the transmit tick looks like
+            t0 = time.monotonic()
+            reply = requests.post(url + "/stop", timeout=10).json()["text"]
+            assert time.monotonic() - t0 < 2.0
+        assert "recorded but not processed" in reply, reply
+        last = _last(executor)
+    assert last["run_id"] == run_id and last["end_reason"] == "stopped_local", last
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_stop_at_the_scheduled_to_running_handover(
+    kit: Path, deploy: FakeDeploy, mocker: Any
+) -> None:
+    """C3.1 review R10: a lock-free stop arriving while the hold begins is never lost. A hook
+    in the supervisor thread's start (inside the handover, under the executor lock) records
+    what a stop would see and fires one from another thread."""
+    seen: list[tuple[bool, bool]] = []
+    replies: list[str] = []
+    real_thread = threading.Thread
+
+    with _sync_executor(kit, deploy) as (executor, url):
+
+        class Hooked(real_thread):  # type: ignore[valid-type, misc]
+            def start(self) -> None:
+                if self.name.startswith("motion-"):
+                    seen.append((executor._pending is not None, executor._run is not None))
+                    stopper = real_thread(
+                        target=lambda: replies.append(executor._local_stop()), daemon=True
+                    )
+                    stopper.start()
+                    stopper.join(0.05)  # it runs inside the handover (the lock is held here)
+                super().start()
+
+        mocker.patch.object(sonic_motion_player.threading, "Thread", Hooked)
+        run_id, _ = _prepare_commit(executor, lead=1.6)
+        _keep_alive(executor, run_id, lambda: bool(seen))
+        last = _last(executor)
+    assert seen and any(seen[0]), seen  # never both empty at the handover
+    assert last["run_id"] == run_id and last["end_reason"] == "stopped_local", (last, replies)
+    assert replies and "No motion is running" not in replies[0], replies

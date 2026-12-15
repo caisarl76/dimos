@@ -61,7 +61,7 @@ def serve(executor: SonicMotionExecutor, port: int) -> Callable[[], None]:
             if self.path != "/status":
                 self._json(404, {"text": f"Unknown path {self.path}"})
                 return
-            self._json(200, executor.get_motion_status())
+            self._json(200, executor._status())
 
         def _json(self, code: int, body: dict[str, Any]) -> None:
             data = json.dumps(body).encode()
