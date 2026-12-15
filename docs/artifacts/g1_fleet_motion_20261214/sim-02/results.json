@@ -1,0 +1,337 @@
+{
+  "net_cut_222": {
+    "passed": true,
+    "isolated": true,
+    "links_outside": [],
+    "stop_entered_s": {
+      "222": 0.954,
+      "224": 0.955
+    },
+    "robot_222": {
+      "stop_entered_s": 0.954,
+      "first_planner_command_s": 4.291,
+      "planner_commands": 5,
+      "end_reason": "fleet_lost",
+      "confirmed": true,
+      "verdict": "catch_long stopped at 1.96 s; control returned to SONIC's planner (max tick gap 22 ms)"
+    },
+    "robot_224_end_reason": "stopped_by_request",
+    "robot_222_heartbeat_expiries": 1,
+    "next_run_after_repair": "Synchronized run bc8adb48 of catch_long starts in 6.0 s on r",
+    "duration_s": 30.9
+  },
+  "net_delay_222": {
+    "passed": false,
+    "isolated": true,
+    "links_outside": [],
+    "stop_entered_s": {
+      "222": 1.552,
+      "224": 1.553
+    },
+    "robot_222": {
+      "stop_entered_s": 1.552,
+      "first_planner_command_s": 4.891,
+      "planner_commands": 5,
+      "end_reason": "fleet_lost",
+      "confirmed": true,
+      "verdict": "catch_long stopped at 2.56 s; control returned to SONIC's planner (max tick gap 21 ms)"
+    },
+    "robot_224_end_reason": "stopped_by_request",
+    "robot_222_heartbeat_expiries": 0,
+    "next_run_after_repair": "Synchronized run 90193ce4 of catch_long starts in 6.0 s on r",
+    "duration_s": 30.6
+  },
+  "clock_offset": {
+    "passed": true,
+    "reply": "Clock check failed: clock check: 222-224 error 15.4 ms (offsets +0.0/+15.0 ms, uncertainty 0.2/0.2 ms), limit 10.0 ms. Nothing started.",
+    "duration_s": 6.6
+  },
+  "sync_start_x10": {
+    "passed": true,
+    "runs": [
+      {
+        "run": 0,
+        "reply": "Synchronized run 466f7afe of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.001,
+        "first_pose_change_skew_ms": 0.409,
+        "start_error_ms": {
+          "222": 0.711,
+          "224": 0.711
+        }
+      },
+      {
+        "run": 1,
+        "reply": "Synchronized run 28062eb6 of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.476,
+        "first_pose_change_skew_ms": 0.012,
+        "start_error_ms": {
+          "222": 1.186,
+          "224": 0.705
+        }
+      },
+      {
+        "run": 2,
+        "reply": "Synchronized run bde2301a of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.127,
+        "first_pose_change_skew_ms": 0.098,
+        "start_error_ms": {
+          "222": 0.688,
+          "224": 0.823
+        }
+      },
+      {
+        "run": 3,
+        "reply": "Synchronized run b73bf934 of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.133,
+        "first_pose_change_skew_ms": 0.008,
+        "start_error_ms": {
+          "222": 1.27,
+          "224": 1.394
+        }
+      },
+      {
+        "run": 4,
+        "reply": "Synchronized run b949deff of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.135,
+        "first_pose_change_skew_ms": 0.093,
+        "start_error_ms": {
+          "222": 0.853,
+          "224": 0.717
+        }
+      },
+      {
+        "run": 5,
+        "reply": "Synchronized run 6511d9ba of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.011,
+        "first_pose_change_skew_ms": 0.266,
+        "start_error_ms": {
+          "222": 0.72,
+          "224": 0.719
+        }
+      },
+      {
+        "run": 6,
+        "reply": "Synchronized run fc64a84f of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 2.061,
+        "first_pose_change_skew_ms": 0.005,
+        "start_error_ms": {
+          "222": 0.907,
+          "224": 0.931
+        }
+      },
+      {
+        "run": 7,
+        "reply": "Synchronized run 180cb425 of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.195,
+        "first_pose_change_skew_ms": 0.01,
+        "start_error_ms": {
+          "222": 0.932,
+          "224": 0.727
+        }
+      },
+      {
+        "run": 8,
+        "reply": "Synchronized run 9c57578a of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.052,
+        "first_pose_change_skew_ms": 0.145,
+        "start_error_ms": {
+          "222": 0.958,
+          "224": 0.885
+        }
+      },
+      {
+        "run": 9,
+        "reply": "Synchronized run fa392293 of wave_x3 starts in 5.9 s on robo",
+        "first_play_window_skew_ms": 0.012,
+        "first_pose_change_skew_ms": 0.005,
+        "start_error_ms": {
+          "222": 0.741,
+          "224": 0.72
+        }
+      }
+    ],
+    "duration_s": 111.4
+  },
+  "prepare_cancel_x50": {
+    "passed": true,
+    "private_dirs_before_after": [
+      0,
+      0
+    ],
+    "idle_stream_max_gap_ms": {
+      "222": 26.4,
+      "224": 21.7
+    },
+    "runs_set_up": 50,
+    "pose_mode_commands": false,
+    "music_bytes": 33554432,
+    "play_motion_all_s": {
+      "median": 0.065,
+      "max": 0.071
+    },
+    "duration_s": 22.4
+  },
+  "stall_100ms": {
+    "passed": true,
+    "lag_s": 0.0893,
+    "lag_max_s": 0.0898,
+    "observed_after_stall_end_s": {
+      "drift": 0.06,
+      "out_of_sync": 1.02
+    },
+    "how": "first sight in fleet_motion_status, polled every 50 ms from the stall's end",
+    "show_went_on": true,
+    "duration_s": 18.6
+  },
+  "stall_300ms_x10": {
+    "passed": true,
+    "runs": [
+      {
+        "run": 0,
+        "other_stopped_s": 0.392,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run 5186d1ab catch_long: done, drift 278 ms (drift), drift 278 ms or a robot ran late"
+      },
+      {
+        "run": 1,
+        "other_stopped_s": 0.37,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run 57f3fa52 catch_long: done, drift 302 ms (drift), drift 302 ms or a robot ran late"
+      },
+      {
+        "run": 2,
+        "other_stopped_s": 0.371,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run bae3e1e7 catch_long: done, drift 284 ms (drift), drift 284 ms or a robot ran late"
+      },
+      {
+        "run": 3,
+        "other_stopped_s": 0.381,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run 0c5a559b catch_long: done, drift 286 ms (drift), drift 286 ms or a robot ran late"
+      },
+      {
+        "run": 4,
+        "other_stopped_s": 0.37,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run b286cdef catch_long: done, drift 298 ms (drift), drift 298 ms or a robot ran late"
+      },
+      {
+        "run": 5,
+        "other_stopped_s": 0.386,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run 947cf3f6 catch_long: done, drift 285 ms (drift), drift 285 ms or a robot ran late"
+      },
+      {
+        "run": 6,
+        "other_stopped_s": 0.347,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run b7688e60 catch_long: done, drift 287 ms (drift), drift 287 ms or a robot ran late"
+      },
+      {
+        "run": 7,
+        "other_stopped_s": 0.38,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run dc06b213 catch_long: done, drift 290 ms (drift), drift 290 ms or a robot ran late"
+      },
+      {
+        "run": 8,
+        "other_stopped_s": 0.365,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run 19af5092 catch_long: done, drift 293 ms (drift), drift 293 ms or a robot ran late"
+      },
+      {
+        "run": 9,
+        "other_stopped_s": 0.348,
+        "ends": {
+          "222": "stopped_by_request",
+          "224": "stopped_by_request"
+        },
+        "fleet_status": "sync run 98eb1e2b catch_long: done, drift 297 ms (drift), drift 297 ms or a robot ran late"
+      }
+    ],
+    "duration_s": 115.6
+  },
+  "fleet_worker_kill": {
+    "passed": true,
+    "reply": "Synchronized run e37c037d of catch_long starts in 6.0 s on robots 222, 224 (no music); clock check: 222-224 error 0.4 ms (offsets +0.0/+0.0 ms, uncertainty 0.2/0.2 ms), limit 10.0 ms.",
+    "stop_entered_s": {
+      "222": 0.961,
+      "224": 0.962
+    },
+    "end_reasons": {
+      "222": "fleet_lost",
+      "224": "fleet_lost"
+    },
+    "duration_s": 18.3
+  },
+  "root_kill_play": {
+    "passed": true,
+    "bad_hit": {
+      "stop_entered_s": 0.92,
+      "first_planner_command_s": 4.259,
+      "planner_commands": 5,
+      "end_reason": "heartbeat_expired",
+      "confirmed": true,
+      "verdict": "bad_hit stopped at 2.92 s; control returned to SONIC's planner (max tick gap 21 ms)",
+      "leaving": "heartbeat_expired"
+    },
+    "catch_long": {
+      "stop_entered_s": 0.916,
+      "first_planner_command_s": 4.254,
+      "planner_commands": 5,
+      "end_reason": "heartbeat_expired",
+      "confirmed": true,
+      "verdict": "catch_long stopped at 2.92 s; control returned to SONIC's planner (max tick gap 21 ms)",
+      "leaving": "heartbeat_expired"
+    },
+    "duration_s": 30.5
+  },
+  "root_pause": {
+    "passed": true,
+    "stop_entered_s": 1.017,
+    "first_planner_command_s": 4.355,
+    "planner_commands": 5,
+    "end_reason": "heartbeat_expired",
+    "confirmed": true,
+    "verdict": "bad_hit stopped at 2.02 s; control returned to SONIC's planner (max tick gap 21 ms)",
+    "pose_mode_commands_in_10_s_after": 0,
+    "duration_s": 24.4
+  },
+  "root_stop_midplay": {
+    "passed": true,
+    "executor_pid": 841155,
+    "planner_commands": 5,
+    "last_planner_command_s": 3.761,
+    "executor_exited_s": 3.938,
+    "fragment_tree_exited_s": 4.331,
+    "duration_s": 13.2
+  }
+}

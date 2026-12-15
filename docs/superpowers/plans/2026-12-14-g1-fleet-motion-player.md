@@ -565,3 +565,20 @@ def test_html_has_no_fleet_logic(page_html):                      # no "sync_", 
 | 6.13 blueprint, validators | 6, 9, 11 |
 | 7 P0-P7 | 0, 1, 2, 4, 5-6, 9, 10, 11, 12 |
 | 8 preflight | 12 |
+
+### Changes made during C4 (Task 10) and its review
+
+- Harness `demo_fleet_dance_sim.py` and launcher `docs/artifacts/g1_fleet_motion_20261214/run-fleet-dance.sh`;
+  results and limits in that folder's README. Real faults only (signals, iptables DROP, tc netem delay).
+- C4 review R1: the fleet worker to kill is picked only from this run's log, this stack's workstation
+  Host tree, younger than the stack (`select_fleet_pid`, unit test); none or two candidates fail the case.
+- R2: launcher `set -euo pipefail`; exit 0 / 1 (unknown case) / 124 (timeout) checked. On SIGTERM the
+  harness ignores the second SIGTERM `timeout` sends to the group and finishes its cleanup.
+- R3: first play window (first frame + hold ticks) and first pose change are reported apart.
+- R4/R5: stall_300ms checks both end reasons and the fleet's drift reason; stall_100ms reports when each
+  mark was first seen and fails if out_of_sync shows before 0.9 s.
+- R6: root_stop_midplay times the executor's own process (bound to the reference port) apart from the
+  fragment tree.
+- Added: net_cut_222, net_delay_222 (222 on its own workstation port, isolation checked); 32 MiB music.
+- Found by the harness: stop times must be read for both robots in one loop (sequential reads made the
+  second robot's time the harness's). The fake deploy log is in microseconds (ms hid the skew).

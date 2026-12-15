@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+import os
 import threading
 import time
 from typing import Any, Literal, Protocol
@@ -166,6 +167,7 @@ class SonicMotionFleet(Module):
         for rid in ids:
             self._spawn(f"fleet-poll-{rid}", self._poll, rid)
         self._spawn("fleet-coordinator", self._coordinate)
+        logger.info("Fleet module started", pid=os.getpid(), robots=ids)
 
     @rpc
     def stop(self) -> None:

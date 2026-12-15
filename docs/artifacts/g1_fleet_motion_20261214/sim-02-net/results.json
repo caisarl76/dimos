@@ -1,0 +1,57 @@
+{
+  "net_cut_222": {
+    "passed": true,
+    "isolated": true,
+    "links_outside": [],
+    "stop_entered_s": {
+      "224": 0.758,
+      "222": 0.937
+    },
+    "robot_222": {
+      "stop_entered_s": 0.937,
+      "first_planner_command_s": 4.274,
+      "planner_commands": 5,
+      "end_reason": "fleet_lost",
+      "confirmed": true,
+      "verdict": "catch_long stopped at 1.94 s; control returned to SONIC's planner (max tick gap 22 ms)"
+    },
+    "robot_224_end_reason": "stopped_by_request",
+    "robot_222_heartbeat_expiries": 1,
+    "next_run_after_repair": "Synchronized run b1ab3fd2 of catch_long starts in 6.0 s on r",
+    "duration_s": 30.9
+  },
+  "net_delay_222": {
+    "passed": true,
+    "isolated": true,
+    "links_outside": [],
+    "stop_entered_s": {
+      "224": 0.737,
+      "222": 1.522
+    },
+    "robot_222": {
+      "stop_entered_s": 1.522,
+      "first_planner_command_s": 4.86,
+      "planner_commands": 5,
+      "end_reason": "fleet_lost",
+      "confirmed": true,
+      "verdict": "catch_long stopped at 2.52 s; control returned to SONIC's planner (max tick gap 28 ms)"
+    },
+    "robot_224_end_reason": "stopped_by_request",
+    "robot_222_heartbeat_expiries": 0,
+    "next_run_after_repair": "Synchronized run 37ab4709 of catch_long starts in 6.0 s on r",
+    "duration_s": 30.7
+  },
+  "fleet_worker_kill": {
+    "passed": true,
+    "reply": "Synchronized run 5fd5b55a of catch_long starts in 6.0 s on robots 222, 224 (no music); clock check: 222-224 error 0.4 ms (offsets +0.0/+0.0 ms, uncertainty 0.2/0.2 ms), limit 10.0 ms.",
+    "stop_entered_s": {
+      "222": 0.962,
+      "224": 0.963
+    },
+    "end_reasons": {
+      "222": "fleet_lost",
+      "224": "fleet_lost"
+    },
+    "duration_s": 18.3
+  }
+}
