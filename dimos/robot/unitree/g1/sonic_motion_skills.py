@@ -22,11 +22,11 @@ result of a play comes back as a tool update when the executor reports that run 
 from __future__ import annotations
 
 import threading
-import time
 from typing import Any, Protocol
 
 from dimos.agents.annotation import skill
 from dimos.agents.capabilities import CAP_MOVEMENT
+from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
@@ -37,6 +37,7 @@ TOOL = "play_motion"
 LINK_LOST = "Link to the robot lost; the result is unknown."
 NOT_REPORTED = "The robot no longer reports this motion; the result is unknown."
 SYNC_PAUSE = "A synchronized run cannot be paused from the workstation."
+STOPPED = "The workstation side stopped; the robot's result is not known here."
 
 
 class MotionExecutorSpec(Spec, Protocol):
@@ -47,9 +48,15 @@ class MotionExecutorSpec(Spec, Protocol):
     def list_motions(self) -> list[str]: ...
 
 
+class FleetStopSpec(Spec, Protocol):
+    def stop_one(self, robot: str) -> str: ...
+
+
 class SonicMotionSkillsConfig(ModuleConfig):
+    robot_id: str = ""  # this robot's id in the fleet (for the fleet's stop)
     poll_s: float = 0.2  # status poll while a play is followed (5 Hz)
     lost_after: int = 3  # failed status reads in a row that end the follow as "link lost"
+    call_timeout_s: float = 0.3  # per status read; "link lost" takes about 3 x (poll + this)
 
 
 class SonicMotionSkills(Module):
@@ -57,6 +64,19 @@ class SonicMotionSkills(Module):
 
     config: SonicMotionSkillsConfig
     _executor: MotionExecutorSpec
+    _fleet: FleetStopSpec | None = None  # the workstation's fleet module, when there is one
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._halt = threading.Event()  # set by stop(): every follow thread ends
+        self._follows: set[threading.Thread] = set()
+
+    @rpc
+    def stop(self) -> None:
+        self._halt.set()
+        for thread in list(self._follows):
+            thread.join(timeout=2.0)
+        super().stop()
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
     def play_motion(self, name: str, music: bool = True) -> str:
@@ -78,14 +98,19 @@ class SonicMotionSkills(Module):
             return text
         self.start_tool(TOOL)
         key = self._detach_stream(str(play_id))
-        threading.Thread(
+        thread = threading.Thread(
             target=self._follow, args=(key, str(play_id)), name=f"follow-{play_id}", daemon=True
-        ).start()
+        )
+        self._follows.add(thread)
+        thread.start()
         return text
 
     @skill
     def stop_motion(self) -> str:
         """Stop this robot's running motion: it slows to a stop where both feet are level, returns to the start pose, then SONIC's planner takes over standing."""
+        if self._fleet is not None and self.config.robot_id:
+            # The fleet's stop: in a synchronized run every robot stops at once (design 6.10).
+            return self._fleet.stop_one(self.config.robot_id)
         return self._executor.stop_motion()
 
     @skill
@@ -111,15 +136,30 @@ class SonicMotionSkills(Module):
                 self._tools[key] = stream
         return key
 
+    def _read_status(self) -> Any:
+        """One status read with the per-call timeout (a Spec call would wait 120 s)."""
+        proxy: Any = self._executor
+        if not hasattr(proxy, "rpc"):  # a plain object in unit tests
+            return proxy.get_motion_status()
+        result, unsubscribe = proxy.rpc.call_sync(
+            f"{proxy.remote_name}/get_motion_status",
+            ((), {}),
+            rpc_timeout=self.config.call_timeout_s,
+        )
+        unsubscribe()
+        return result
+
     def _follow(self, key: str, play_id: str) -> None:
-        """Read the status until the executor reports this play ended; send its result."""
+        """Read the status until the executor reports this play ended; send its result.
+        A failed read, a timeout or a status that is not a dict counts as one failure."""
         failed = 0
         text = LINK_LOST
         try:
-            while True:
-                time.sleep(self.config.poll_s)
+            while not self._halt.wait(self.config.poll_s):
                 try:
-                    status = self._executor.get_motion_status()
+                    status = self._read_status()
+                    if not isinstance(status, dict):
+                        raise TypeError(f"bad status {type(status).__name__}")
                     failed = 0
                 except Exception:
                     failed += 1
@@ -133,11 +173,14 @@ class SonicMotionSkills(Module):
                 if status.get("run_id") != play_id:
                     text = NOT_REPORTED
                     break
+            else:
+                text = STOPPED
         finally:
             try:
                 self.tool_update(key, text)
             finally:
                 self.stop_tool(key)
+                self._follows.discard(threading.current_thread())
 
 
 def _describe(status: dict[str, Any]) -> str:

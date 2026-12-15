@@ -1,0 +1,668 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""The workstation's fleet dance module (fleet motion design 6.1, 6.5-6.7, 6.10-6.11).
+
+Two responsibilities, kept apart in the code:
+- per robot: call one executor, read its status (a poll thread per robot);
+- the fleet: synchronized runs (checks, prepare, commit, cancel), stop propagation, the lag
+  watch (one coordinator thread). Its decisions are the pure rules of sonic_motion_fleet_core.
+
+The MCP tools and the fleet page both call this module's methods; the page holds no logic.
+It reaches each robot's executor through one optional Spec slot per robot, which the blueprint
+remaps to that robot's instance (spec 6.1, checked in step P0.5).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+import threading
+import time
+from typing import Any, Literal, Protocol
+import uuid
+
+from dimos.agents.annotation import skill
+from dimos.agents.capabilities import CAP_MOVEMENT
+from dimos.core.core import rpc
+from dimos.core.module import Module, ModuleConfig
+from dimos.robot.unitree.g1.sonic_motion_fleet_core import (
+    DriftVerdict,
+    DriftWatch,
+    PollHealth,
+    action_for,
+    clock_pairs,
+    conditions_differ,
+    left_plan,
+    ready,
+    valid_status,
+)
+from dimos.spec.utils import Spec
+from dimos.utils.logging_config import setup_logger
+
+logger = setup_logger()
+
+MAX_FLEET_ROBOTS = 8  # the executor slots below; one line each to raise
+_CLOCK_PROBES = 5
+_RESEND_S = 0.5  # a stop or cancel to a robot that did not answer is sent again this often
+# A sync member that follows the plan is in one of these states. The motion's own ending
+# (returning, settle, handback) is the plan too; an ending after a stop carries `leaving`.
+_COORD_STALE_S = 0.3  # no finished coordinator tick for this long: no keepalive goes out
+_EXPECTED = {"prepared", "committed", "hold", "play", "returning", "settle", "handback", "ended"}
+
+
+class MotionExecutorRpcSpec(Spec, Protocol):
+    def play(self, name: str, music: bool = True) -> dict[str, Any]: ...
+    def stop_motion(self) -> str: ...
+    def stop_run(self, run_id: str) -> dict[str, Any]: ...
+    def get_motion_status(self) -> dict[str, Any]: ...
+    def list_motion_files(self) -> dict[str, dict[str, Any]]: ...
+    def sync_prepare(
+        self, run_id: str, name: str, music: bool, start_wall_s: float
+    ) -> dict[str, Any]: ...
+    def sync_commit(self, run_id: str) -> dict[str, Any]: ...
+    def sync_cancel(self, run_id: str) -> dict[str, Any]: ...
+    def sync_keepalive(self, run_id: str) -> dict[str, Any]: ...
+    def clock_probe(self) -> dict[str, float]: ...
+
+
+class SonicMotionFleetConfig(ModuleConfig):
+    robot_ids: list[str] = []  # slot i is robot_ids[i]
+    lead_s: float = 6.0
+    prepare_timeout_s: float = 1.5
+    call_timeout_s: float = 0.3
+    max_pair_clock_error_s: float = 0.010
+    drift_action: Literal["warn", "stop"] = "warn"
+    poll_s: float = 0.2  # 5 Hz
+    sync_poll_s: float = 0.1  # 10 Hz for the members of a sync run
+    link_lost_s: float = 0.8
+    # A member's result that never comes (executor restarted, result replaced): after this long
+    # idle without this run's result, or this long unreachable, it counts as unknown.
+    result_wait_s: float = 2.0
+    lost_give_up_s: float = 15.0
+
+
+@dataclass
+class _Robot:
+    id: str
+    slot: int
+    health: PollHealth
+    status: dict[str, Any] | None = None
+    status_t: float = -1e9  # when the call that read it was sent (monotonic)
+    files: dict[str, dict[str, Any]] = field(default_factory=dict)
+    lost: bool = False
+
+
+@dataclass
+class _SyncRun:
+    run_id: str
+    name: str
+    music_robot: str
+    members: list[str]
+    since: float = 0.0  # when the commits went out: a status read before it is not judged
+    # setup: checks and prepares (no commit yet); committing: commits in flight; active: every
+    # commit succeeded, the leases run. A stop in setup -> cancelled; later -> stopping.
+    phase: Literal["setup", "committing", "active", "stopping", "cancelled", "done"] = "setup"
+    missing_since: dict[str, float] = field(default_factory=dict)  # robot -> since when
+    keep: set[str] = field(default_factory=set)  # members the fleet wants to keep playing
+    why: str = ""  # the first member's reason for leaving the plan
+    alarm: str = ""
+    drift: DriftVerdict | None = None
+    stop_sent: dict[str, float] = field(default_factory=dict)  # robot -> last send time
+    results: dict[str, Any] = field(default_factory=dict)  # robot -> its last result
+
+
+class SonicMotionFleet(Module):
+    """Dance commands for several robots: one robot, or all in a synchronized run."""
+
+    config: SonicMotionFleetConfig
+    _executor_0: MotionExecutorRpcSpec | None = None
+    _executor_1: MotionExecutorRpcSpec | None = None
+    _executor_2: MotionExecutorRpcSpec | None = None
+    _executor_3: MotionExecutorRpcSpec | None = None
+    _executor_4: MotionExecutorRpcSpec | None = None
+    _executor_5: MotionExecutorRpcSpec | None = None
+    _executor_6: MotionExecutorRpcSpec | None = None
+    _executor_7: MotionExecutorRpcSpec | None = None
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self._lock = threading.Lock()  # _robots' statuses, _run
+        self._setup = threading.Lock()  # one play_motion_all at a time
+        self._halt = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._pool: ThreadPoolExecutor | None = None
+        self._robots: dict[str, _Robot] = {}
+        self._run: _SyncRun | None = None
+        self._coord_ok_t = -1e9  # the last coordinator tick that finished (monotonic)
+        self._watch = DriftWatch(drift_action=self.config.drift_action)
+
+    # ------------------------------------------------------------------ lifecycle
+
+    @rpc
+    def start(self) -> None:
+        super().start()
+        ids = self.config.robot_ids
+        if len(ids) > MAX_FLEET_ROBOTS:
+            raise ValueError(f"{len(ids)} robots; the fleet module has {MAX_FLEET_ROBOTS} slots")
+        now = time.monotonic()
+        self._robots = {
+            rid: _Robot(rid, i, PollHealth(self.config.link_lost_s, now))
+            for i, rid in enumerate(ids)
+        }
+        self._pool = ThreadPoolExecutor(max_workers=max(4, 4 * len(ids)))
+        for rid in ids:
+            self._spawn(f"fleet-poll-{rid}", self._poll, rid)
+        self._spawn("fleet-coordinator", self._coordinate)
+
+    @rpc
+    def stop(self) -> None:
+        self._halt.set()
+        for thread in self._threads:
+            thread.join(timeout=2.0)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)
+        super().stop()
+
+    def _spawn(self, name: str, target: Callable[..., None], *args: Any) -> None:
+        thread = threading.Thread(target=target, args=args, name=name, daemon=True)
+        self._threads.append(thread)
+        thread.start()
+
+    # ------------------------------------------------------------------ per robot
+
+    def _call(self, robot: str, method: str, *args: Any, timeout: float | None = None) -> Any:
+        """One RPC to `robot`'s executor with a per-call timeout (raises on any failure)."""
+        proxy = getattr(self, f"_executor_{self._robots[robot].slot}")
+        if proxy is None:
+            raise LookupError(f"robot {robot} has no executor")
+        rpc_timeout = self.config.call_timeout_s if timeout is None else timeout
+        result, unsubscribe = proxy.rpc.call_sync(
+            f"{proxy.remote_name}/{method}", (args, {}), rpc_timeout=rpc_timeout
+        )
+        unsubscribe()
+        return result
+
+    def _poll(self, robot: str) -> None:
+        """Read one robot's status; for a sync member the fleet keeps, renew its lease too."""
+        r = self._robots[robot]
+        while not self._halt.is_set():
+            t0 = time.monotonic()
+            with self._lock:
+                run = self._run
+                # Only while the coordinator works: a stuck or failing one stops the leases.
+                coordinating = t0 - self._coord_ok_t <= _COORD_STALE_S
+                keep = run is not None and robot in run.keep and coordinating
+                run_id = run.run_id if run is not None else ""
+                member = run is not None and robot in run.members and run.phase != "done"
+            try:
+                if keep:
+                    status = self._call(robot, "sync_keepalive", run_id)
+                else:
+                    status = self._call(robot, "get_motion_status")
+                good = valid_status(status)
+            except Exception:
+                good = False
+            now = time.monotonic()
+            with self._lock:
+                if good:
+                    r.status, r.status_t = status, t0
+                    r.health.ok(now)
+            period = self.config.sync_poll_s if member else self.config.poll_s
+            self._halt.wait(max(0.0, period - (now - t0)))
+
+    def _send(self, robot: str, method: str, *args: Any) -> None:
+        """Fire one call to `robot` from the pool; failures are logged, not raised."""
+
+        def call() -> None:
+            try:
+                self._call(robot, method, *args)
+            except Exception as error:
+                logger.warning("Fleet call failed", robot=robot, method=method, error=str(error))
+
+        if self._pool is not None:
+            self._pool.submit(call)
+
+    # ------------------------------------------------------------------ the fleet
+
+    def _coordinate(self) -> None:
+        """20 Hz: link health, and the sync run's propagation, drift watch and end."""
+        while not self._halt.wait(0.05):
+            try:
+                self._coordinate_once(time.monotonic())
+            except Exception:
+                logger.exception("Fleet coordinator tick failed")
+                continue
+            self._coord_ok_t = time.monotonic()
+
+    def _coordinate_once(self, now: float) -> None:
+        sends: list[tuple[str, str, tuple[Any, ...]]] = []
+        with self._lock:
+            for r in self._robots.values():
+                r.lost = r.health.lost(now)
+            run = self._run
+            if run is None or run.phase in ("done", "setup", "committing"):
+                return
+            statuses = {m: self._robots[m].status for m in run.members}
+            if run.phase == "active":
+                for member in run.members:
+                    robot = self._robots[member]
+                    if robot.status_t < run.since and not robot.lost:
+                        continue  # no read sent since the commit yet: nothing to judge
+                    why = left_plan(statuses[member], _EXPECTED, robot.lost, run.run_id)
+                    if why is not None and member in run.keep:
+                        run.keep.clear()  # no more leases: the members stop by the lease too
+                        run.phase = "stopping"
+                        run.why = f"robot {member}: {why}"
+                        logger.warning("Sync member left the plan", run_id=run.run_id, why=run.why)
+                        break
+                if run.phase == "active":
+                    run.drift = self._drift(run, statuses, now)
+                    if run.drift is not None and run.drift.stop:
+                        run.keep.clear()
+                        run.phase = "stopping"
+                        run.why = f"drift {run.drift.drift_s * 1000:.0f} ms or a robot ran late"
+            if run.phase in ("stopping", "cancelled"):
+                for member in run.members:
+                    status = statuses[member]
+                    state = status.get("state", "") if isinstance(status, dict) else ""
+                    detached = bool(status.get("detached")) if isinstance(status, dict) else False
+                    on_run = isinstance(status, dict) and status.get("run_id") == run.run_id
+                    action = action_for(state, detached) if on_run else "none"
+                    if self._robots[member].lost and member not in run.results:
+                        action = "stop_run"  # unreachable: keep trying until it answers
+                    if action != "none" and now - run.stop_sent.get(member, -1e9) >= _RESEND_S:
+                        run.stop_sent[member] = now
+                        method = "sync_cancel" if action == "cancel" else "stop_run"
+                        sends.append((member, method, (run.run_id,)))
+                    if run.phase == "cancelled" and on_run and state in ("hold", "play"):
+                        run.alarm = f"robot {member} started a cancelled run; stopping it"
+            for member in run.members:
+                status = statuses[member]
+                if member in run.results:
+                    continue
+                if isinstance(status, dict):
+                    last = status.get("last")
+                    finished = isinstance(last, dict) and last.get("run_id") == run.run_id
+                    if finished or (status.get("detached") and status.get("run_id") == run.run_id):
+                        run.results[member] = last if finished else {"detached": True}
+                        continue
+                self._give_up(run, member, status, now)
+            if len(run.results) == len(run.members):
+                run.phase = "done"
+                run.keep.clear()
+                logger.info("Sync run over", run_id=run.run_id, why=run.why or "completed")
+        for target, method, args in sends:
+            self._send(target, method, *args)
+
+    def _give_up(self, run: _SyncRun, member: str, status: Any, now: float) -> None:
+        """Hold _lock. A result that cannot come any more counts as unknown after a wait:
+        unreachable for lost_give_up_s, or reachable but idle without this run's result (or on
+        another run) for result_wait_s."""
+        robot = self._robots[member]
+        if robot.lost:
+            why, wait = "link lost", self.config.lost_give_up_s
+        elif (
+            robot.status_t >= run.since
+            and isinstance(status, dict)
+            and status.get("run_id") != run.run_id
+            and status.get("state") in ("idle", "ended", "play", "hold", "prepared", "committed")
+        ):
+            why, wait = "no result for this run", self.config.result_wait_s
+            if run.since == 0.0:  # stopped before the commit: it may never have prepared
+                run.results[member] = {"not_started": True}
+                return
+        else:
+            run.missing_since.pop(member, None)
+            return
+        since = run.missing_since.setdefault(member, now)
+        if now - since >= wait:
+            run.results[member] = {"unknown": why}
+            run.alarm = run.alarm or f"robot {member}: result unknown ({why})"
+            logger.warning("Sync member result unknown", run_id=run.run_id, robot=member, why=why)
+
+    def _drift(
+        self, run: _SyncRun, statuses: dict[str, dict[str, Any] | None], now: float
+    ) -> DriftVerdict | None:
+        """Hold _lock. The lag watch over the members that play now."""
+        samples = {}
+        for member, status in statuses.items():
+            if not isinstance(status, dict) or status.get("state") != "play":
+                continue
+            start_error = status.get("start_error_s") or 0.0
+            samples[member] = (
+                start_error + (status.get("lag_s") or 0.0),
+                status.get("lag_max_s") or 0.0,
+            )
+        return self._watch.update(samples, now) if samples else None
+
+    def _halt_run(self, why: str) -> list[str]:
+        """Mark the current run stopped, whatever its phase; its members (none without one).
+        A run in setup is cancelled before any commit; play_motion_all sees it between steps."""
+        with self._lock:
+            run = self._run
+            if run is None or run.phase == "done":
+                return []
+            run.keep.clear()
+            if run.phase == "setup":
+                run.phase = "cancelled"
+            elif run.phase in ("committing", "active"):
+                run.phase = "stopping"
+            run.why = run.why or why
+            return list(run.members)
+
+    def _stop_robots(self, robots: list[str]) -> dict[str, str]:
+        """stop_motion on every robot at once, waiting for the answers (no poll in between).
+        The executor's stop also drops a sync run that is prepared or committed there."""
+        replies = self._all(robots, lambda robot: self._call(robot, "stop_motion", timeout=3.0))
+        return {
+            robot: reply if isinstance(reply, str) else f"no answer ({type(reply).__name__})"
+            for robot, reply in replies.items()
+        }
+
+    # ------------------------------------------------------------------ fleet skills
+
+    @skill(uses=[CAP_MOVEMENT])
+    def play_motion_all(self, name: str, music_robot: str = "", music: bool = True) -> str:
+        """Play one motion on every robot at the same time, the music from one robot.
+
+        Every robot must be engaged at the robot, idle, and hold the same motion and music
+        files with the same settings; otherwise nothing starts and the reply says why. If any
+        robot stops early, the others stop too. Returns once the start time is set.
+
+        Args:
+            name: The motion's name, as in the robots' dance kits.
+            music_robot: The robot id whose speaker plays the music; empty: the first robot.
+            music: Play the music (False for a motion without music).
+        """
+        if not self._setup.acquire(blocking=False):
+            return "A synchronized run is being set up; nothing started."
+        try:
+            return self._play_all(name, music_robot, music)
+        finally:
+            self._setup.release()
+
+    def _play_all(self, name: str, music_robot: str, music: bool) -> str:
+        members = list(self._robots)
+        if not members:
+            return "No robots in this fleet; nothing started."
+        music_robot = music_robot or members[0]
+        if music_robot not in members:
+            return f"Unknown music robot {music_robot!r}; robots: {', '.join(members)}. Nothing started."
+        with self._lock:
+            if self._run is not None and self._run.phase != "done":
+                return f"A synchronized run is already active ({self._run.name}); nothing started."
+            # Registered before the first step, so a stop during the setup reaches it.
+            run = self._run = _SyncRun(uuid.uuid4().hex, name, music_robot, members)
+            self._watch = DriftWatch(drift_action=self.config.drift_action)
+        try:
+            reply = self._set_up(run, name, music_robot, music)
+        except Exception as error:
+            # Never leave the run in setup (that would refuse every later run): cancel it
+            # everywhere; a member that prepared or committed drops it (no keepalive came).
+            logger.exception("Sync run setup failed", run_id=run.run_id)
+            reply = f"Setup failed ({type(error).__name__}: {error}); nothing started."
+            with self._lock:
+                run.keep.clear()
+                run.why = run.why or reply
+                if run.phase == "committing":
+                    run.phase = "cancelled"  # the coordinator finishes it (resends, results)
+            self._cancel_all(members, run.run_id)
+        with self._lock:
+            if run.phase == "setup":  # refused before any commit; cancels already sent
+                run.why = run.why or reply
+                run.phase = "done"
+        return reply
+
+    def _stopped(self, run: _SyncRun, phase: str) -> bool:
+        with self._lock:
+            return run.phase != phase
+
+    def _set_up(self, run: _SyncRun, name: str, music_robot: str, music: bool) -> str:
+        members, run_id = run.members, run.run_id
+        stopped = "Stopped during the setup; nothing started."
+        # 1. Every robot ready, from a fresh read.
+        for robot in members:
+            try:
+                status = self._call(robot, "get_motion_status", timeout=1.0)
+            except Exception as error:
+                return f"Robot {robot} does not answer ({type(error).__name__}); nothing started."
+            why = ready(status)
+            if why is not None:
+                return f"Robot {robot} is not ready: {why}. Nothing started."
+        if self._stopped(run, "setup"):
+            return stopped
+        # 2. Clocks.
+        probes: dict[str, list[tuple[float, float, float]]] = {}
+        for robot in members:
+            probes[robot] = []
+            for _ in range(_CLOCK_PROBES):
+                t0 = time.time()
+                try:
+                    wall = float(self._call(robot, "clock_probe", timeout=1.0)["wall_s"])
+                except Exception:
+                    continue
+                probes[robot].append((t0, time.time(), wall))
+        clock = clock_pairs(probes, self.config.max_pair_clock_error_s)
+        if not clock.ok:
+            return f"Clock check failed: {clock.text}. Nothing started."
+        if self._stopped(run, "setup"):
+            return stopped
+        # 3. Prepare.
+        start_wall = time.time() + self.config.lead_s
+        replies = self._all(
+            members,
+            lambda robot: self._call(
+                robot,
+                "sync_prepare",
+                run_id,
+                name,
+                music and robot == music_robot,
+                start_wall,
+                timeout=self.config.prepare_timeout_s,
+            ),
+        )
+        if self._stopped(run, "setup"):
+            self._cancel_all(members, run_id)
+            return stopped
+        failed = {r: v for r, v in replies.items() if not (isinstance(v, dict) and v.get("ok"))}
+        if failed:
+            self._cancel_all(members, run_id)
+            robot, reply = next(iter(failed.items()))
+            text = reply.get("text") if isinstance(reply, dict) else f"no answer ({reply})"
+            return f"Robot {robot} could not prepare: {text} Nothing started."
+        # 4. Same files, same settings.
+        differ = conditions_differ({r: replies[r]["conditions"] for r in members})
+        if differ:
+            self._cancel_all(members, run_id)
+            listed = ", ".join(f"robot {r}: {item}" for r, item in differ)
+            return f"The robots differ ({listed}); nothing started."
+        # 5. Commit. The leases start only once every commit succeeded (the robots begin their
+        # hold only after a keepalive that follows their commit).
+        with self._lock:
+            if run.phase != "setup":
+                stop_before_commit = True
+            else:
+                stop_before_commit = False
+                run.phase, run.since = "committing", time.monotonic()
+        if stop_before_commit:
+            self._cancel_all(members, run_id)
+            return stopped
+        commits = self._all(
+            members,
+            lambda robot: self._call(
+                robot, "sync_commit", run_id, timeout=self.config.prepare_timeout_s
+            ),
+        )
+        bad = [r for r, v in commits.items() if not (isinstance(v, dict) and v.get("ok"))]
+        with self._lock:
+            halted = run.phase != "committing"
+            if not halted and bad:
+                run.phase = "cancelled"
+                run.why = f"commit failed on robot {', '.join(bad)}"
+            elif not halted:
+                run.phase = "active"
+                run.keep = set(members)
+        if halted:
+            self._cancel_all(members, run_id)
+            return stopped
+        if bad:
+            self._cancel_all(members, run_id)
+            return (
+                f"Commit failed on robot {', '.join(bad)}; the run was cancelled. Nothing started."
+            )
+        lead = start_wall - time.time()
+        logger.info("Sync run committed", run_id=run_id, motion=name, members=members)
+        return (
+            f"Synchronized run {run_id[:8]} of {name} starts in {lead:.1f} s on robots "
+            f"{', '.join(members)} ({f'music from {music_robot}' if music else 'no music'}); "
+            f"{clock.text}."
+        )
+
+    def _all(self, robots: list[str], call: Callable[[str], Any]) -> dict[str, Any]:
+        """`call(robot)` for every robot at once; an exception becomes its value."""
+        assert self._pool is not None
+        futures = {robot: self._pool.submit(call, robot) for robot in robots}
+        out: dict[str, Any] = {}
+        for robot, future in futures.items():
+            try:
+                out[robot] = future.result()
+            except Exception as error:
+                out[robot] = error
+        return out
+
+    def _cancel_all(self, robots: list[str], run_id: str) -> None:
+        """Cancel `run_id` everywhere at once; the coordinator repeats it for a cancelled run."""
+        for robot in robots:
+            self._send(robot, "sync_cancel", run_id)
+
+    @skill
+    def stop_motion_all(self) -> str:
+        """Stop every robot's dance now: each slows to level feet, returns to its start pose, and SONIC's planner stands it."""
+        self._halt_run("stop all")
+        replies = self._stop_robots(list(self._robots))
+        return "; ".join(f"robot {robot}: {text}" for robot, text in replies.items())
+
+    @skill
+    def fleet_motion_status(self) -> str:
+        """Every robot's dance state, and the synchronized run if one is active."""
+        state = self.fleet_state()
+        lines = []
+        for robot, entry in state["robots"].items():
+            status = entry["status"] or {}
+            lines.append(
+                f"robot {robot}: {entry['link']}, {status.get('state', 'unknown')}"
+                + (f" ({status.get('name')})" if status.get("name") else "")
+            )
+        run = state["run"]
+        if run is not None:
+            lines.append(
+                f"sync run {run['run_id'][:8]} {run['name']}: {run['phase']}"
+                + (
+                    f", drift {run['drift_s'] * 1000:.0f} ms ({run['mark']})"
+                    if run["drift_s"] is not None
+                    else ""
+                )
+                + (f", {run['why']}" if run["why"] else "")
+                + (f", ALARM: {run['alarm']}" if run["alarm"] else "")
+            )
+        return "; ".join(lines)
+
+    # ------------------------------------------------------------------ the page's calls
+
+    @rpc
+    def fleet_state(self) -> dict[str, Any]:
+        """Everything the fleet page shows, from this module's last reads."""
+        with self._lock:
+            robots = {
+                rid: {
+                    "status": r.status,
+                    "link": "lost" if r.lost else "ok",
+                    "motions": r.files,
+                }
+                for rid, r in self._robots.items()
+            }
+            run = self._run
+            run_view = None
+            if run is not None:
+                run_view = {
+                    "run_id": run.run_id,
+                    "name": run.name,
+                    "music_robot": run.music_robot,
+                    "members": list(run.members),
+                    "phase": run.phase,
+                    "why": run.why,
+                    "alarm": run.alarm,
+                    "drift_s": run.drift.drift_s if run.drift else None,
+                    "mark": run.drift.mark if run.drift else None,
+                }
+        return {"robots": robots, "run": run_view, "same": _same(robots)}
+
+    @rpc
+    def refresh_files(self) -> dict[str, Any]:
+        """Read each robot's motion list (the page's "same on all robots" marks)."""
+        for robot in list(self._robots):
+            try:
+                files = self._call(robot, "list_motion_files", timeout=5.0)
+            except Exception:
+                continue
+            with self._lock:
+                self._robots[robot].files = files
+        return self.fleet_state()
+
+    @rpc
+    def play_one(self, robot: str, name: str, music: bool = True) -> str:
+        """One robot alone (not synchronized)."""
+        if robot not in self._robots:
+            return f"Unknown robot {robot!r}."
+        try:
+            reply = self._call(robot, "play", name, music, timeout=5.0)
+        except Exception as error:
+            return f"Robot {robot} does not answer ({type(error).__name__})."
+        return str(reply.get("text", ""))
+
+    @rpc
+    def stop_one(self, robot: str) -> str:
+        """A person's stop for one robot. A sync member's stop stops the whole run."""
+        if robot not in self._robots:
+            return f"Unknown robot {robot!r}."
+        with self._lock:
+            run = self._run if self._run is not None and self._run.phase != "done" else None
+            status = self._robots[robot].status or {}
+        if run is not None and robot in run.members and not status.get("detached"):
+            members = self._halt_run(f"stop for robot {robot}")
+            replies = self._stop_robots(members or [robot])
+            texts = "; ".join(f"robot {r}: {text}" for r, text in replies.items())
+            return f"Robot {robot} is in a synchronized run, so all its robots stop: {texts}"
+        return self._stop_robots([robot])[robot]
+
+
+def _same(robots: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Per motion: "yes" when every robot has it with the same motion and music hashes."""
+    lists = [r["motions"] for r in robots.values()]
+    if not lists or not all(lists):
+        return {}
+    names = set().union(*lists)
+    out = {}
+    for name in sorted(names):
+        entries = [m.get(name) for m in lists]
+        same = all(e is not None for e in entries) and all(
+            (e["motion_sha256"], e["music_sha256"])
+            == (entries[0]["motion_sha256"], entries[0]["music_sha256"])
+            for e in entries
+            if e is not None
+        )
+        out[name] = "yes" if same else "no"
+    return out

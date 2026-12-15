@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import threading
 import time
 from typing import Any, Protocol
 
@@ -127,3 +128,44 @@ class Caller(Module):
         except Exception as error:
             reply = {"error": type(error).__name__}
         return json.dumps({**reply, "elapsed_s": time.monotonic() - t0})
+
+    @skill
+    def ask_many(self, robot_id: str, n: int, seconds: float, timeout: float) -> str:
+        """Call "slow" n times with a short timeout, then "who" n times; report what is left.
+
+        Args:
+            robot_id: The robot.
+            n: Calls of each kind.
+            seconds: The argument of "slow".
+            timeout: The timeout of each "slow" call.
+        """
+        proxy = self.reach(robot_id)
+        rpc = proxy.rpc
+
+        def pending() -> int:
+            return len(rpc._pending)  # ZenohRPC: one entry per call waiting for its answer
+
+        before = (pending(), threading.active_count())
+        timeouts = 0
+        for _ in range(n):
+            try:
+                _, unsubscribe = rpc.call_sync(
+                    f"{proxy.remote_name}/slow", ((seconds,), {}), rpc_timeout=timeout
+                )
+                unsubscribe()
+            except TimeoutError:
+                timeouts += 1
+        time.sleep(seconds + 0.5)  # every late answer has come back by now
+        for _ in range(n):
+            _, unsubscribe = rpc.call_sync(f"{proxy.remote_name}/who", ((), {}), rpc_timeout=5.0)
+            unsubscribe()
+        after = (pending(), threading.active_count())
+        return json.dumps(
+            {
+                "timeouts": timeouts,
+                "pending_before": before[0],
+                "pending_after": after[0],
+                "threads_before": before[1],
+                "threads_after": after[1],
+            }
+        )

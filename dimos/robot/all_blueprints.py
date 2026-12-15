@@ -430,6 +430,7 @@ all_modules = {
     "sonic-execution-module": "dimos.robot.unitree.g1.sonic_execution_module.SonicExecutionModule",
     "sonic-feedback-module": "dimos.robot.unitree.g1.sonic_feedback_module.SonicFeedbackModule",
     "sonic-motion-executor": "dimos.robot.unitree.g1.sonic_motion_player.SonicMotionExecutor",
+    "sonic-motion-fleet": "dimos.robot.unitree.g1.sonic_motion_fleet.SonicMotionFleet",
     "sonic-motion-player": "dimos.robot.unitree.g1.sonic_motion_player.SonicMotionPlayer",
     "sonic-motion-skills": "dimos.robot.unitree.g1.sonic_motion_skills.SonicMotionSkills",
     "sonic-navigation-peer-module": "dimos.robot.unitree.g1.sonic_navigation_peer_module.SonicNavigationPeerModule",

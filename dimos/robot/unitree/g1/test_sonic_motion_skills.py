@@ -25,6 +25,7 @@ import pytest
 from dimos.robot.unitree.g1.sonic_motion_skills import (
     LINK_LOST,
     NOT_REPORTED,
+    STOPPED,
     SYNC_PAUSE,
     TOOL,
     SonicMotionSkills,
@@ -187,3 +188,45 @@ def test_motion_status_line(skills: Any, fake: FakeExecutor) -> None:
         "state play; motion wave at 3.2 s; engaged; needs a new engage: the last motion ended "
         "with an error; last result: wave finished"
     )
+
+
+def test_bad_status_counts_as_a_failed_read(skills: Any, fake: FakeExecutor) -> None:
+    skills.play_motion("wave")
+    fake.get_motion_status = lambda: ["not", "a", "dict"]  # type: ignore[method-assign]
+    assert _update(skills) == LINK_LOST
+
+
+def test_module_stop_ends_the_follow(fake: FakeExecutor, tool_transport: Any, mocker: Any) -> None:
+    module = SonicMotionSkills(poll_s=0.01)
+    module._executor = fake  # type: ignore[assignment]
+    updates = mocker.spy(module, "tool_update")
+    module.play_motion("wave")
+    (thread,) = module._follows
+    module.stop()
+    assert not thread.is_alive()
+    assert updates.call_args.args[1] == STOPPED
+
+
+def test_many_plays_leave_no_follow_thread(skills: Any, fake: FakeExecutor) -> None:
+    for i in range(100):
+        fake.reply = {"ok": True, "text": "play_motion started", "play_id": f"p{i}"}
+        skills.play_motion("wave")
+        fake.end(f"p{i}", f"run {i}")
+        wait_until(lambda i=i: skills.stops.call_count == i + 1, 5.0)
+    wait_until(lambda: not skills._follows, 5.0)
+    assert not [t for t in threading.enumerate() if t.name.startswith("follow-")]
+
+
+def test_stop_goes_through_the_fleet_when_there_is_one(skills: Any, fake: FakeExecutor) -> None:
+    class Fleet:
+        asked: list[str] = []
+
+        def stop_one(self, robot: str) -> str:
+            self.asked.append(robot)
+            return "all stopped"
+
+    fleet = Fleet()
+    skills._fleet = fleet
+    skills.config.robot_id = "222"
+    assert skills.stop_motion() == "all stopped"
+    assert fleet.asked == ["222"] and fake.calls == []

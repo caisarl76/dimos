@@ -321,6 +321,7 @@ def load_public_blueprint(name: str) -> MetaBlueprint:
 DANCE_FAST: dict[str, Any] = dict(
     hold_s=0.5, return_s=0.4, settle_s=0.2, confirm_s=0.6, music_iface="test0"
 )
+DANCE_RUN = "fleet-dance-1"
 
 
 @dataclass
@@ -330,6 +331,8 @@ class DanceFleet:
     hosts: ThreeHosts
     deploys: dict[str, FakeDeploy]  # robot id -> its fake stock deploy
     local_urls: dict[str, str]  # robot id -> the executor's local control endpoint
+    kits: dict[str, Path]  # robot id -> its own dance kit
+    switches: dict[str, Path]  # robot id -> its sim test switch file
 
     def local(self, robot: str, action: str) -> str:
         reply = requests.post(self.local_urls[robot] + action, timeout=10)
@@ -353,33 +356,67 @@ class DanceFleet:
             assert time.monotonic() < deadline, f"robot {robot} never engaged"
             time.sleep(0.2)
 
+    def switch(self, robot: str, **values: Any) -> None:
+        self.switches[robot].write_text(json.dumps(values))
+
+    def fleet(self, method: str, *args: Any, timeout: float = 30.0) -> Any:
+        """Call a SonicMotionFleet RPC (the page's calls) from this test process."""
+        name = f"runs/{DANCE_RUN}/hosts/{self.hosts.workstation_id}/modules/sonicmotionfleet"
+        result, unsubscribe = self.hosts.root.call_sync(
+            f"{name}/{method}", (args, {}), rpc_timeout=timeout
+        )
+        unsubscribe()
+        return result
+
+
+@pytest.fixture
+def dance_overrides() -> dict[str, dict[str, Any]]:
+    """Per robot executor config overrides; a test parametrizes this fixture to change it."""
+    return {}
+
+
+@pytest.fixture
+def dance_robot_ids() -> tuple[str, ...]:
+    return FLEET_ROBOTS
+
 
 @pytest.fixture
 def dance_fleet(
-    three_hosts: ThreeHosts, tmp_path: Path, mcp_port: int, monkeypatch: pytest.MonkeyPatch
+    three_hosts: ThreeHosts,
+    tmp_path: Path,
+    mcp_port: int,
+    monkeypatch: pytest.MonkeyPatch,
+    dance_overrides: dict[str, dict[str, Any]],
+    dance_robot_ids: tuple[str, ...],
 ) -> Iterator[DanceFleet]:
-    """Two robots: per robot a fake stock deploy (in this process) and its executor hosted on
-    the robot's stand-in Host; the skills and one McpServer on the workstation."""
-    (tmp_path / "kit").mkdir()
-    kit = _make_kit(tmp_path / "kit")
-    deploys = {robot: FakeDeploy() for robot in FLEET_ROBOTS}
-    local_ports = {robot: free_port() for robot in FLEET_ROBOTS}
+    """Per robot a fake stock deploy (in this process), its own kit and test switch file, and
+    its executor hosted on the robot's stand-in Host; the skills, the fleet module and one
+    McpServer on the workstation. Simulation is on (the test switches need it)."""
+    robots = dance_robot_ids
+    kits = {}
+    for robot in robots:
+        (tmp_path / f"kit-{robot}").mkdir()
+        kits[robot] = _make_kit(tmp_path / f"kit-{robot}")
+    switches = {robot: tmp_path / f"switches-{robot}.json" for robot in robots}
+    for path in switches.values():
+        path.write_text("{}")
+    deploys = {robot: FakeDeploy() for robot in robots}
+    local_ports = {robot: free_port() for robot in robots}
     profiles = {
         robot: {
             "ip": f"192.168.0.{robot}",
-            "kit_dir": str(kit),
+            "kit_dir": str(kits[robot]),
             "reference_port": deploys[robot].reference_port,
             "feedback_endpoint": deploys[robot].endpoint,
             "local_control_port": local_ports[robot],
         }
-        for robot in FLEET_ROBOTS
+        for robot in robots
     }
     hosts_file = tmp_path / "dance-hosts.json"
     hosts_file.write_text(json.dumps(profiles, indent=2))
     monkeypatch.setenv(HOSTS_FILE_ENV, str(hosts_file))
-    g = global_config.model_copy(
-        update={"robot_ips": ",".join(f"192.168.0.{r}" for r in FLEET_ROBOTS)}
-    )
+    monkeypatch.setattr(global_config, "simulation", "mujoco")
+    g = global_config.model_copy(update={"robot_ips": ",".join(f"192.168.0.{r}" for r in robots)})
     app = (
         autoconnect(dance_fleet_parts(g), McpServer.blueprint(host="127.0.0.1", port=mcp_port))
         .placement_validators(validate_dance_fleet_placement)
@@ -387,15 +424,23 @@ def dance_fleet(
         .solidify()
         .global_config(n_workers=1)
     )
-    overrides = {f"g1_{robot}/sonicmotionexecutor": DANCE_FAST for robot in FLEET_ROBOTS}
+    overrides = {
+        f"g1_{robot}/sonicmotionexecutor": {
+            **DANCE_FAST,
+            "sync_test_switches": str(switches[robot]),
+            **dance_overrides.get(robot, {}),
+        }
+        for robot in robots
+    }
     try:
         with deployed(
             app,
             three_hosts.root,
-            run_id="fleet-dance-1",
+            run_id=DANCE_RUN,
             local_host_id=three_hosts.workstation_id,
             descriptors=three_hosts.descriptors,
             overrides=overrides,
+            global_overrides={"simulation": "mujoco"},
         ) as placement:
             fleet = DanceFleet(
                 f"http://127.0.0.1:{mcp_port}/mcp",
@@ -403,8 +448,10 @@ def dance_fleet(
                 three_hosts,
                 deploys,
                 {r: f"http://127.0.0.1:{p}" for r, p in local_ports.items()},
+                kits,
+                switches,
             )
-            for robot in FLEET_ROBOTS:
+            for robot in robots:
                 fleet.engage(robot)
             yield fleet
     finally:

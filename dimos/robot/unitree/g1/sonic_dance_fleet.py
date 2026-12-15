@@ -32,6 +32,7 @@ from typing import Any
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
 from dimos.core.global_config import GlobalConfig, global_config
+from dimos.robot.unitree.g1.sonic_motion_fleet import MAX_FLEET_ROBOTS, SonicMotionFleet
 from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor, SonicMotionPlayer
 from dimos.robot.unitree.g1.sonic_motion_skills import SonicMotionSkills
 from dimos.robot.unitree.g1.sonic_navigation_fleet import hosts_file
@@ -63,6 +64,11 @@ def dance_robots(g: GlobalConfig) -> list[DanceRobot]:
         )
     if len(set(ips)) != len(ips):
         raise ValueError(f"ROBOT_IPS lists a robot twice: {', '.join(ips)}")
+    if len(ips) > MAX_FLEET_ROBOTS:
+        raise ValueError(
+            f"ROBOT_IPS lists {len(ips)} robots; the fleet dance takes at most "
+            f"MAX_FLEET_ROBOTS = {MAX_FLEET_ROBOTS}"
+        )
     path = hosts_file()
     try:
         profiles: dict[str, dict[str, Any]] = json.loads(path.read_text())
@@ -93,7 +99,7 @@ def robot_blueprint(robot: DanceRobot) -> MetaBlueprint:
         local_control_port=p.get("local_control_port", LOCAL_CONTROL_PORT),
         require_root_heartbeat=True,
     ).hosted(host=robot.host_name)
-    return autoconnect(executor, SonicMotionSkills.blueprint()).namespace(
+    return autoconnect(executor, SonicMotionSkills.blueprint(robot_id=robot.id)).namespace(
         f"g1_{robot.id}", share_tf=False
     )
 
@@ -109,7 +115,13 @@ def dance_fleet_parts(g: GlobalConfig) -> MetaBlueprint:
         robots = dance_robots(g)
     except ValueError as error:
         return autoconnect().validators(partial(_refuse, str(error)))
-    return autoconnect(*(robot_blueprint(robot) for robot in robots))
+    fleet = SonicMotionFleet.blueprint(robot_ids=[robot.id for robot in robots])
+    return autoconnect(*(robot_blueprint(robot) for robot in robots), fleet).remappings(
+        [
+            (SonicMotionFleet, f"_executor_{slot}", f"g1_{robot.id}/sonicmotionexecutor")
+            for slot, robot in enumerate(robots)
+        ]
+    )
 
 
 def validate_dance_fleet(
@@ -150,6 +162,8 @@ def validate_dance_fleet(
                 problems.append(f"{atom.name}.local_control_port must be set (the local stop)")
             if values.get("heartbeat_drop_flag") is not None and not global_config.simulation:
                 problems.append(f"{atom.name}.heartbeat_drop_flag is allowed only in simulation")
+            if values.get("sync_test_switches") is not None and not global_config.simulation:
+                problems.append(f"{atom.name}.sync_test_switches is allowed only in simulation")
     for (namespace, module), n in sorted(counts.items(), key=lambda kv: kv[0][0]):
         if n > 1:
             problems.append(f"{namespace}: more than one {module.__name__}")

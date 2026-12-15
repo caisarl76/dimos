@@ -325,6 +325,8 @@ it.) Recovery: the fleet sees a member in `hold` or `play` for a cancelled run a
 `stop_motion` until it ends; the page shows an alarm. If the link is lost completely, the
 heartbeat rule stops that robot.
 
+**Start guarantee (C3.1).** A member begins its hold only after a keepalive that followed its own commit, and the fleet sends keepalives only after every member's commit succeeded. So no member moves unless the fleet saw every commit succeed. What the protocol cannot rule out: the fleet confirmed, then its cancel was lost less than the lease time (1.0 s) before the hold time; that member begins its hold and stops by the lease within 1.0 s of its last keepalive. Values seen in the default loopback setup are observations, not this guarantee.
+
 ### 6.6 Time: start alignment, clock check, lag
 
 Start alignment (Executor): at commit, `T` (wall clock) becomes a local monotonic time once.

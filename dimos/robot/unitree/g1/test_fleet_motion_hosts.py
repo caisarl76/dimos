@@ -29,6 +29,8 @@ from dimos.agents.mcp.test_tool_stream import _read_sse_notifications
 from dimos.robot.unitree.g1.fleet_test_support import (  # noqa: F401  (fixtures)
     DanceFleet,
     dance_fleet,
+    dance_overrides,
+    dance_robot_ids,
     three_hosts,
 )
 from dimos.robot.unitree.g1.sonic_test_support import wait_until
@@ -38,14 +40,15 @@ from dimos.robot.unitree.g1.test_sonic_motion_player import _assert_safe_ending,
 
 def _tools(url: str) -> set[str]:
     deadline = time.monotonic() + 30.0
+    tools: set[str] = set()
     while True:
         try:
             tools = {t["name"] for t in _rpc(url, "tools/list")["tools"]}
-            if "g1_224__play_motion" in tools:
+            if any(t.endswith("__play_motion") for t in tools):
                 return tools
         except requests.ConnectionError:
             pass
-        assert time.monotonic() < deadline, "McpServer never listed the robot skills"
+        assert time.monotonic() < deadline, f"McpServer never listed the robot skills: {tools}"
         time.sleep(0.2)
 
 

@@ -110,7 +110,9 @@ def test_two_robots_graph(hosts: Path) -> None:
         "g1_224/sonicmotionexecutor",
         "g1_224/sonicmotionskills",
         "mcpserver",
+        "sonicmotionfleet",
     }
+    assert kwargs["sonicmotionfleet"]["robot_ids"] == ["222", "224"]
     e222, e224 = kwargs["g1_222/sonicmotionexecutor"], kwargs["g1_224/sonicmotionexecutor"]
     assert e222["require_root_heartbeat"] is True and e224["require_root_heartbeat"] is True
     assert e222["kit_dir"] == "/kits/222" and e222["local_control_port"] == LOCAL_CONTROL_PORT
@@ -125,7 +127,34 @@ def test_skills_reach_their_own_executor(hosts: Path) -> None:
     assert refs == {
         ("g1_222/sonicmotionskills", "_executor"): "g1_222/sonicmotionexecutor",
         ("g1_224/sonicmotionskills", "_executor"): "g1_224/sonicmotionexecutor",
+        ("g1_222/sonicmotionskills", "_fleet"): "sonicmotionfleet",
+        ("g1_224/sonicmotionskills", "_fleet"): "sonicmotionfleet",
+        ("sonicmotionfleet", "_executor_0"): "g1_222/sonicmotionexecutor",
+        ("sonicmotionfleet", "_executor_1"): "g1_224/sonicmotionexecutor",
     }
+
+
+@pytest.mark.parametrize("count", [1, 2, 8])
+def test_robot_count_limits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    """Slots 0..n-1 are remapped in robot order; the rest stay empty (None)."""
+    ids = [str(100 + i) for i in range(count)]
+    path = tmp_path / "hosts.json"
+    path.write_text(json.dumps({rid: {"ip": f"10.0.1.{rid}"} for rid in ids}))
+    monkeypatch.setenv(HOSTS_FILE_ENV, str(path))
+    refs = resolve_module_refs(_fleet(",".join(f"10.0.1.{rid}" for rid in ids)))
+    slots = {
+        ref: target for (consumer, ref), target in refs.items() if consumer == "sonicmotionfleet"
+    }
+    assert slots == {f"_executor_{i}": f"g1_{rid}/sonicmotionexecutor" for i, rid in enumerate(ids)}
+
+
+def test_nine_robots_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = [str(100 + i) for i in range(9)]
+    path = tmp_path / "hosts.json"
+    path.write_text(json.dumps({rid: {"ip": f"10.0.1.{rid}"} for rid in ids}))
+    monkeypatch.setenv(HOSTS_FILE_ENV, str(path))
+    with pytest.raises(ValueError, match="MAX_FLEET_ROBOTS = 8"):
+        run_validators(_fleet(",".join(f"10.0.1.{rid}" for rid in ids)), {})
 
 
 @pytest.mark.parametrize(

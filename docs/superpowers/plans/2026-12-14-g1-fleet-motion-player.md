@@ -70,6 +70,34 @@ Tasks 4 and 6 are each done in two parts. Run order:
 - Task 4A was done in the main session (small, and its follow loop depends on the executor's status shape); 6A's key-console part went to an implementer.
 - The key console no longer imports `urllib3` (fixes the fork lint DEP003 from PR #49).
 
+## Changes made during C3.1 (2026-12-15, C3 review R1-R9)
+
+- R1: a person's stop (local `/stop`, `/freeze`, the `stop_motion` RPC) also drops a sync run that is prepared or committed on that robot (`_stop_any`); the start time then passes and nothing moves. Tested in both states and through the fleet (the other member is cancelled).
+- R2: the fleet registers the run before its first setup step (phases `setup` -> `committing` -> `active`); Stop All and a stop of a member mark it in any phase, and the setup checks the mark between steps. Stop All asks every robot's executor directly (`stop_motion`, which also drops a scheduled run), never the cached status.
+- R3: a committed member begins its hold only after a keepalive that came after its commit (`SyncSlot.confirmed`); the fleet sends keepalives only once every commit succeeded. Guarantee, stated in `sonic_motion_sync.py` and spec 6.5: no member moves unless the fleet saw every commit succeed. Not guaranteed: a cancel lost less than `fleet_contact_expiry_s` (1.0 s) before the hold time lets that member begin its hold; it stops by the lease within 1.0 s of the last keepalive. A sweep over lead, hold, commit time and keepalive patterns checks the rule.
+- R4: the poll threads renew a lease only while the coordinator finished a tick in the last 0.3 s; a coordinator that raises or hangs stops every renewal (unit tests).
+- R5: the hosted committed-stage test is split: the workstation fragment lost (`fleet_lost` on both, no pose mode) and the root heartbeat lost on one robot through the sim drop flag (`heartbeat_expired`, the other cancelled, no pose mode).
+- R6: the per-robot `stop_motion` skill calls the fleet's `stop_one` (optional Spec `_fleet`); for a sync member every member gets `stop_motion` at once and the reply has each robot's answer.
+- R7: `valid_status` checks every field the coordinator reads (types, finite numbers, run id, last). `left_plan` also reports a member on another run (`other_run`) and a member's own end reason for this run.
+- R8: a member result that cannot come any more counts as unknown (alarm): idle without this run's result for `result_wait_s` (2.0 s), or unreachable for `lost_give_up_s` (15 s). A run stopped before its commit marks members not started without an alarm.
+- R9 (verification plan): `_wire`'s switches fail at once (functional faults). A real lost packet makes the caller wait out its timeout, and a late answer can arrive after it; C4 uses real timeouts (a stalled or killed process, a blocked network namespace) and reports the two kinds apart.
+- Also fixed: the executor records `leaving` before it releases the stop or freeze reply.
+- R10 (C3.1 re-review): `_install_pending` cleared `_pending` before it set `_run`, so a lock-free stop in between saw neither and was lost. Now `_run` is set first and `_pending` cleared last, and `_stop_any` reads `_pending` before `_run`: one of them always holds the run. A hook at the supervisor thread's start checks it (fails on the old order with `(False, False)`).
+- R11 (C3.1 re-review): an exception inside `play_motion_all`'s setup cancels the run everywhere and closes it (`done`, or `cancelled` once commits went out), so it never stays in `setup` and blocks later runs.
+- Regression found and fixed in C3.1: the first R1 fix took the executor lock in the stop path, so a stop waited behind a stalled transmit thread (`test_a_repeated_request_during_a_stall_is_not_reported_as_applied` failed). The stop of a scheduled run is now recorded without a lock (`_drop_asked`) and applied by the transmit thread at its next tick, before any start; a stop of a running motion keeps the old lock-free path.
+
+## Changes made during C3 (2026-12-15)
+
+- The executor's sync state is a pure `SyncSlot` in `sonic_motion_sync.py` (C2 review: not in the player file); the executor holds one and acts on its `tick()`. The RPCs (`sync_prepare/commit/cancel/keepalive`) and the tick alignment stay in `sonic_motion_player.py`.
+- `sync_prepare` copies the motion and music bytes into a private folder and hashes those bytes; the run plays from that folder (music too), which is removed when the run ends. A replaced kit file after the prepare cannot reach a sync run.
+- The first play window goes out within 2 ms of `T` in the executor tests and the two robots' first play messages are within 10 ms on loopback; `start_error_s` is in the status and the result (C2 review).
+- The fleet module judges a member only on a status read sent after the commit (a read from before showed "idle" and cancelled every run). The motion's own ending (returning, settle, handback, ended) is part of the plan; an ending after a stop carries `leaving`.
+- `play_motion_all` has a `music` flag (default True) for a motion without music.
+- Sim fault switches act on every fleet RPC through one wrapper (`_wire`): `drop_requests` refuses before acting, `drop_answers` acts and then fails; the local endpoint reads `_status()` without them.
+- ~~(h) changed: a member whose cancel is lost never starts.~~ Wrong (C3 review R3, counterexample: prepare 3.1 s ahead, hold 2 s, commit at 0.2 s, no keepalive: the hold began). Corrected in C3.1 below.
+- `SonicMotionSkills` follow loop: per-call timeout 0.3 s (a Spec call waits 120 s by default), ends with the module (`STOPPED`), a non-dict status counts as a failed read.
+- Measured on loopback (stand-in Hosts, fake deploys): local stop reaching the other robot 0.096 s; requests to one robot blocked: other stops at 0.78 s, the blocked one by its lease at 0.98 s; answers lost one way: both at about 0.80 s (the stop_run request arrives). 100 timed-out calls leave no pending callback and no thread.
+
 ## File Structure
 
 All paths are under `dimos/robot/unitree/g1/` unless a full path is given.

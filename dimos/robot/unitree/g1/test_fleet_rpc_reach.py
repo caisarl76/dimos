@@ -222,6 +222,17 @@ def test_late_answer_never_reaches_another_call(reach_fleet: ReachFleet) -> None
             assert reply.get("result") == f"tag:g1_222:{token}", (token, reply)
 
 
+def test_timeouts_leave_nothing_behind(reach_fleet: ReachFleet) -> None:
+    """Plan Task 9 Step 0 (a): 100 timed-out calls, then 100 good ones, on one proxy."""
+    reply = json.loads(
+        mcp_call(reach_fleet.url, "ask_many", robot_id="222", n=100, seconds=0.05, timeout=0.01)
+    )
+    print("\nMEASURED " + json.dumps(reply))
+    assert reply["timeouts"] >= 90, reply
+    assert reply["pending_after"] == reply["pending_before"] == 0, reply
+    assert reply["threads_after"] <= reply["threads_before"] + 2, reply
+
+
 def test_run_stops_cleanly(three_hosts: ThreeHosts, tmp_path: Path, mcp_port: int) -> None:
     gen = reach_fleet.__wrapped__(three_hosts, tmp_path, mcp_port)  # type: ignore[attr-defined]
     fleet = next(gen)
