@@ -14,6 +14,12 @@
 
 """Play recorded whole-body G1 motions through the stock SONIC deploy, as the dance kit does.
 
+Two classes: SonicMotionExecutor holds all of the execution as RPCs (no skill, no operator RPC);
+it runs on a robot's PC2 in the fleet blueprint, where per-robot skills on the workstation call
+it. SonicMotionPlayer is the single-robot module: the Executor plus today's skills, their tool
+stream, and the operator RPCs engage/disengage. Both stay in this file because the tests patch
+this module's globals (STOP_TIMEOUT_S, _cut_s, encode_pose_window).
+
 The module owns the kit's link: a ZMQ PUB the deploy reads commands and references from, and a
 SUB on the deploy's g1_debug feedback. A 50 Hz transmit thread sends planner idle while engaged,
 or the running motion's ticks. Each motion has a supervisor thread for its music, the feedback
@@ -36,10 +42,12 @@ import tempfile
 import threading
 import time
 from typing import IO, Any, ClassVar, Literal
+import uuid
 
 import msgpack  # type: ignore[import-untyped]
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field
 import zmq
 
 from dimos.agents.annotation import skill
@@ -47,6 +55,8 @@ from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.hosted.heartbeat import RootHeartbeatGate, subscribe_root_heartbeat
+from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
 from dimos.robot.unitree.g1.sonic_feedback import TOPIC, _planner_active
 from dimos.robot.unitree.g1.sonic_motion_core import (
@@ -58,6 +68,7 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     _nlerp,
     load_motion,
 )
+from dimos.robot.unitree.g1.sonic_motion_local_control import serve as serve_local_control
 from dimos.robot.unitree.g1.sonic_reference import (
     encode_command,
     encode_planner_idle,
@@ -141,7 +152,7 @@ def _describe(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-class SonicMotionPlayerConfig(ModuleConfig):
+class SonicMotionExecutorConfig(ModuleConfig):
     kit_dir: Path = Path("~/dance/kit")
     reference_port: int = 5556  # PUB bind, tcp://*:<port>
     feedback_endpoint: str = "tcp://localhost:5557"
@@ -157,6 +168,17 @@ class SonicMotionPlayerConfig(ModuleConfig):
     # The return after freeze_motion: longer than return_s, as a freeze can stop in any pose
     # (one foot included). A tuning knob for the hardware test.
     freeze_return_s: float = 4.0
+    # Fleet mode: the run's root heartbeat must keep arriving or a motion ends (design 6.7).
+    require_root_heartbeat: bool = False
+    root_heartbeat_expiry_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    # Sim only: while this file exists, heartbeats are ignored.
+    heartbeat_drop_flag: Path | None = None
+    # The local control endpoint's port on 127.0.0.1 (design 6.8); None: no endpoint.
+    local_control_port: int | None = None
+
+
+class SonicMotionPlayerConfig(SonicMotionExecutorConfig):
+    """The single-robot module's config: the Executor's fields, unchanged."""
 
 
 def _confirms(t_h: float | None, first: float | None, recv_t: float, confirm_s: float) -> bool:
@@ -191,18 +213,18 @@ def _step_confirm(
     return count, _planner_seen(count) and _confirms(t_h, first, recv_t, confirm_s)
 
 
-def _tail_s(c: SonicMotionPlayerConfig) -> float:
+def _tail_s(c: SonicMotionExecutorConfig) -> float:
     """The most the ending takes after the handback starts (see the handback timers)."""
     return max(SEND_FAILURE_BOUND_S, c.confirm_s)
 
 
-def _cut_s(c: SonicMotionPlayerConfig) -> float:
+def _cut_s(c: SonicMotionExecutorConfig) -> float:
     """From the shutdown request (stop()) or a run's first error to its latest handback. An
     ordinary stop (stop_motion) or a motion's own end has no cut."""
     return STOP_TIMEOUT_S - _tail_s(c) - _CUT_MARGIN_S
 
 
-def safe_ending_s(max_stop_wait_s: float, c: SonicMotionPlayerConfig) -> float:
+def safe_ending_s(max_stop_wait_s: float, c: SonicMotionExecutorConfig) -> float:
     """Analysed worst time from a stop request in play to the final verdict: the stop wait, the
     ramp-down, the return and settle, pose sends failing up to their bound, the handback tail,
     and the margin that keeps the cut-short ending's verdict before stop()'s timeout."""
@@ -243,6 +265,24 @@ class _Run:
     player: MotionPlayer
     session: MotionSession
     music: tuple[Path, Path, str] | None  # helper, wav, interface
+    play_id: str = field(default_factory=lambda: uuid.uuid4().hex)  # this run's own id
+    # Why the run left its plan, set once: when the transmit thread applies a stop, freeze or
+    # pause that the session accepted (one tick after the request at most), or when a fault is
+    # seen. A refused request ("already ending", "not playing yet") never sets it. Empty while
+    # the run goes as planned; it is set before the ending starts, not when it finishes.
+    leaving: str = ""
+    # The first applied stop's reason; the end reason when no error came. Later requests never
+    # replace it, so a late or repeated stop keeps the first cause.
+    stop_reason: str | None = None
+    # The first reason asked for a stop and for a freeze (lock-free, before they are applied).
+    stop_asked: str | None = None
+    freeze_asked: str | None = None
+    # Lag (transmit thread): the first play window's send time, play windows sent since, the
+    # lag now and its maximum.
+    play_t0: float | None = None
+    play_ticks: int = 0
+    lag_s: float = 0.0
+    lag_max_s: float = 0.0
     # Fields below without a note belong to the transmit thread and change under _lock.
     mode: Mode = "session"
     first_planner_t: float | None = None  # when the first planner command was sent
@@ -297,10 +337,66 @@ class _Run:
     reporting: bool = False  # under _lifecycle: its stream was detached; no same-tool rebind
 
 
-class SonicMotionPlayer(Module):
-    """Plays recorded whole-body motions (dances) through the stock SONIC deploy, kit-style."""
+def _leave(run: _Run, reason: str) -> None:
+    """Record why the run left its plan, once (the first reason stays). No lock."""
+    if not run.leaving:
+        run.leaving = reason
 
-    config: SonicMotionPlayerConfig
+
+def _applied(run: _Run, reason: str) -> None:
+    """A stop or freeze the session accepted: the first one marks the run and names its end."""
+    _leave(run, reason)
+    if run.stop_reason is None:
+        run.stop_reason = reason
+
+
+_PHASE_STATE = {
+    "hold": "hold",
+    "play": "play",
+    "pausing": "pausing",
+    "paused": "paused",
+    "stopping": "stopping",
+    "ret": "returning",
+    "settle": "settle",
+}
+
+
+def _state(run: _Run | None) -> str:
+    """The status state of design 6.3, read without a lock (a read may be one tick old)."""
+    if run is None:
+        return "idle"
+    if run.ended.is_set() or run.reported.is_set():
+        return "ended"
+    if run.mode == "emergency":
+        return "returning"
+    if run.mode == "handback":
+        return "handback"
+    return _PHASE_STATE.get(run.session.phase, "handback")
+
+
+def _end_reason(run: _Run) -> str:
+    """Why a finished run ended (design 6.3): an error first, then the stop's reason."""
+    if run.left_pose_mode:
+        return "left_pose_mode"
+    if run.lost:
+        return "feedback_lost"
+    if run.pose_gave_up or run.send_failed or run.error == "pose send failed":
+        return "send_failed"
+    if run.error or run.supervisor_error or run.pose_mode_missed:
+        return "error"
+    return run.stop_reason or "completed"
+
+
+class SonicMotionExecutor(Module):
+    """Plays recorded whole-body motions (dances) through the stock SONIC deploy, kit-style.
+
+    RPCs only. Five hooks, no-ops here, let SonicMotionPlayer attach its tool stream:
+    _on_rebind, _on_started, _on_start_failed (admission), _detach_result and _deliver_result
+    (the result). Operator control (engage, disengage) is the plain methods _engage and
+    _disengage: no RPC reaches them on this class.
+    """
+
+    config: SonicMotionExecutorConfig
 
     # Its own worker: the worker's 10 s kill clock covers all of a worker's modules stopped in
     # sequence, so another module's stop() would eat into this module's safe-ending budget.
@@ -325,6 +421,7 @@ class SonicMotionPlayer(Module):
         self._approved = False
         self._why = ""  # Why the operator must engage again (set by a run's verdict).
         self._tick_t = -math.inf  # When the transmit thread last finished a tick.
+        self._last: dict[str, Any] | None = None  # The last run's result (get_motion_status).
         self._batch: _Batch | None = None  # The operator call's commands in progress.
         self._tick = 0  # Pose-window counter (frame_index), as the kit's: planner ticks skip it.
         self._last_send: float | None = None
@@ -347,16 +444,50 @@ class SonicMotionPlayer(Module):
         self._rx: threading.Thread | None = None
         self._tx: threading.Thread | None = None
         super().__init__(**kwargs)
+        c = self.config
+        self._heartbeat = RootHeartbeatGate(c.root_heartbeat_expiry_seconds, c.heartbeat_drop_flag)
+        self._unsubscribe_heartbeat: Any = None
+        self._close_local_control: Any = None
+        # Heartbeat counters (the receive callback and the transmit thread; single assignments).
+        self._hb_t: float | None = None  # the last beat that refreshed the watch
+        self._hb_max_gap_s = 0.0
+        self._hb_was_fresh = False
+        self._hb_expiries = 0
 
     # ------------------------------------------------------------------ lifecycle
 
     @rpc
     def start(self) -> None:
-        super().start()
+        self._check_heartbeat_config()
+        if self.config.require_root_heartbeat:
+            self._unsubscribe_heartbeat = subscribe_root_heartbeat(
+                self.config.g.zenoh_domain, self.config.g, self._on_heartbeat
+            )
+        try:
+            super().start()
+            # Before the link and the threads: if its port is taken, nothing else exists yet.
+            if self.config.local_control_port is not None:
+                self._close_local_control = serve_local_control(
+                    self, self.config.local_control_port
+                )
+        except Exception:
+            self._release_start()
+            raise
         self._ctx = zmq.Context()
         self._pub = self._ctx.socket(zmq.PUB)
         self._pub.setsockopt(zmq.LINGER, _LINGER_MS)
-        self._pub.bind(f"tcp://*:{self.config.reference_port}")
+        try:
+            self._pub.bind(f"tcp://*:{self.config.reference_port}")
+        except zmq.ZMQError as exc:
+            # One owner of the reference port per robot (design 6.9): never send without it.
+            self._pub.close(linger=0)
+            self._ctx.term()
+            self._pub = self._ctx = None
+            self._release_start()
+            raise RuntimeError(
+                f"SONIC reference port {self.config.reference_port} is held by another program "
+                f"(navigation, greeter or another player?); nothing was sent: {exc}"
+            ) from exc
         self._sub = self._ctx.socket(zmq.SUB)
         self._sub.setsockopt(zmq.LINGER, 0)
         self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC)
@@ -365,6 +496,16 @@ class SonicMotionPlayer(Module):
         self._tx = threading.Thread(target=self._transmit, name="motion-tx", daemon=True)
         self._rx.start()
         self._tx.start()
+
+    def _release_start(self) -> None:
+        """A start that failed before the link's threads: close the endpoint, drop the
+        heartbeat subscription. (Nothing was sent: the threads never ran.)"""
+        close_local, self._close_local_control = self._close_local_control, None
+        if close_local is not None:
+            close_local()
+        unsubscribe, self._unsubscribe_heartbeat = self._unsubscribe_heartbeat, None
+        if unsubscribe is not None:
+            unsubscribe()
 
     @rpc
     def stop(self) -> None:
@@ -411,6 +552,12 @@ class SonicMotionPlayer(Module):
         self._rx_halt.set()
         self._tx_halt.set()
         self._close(entry, released, run)
+        close_local, self._close_local_control = self._close_local_control, None
+        if close_local is not None:
+            close_local()
+        unsubscribe, self._unsubscribe_heartbeat = self._unsubscribe_heartbeat, None
+        if unsubscribe is not None:
+            unsubscribe()
 
     def _close(self, entry: float, released: float, run: _Run | None) -> None:
         """stop()'s cleanup, all on one deadline: entry + WORKER_SHUTDOWN_TIMEOUT - margin. A step
@@ -473,8 +620,7 @@ class SonicMotionPlayer(Module):
 
     # ------------------------------------------------------------------ operator
 
-    @rpc
-    def engage(self) -> str:
+    def _engage(self) -> str:
         """Operator only (not a skill): start SONIC control in the planner (standing).
 
         The kit's `k`: the robot moves when the deploy gets this. It does not wait for deploy
@@ -515,8 +661,7 @@ class SonicMotionPlayer(Module):
             f"({self._link()}). Check that the deploy is running, then engage again."
         )
 
-    @rpc
-    def disengage(self) -> str:
+    def _disengage(self) -> str:
         """Operator only (not a skill): stop SONIC control (the kit's `k` off).
 
         Refused unless engaged and idle in the planner (no motion running).
@@ -619,52 +764,58 @@ class SonicMotionPlayer(Module):
         when = "the next play" if self._run is None else "the next play (not the one running)"
         return f"Music volume {volume}: used from {when}."
 
-    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
-    def play_motion(self, name: str, music: bool = True) -> str:
-        """Play a named recorded whole-body motion (a dance) on the robot, legs included.
+    @rpc
+    def play(self, name: str, music: bool = True) -> dict[str, Any]:
+        """Start a motion; returns at once: {"ok", "text", "play_id"} (play_id None if refused)."""
+        text, run = self._play(name, music)
+        return {"ok": run is not None, "text": text, "play_id": run.play_id if run else None}
 
-        Requires the operator to have engaged SONIC control; this skill never starts or stops
-        control. The robot holds the motion's start pose for a moment, plays the motion, then
-        returns to the start pose and SONIC's planner takes over standing. Call stop_motion to
-        stop early. Returns at once; a tool update reports the result.
-
-        Args:
-            name: The motion's name, as in the dance kit's motion folder (for example "bad_hit").
-            music: Play the motion's music on the robot speaker.
-        """
+    def _play(self, name: str, music: bool) -> tuple[str, _Run | None]:
+        """play_motion's admission and start: its reply text, and the run it started (or None)."""
         if self._shutdown.is_set():
-            return "The motion player is shutting down; nothing started."
+            return "The motion player is shutting down; nothing started.", None
         iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
         with self._lifecycle:
             if self._run is not None:
                 if self._run.session.phase in ("pausing", "paused"):
-                    return "A motion is paused; use stop_motion first. Nothing started."
+                    return "A motion is paused; use stop_motion first. Nothing started.", None
                 if self._run.reporting:  # Its stream was detached: do not rebind to it.
                     return (
                         f"{self._run.name} is reporting its result; call play_motion again in a "
                         "moment. Nothing started."
-                    )
-                self.start_tool(TOOL)  # A same-tool retry: rebind the live stream to it.
+                    ), None
+                self._on_rebind()  # A same-tool retry: rebind the live stream to it.
                 return (
                     f"play_motion is already running ({self._run.name}); its result will follow "
                     "as a tool update. Call stop_motion to stop it."
-                )
+                ), None
             if self._shutdown.is_set():
-                return "The motion player is shutting down; nothing started."
+                return "The motion player is shutting down; nothing started.", None
             if not self._engaged:
-                return "SONIC control is not engaged (the operator engages it); nothing started."
+                return (
+                    "SONIC control is not engaged (the operator engages it); nothing started.",
+                    None,
+                )
             if not self._approved:
                 why = self._why or "the last motion did not end confirmed"
                 return (
                     f"{why[0].upper()}{why[1:]}; the operator must engage again. Nothing started."
+                ), None
+            if self.config.require_root_heartbeat and not self._heartbeat.watch.fresh():
+                return (
+                    "No fresh root heartbeat from the workstation; nothing started.",
+                    None,
                 )
             if not self._fresh():
-                return f"No fresh feedback from the SONIC deploy ({self._link()}); nothing started."
+                return (
+                    f"No fresh feedback from the SONIC deploy ({self._link()}); nothing started.",
+                    None,
+                )
             if not self._in_planner():
                 return (
                     "The SONIC deploy does not report planner control right now (restarted, or "
                     "the engage was lost); the operator must engage again. Nothing started."
-                )
+                ), None
             c = self.config
             kit = Path(c.kit_dir).expanduser()
             names = self.list_motions()
@@ -672,15 +823,18 @@ class SonicMotionPlayer(Module):
                 return (
                     f"Unknown motion {name!r}; available: {', '.join(names) or 'none'}. "
                     "Nothing started."
-                )
+                ), None
             tune: tuple[Path, Path, str] | None = None
             if music:
                 wav = kit / "music" / f"{name}_x{c.speed:g}.wav"
                 helper = kit / "music_helper" / "build" / "dance_music"
                 if not wav.is_file():
-                    return f"No music file {wav}; nothing started. Play with music=False instead."
+                    return (
+                        f"No music file {wav}; nothing started. Play with music=False instead.",
+                        None,
+                    )
                 if not os.access(helper, os.X_OK):
-                    return f"No music helper {helper} (dance_music); nothing started."
+                    return f"No music helper {helper} (dance_music); nothing started.", None
                 tune = (helper, wav, iface)
             try:
                 motion = load_motion(kit / "motion" / f"{name}.npz")
@@ -694,7 +848,7 @@ class SonicMotionPlayer(Module):
                     freeze_return_s=c.freeze_return_s,
                 )
             except ValueError as exc:
-                return f"Cannot play {name}: {exc}. Nothing started."
+                return f"Cannot play {name}: {exc}. Nothing started.", None
             wait = motion.max_stop_wait_s(c.speed, c.ramp_s)
             ending = safe_ending_s(wait, c)
             if ending >= STOP_TIMEOUT_S:
@@ -702,16 +856,16 @@ class SonicMotionPlayer(Module):
                     f"{name}'s stop wait is too long for a safe shutdown: a stop can wait "
                     f"{wait:.2f} s for level feet, so its ending takes up to {ending:.2f} s "
                     f"(limit {STOP_TIMEOUT_S:.2f} s). Nothing started."
-                )
+                ), None
             run = _Run(name, motion, player, session, tune)
             if not self._lock.acquire(timeout=_ACCEPT_S):
-                return _NOT_PROCESSED
+                return _NOT_PROCESSED, None
             failed: BaseException | None = None
             try:
                 if self._shutdown.is_set():  # stop() began: it would not see this run.
-                    return "The motion player is shutting down; nothing started."
-                # start_tool takes only the tool table's own lock; it never waits on the stream.
-                self.start_tool(TOOL)
+                    return "The motion player is shutting down; nothing started.", None
+                # The hook takes only the tool table's own lock; it never waits on the stream.
+                self._on_started()
                 try:
                     threading.Thread(
                         target=self._supervise, args=(run,), name=f"motion-{name}", daemon=True
@@ -724,14 +878,14 @@ class SonicMotionPlayer(Module):
                     self._run = run  # The transmit thread plays it from the next tick.
             finally:
                 self._lock.release()
-        if failed is not None:  # No lock held: stop_tool may wait on the stream.
-            self.stop_tool(TOOL)
+        if failed is not None:  # No lock held: the hook may wait on the stream.
+            self._on_start_failed()
             raise failed
         return (
             "play_motion started; a tool update reports the result. Call stop_motion to stop early."
-        )
+        ), run
 
-    @skill
+    @rpc
     def stop_motion(self) -> str:
         """Stop the running motion: it slows to a stop where both feet are level, returns to the start pose, then SONIC's planner takes over standing.
 
@@ -740,9 +894,38 @@ class SonicMotionPlayer(Module):
         run = self._run
         if run is None:
             return "No motion is running."
+        return self._stop(run, "stopped_by_request")
+
+    @rpc
+    def stop_run(self, run_id: str) -> dict[str, Any]:
+        """The ordinary stop, only for the run that is active now (its play_id or sync run id).
+
+        Any other id changes nothing and is answered "not current": a late or repeated stop of
+        an earlier run never stops a later one.
+        """
+        run = self._run
+        if run is None or run.play_id != run_id:
+            return {"ok": False, "text": "not current"}
+        return {"ok": True, "text": self._stop(run, "stopped_by_request")}
+
+    # The local control endpoint's actions (sonic_motion_local_control.py): the same requests as
+    # the RPCs, with the local reasons. engage and disengage are _engage and _disengage.
+
+    def _local_stop(self) -> str:
+        run = self._run
+        return "No motion is running." if run is None else self._stop(run, "stopped_local")
+
+    def _local_freeze(self) -> str:
+        return self._freeze("stopped_local")
+
+    def _local_pause(self) -> str:
+        return self.pause_motion()
+
+    def _stop(self, run: _Run, reason: str) -> str:
+        """stop_motion's request and reply for `run`."""
         # Answer from what the transmit thread has done, never from the request flag alone.
         first, applied = not run.stop_requested.is_set(), run.stop_said is not None
-        self._request_stop(run)  # Recorded first, with no lock.
+        self._request_stop(run, reason)  # Recorded first, with no lock.
         deadline = time.monotonic() + _STOP_REPLY_WAIT_S
         while run.stop_said is None and time.monotonic() < deadline:
             time.sleep(_POLL_S)
@@ -759,17 +942,23 @@ class SonicMotionPlayer(Module):
         said = "already ending" if applied else run.stop_said
         return f"{said}; the robot returns to the start pose, then SONIC's planner stands it."
 
-    @skill
+    @rpc
     def freeze_motion(self) -> str:
         """Stop the running motion at once: it slows down where it is, without waiting for level feet, then returns slowly to the start pose and SONIC's planner takes over standing.
 
         For odd or dangerous motion. The motion's tool update reports where it stopped.
         """
+        return self._freeze("stopped_by_request")
+
+    def _freeze(self, reason: str) -> str:
+        """freeze_motion's request and reply, with the reason it ends the run."""
         run = self._run
         if run is None:
             return "No motion is running."
         # Answer from what the transmit thread has done, never from the request flag alone.
         first, applied = not run.freeze_requested.is_set(), run.freeze_said is not None
+        if run.freeze_asked is None:
+            run.freeze_asked = reason
         run.freeze_requested.set()  # Recorded first, with no lock; the transmit thread applies it.
         deadline = time.monotonic() + _STOP_REPLY_WAIT_S
         while run.freeze_said is None and time.monotonic() < deadline:
@@ -796,7 +985,7 @@ class SonicMotionPlayer(Module):
             )
         return f"{said}; then SONIC's planner stands it."  # A first call, or a stop in hold.
 
-    @skill
+    @rpc
     def pause_motion(self) -> str:
         """Pause the running motion: it slows to a stop where both feet are level and holds that pose. Use stop_motion to return to the start pose."""
         run = self._run
@@ -821,8 +1010,10 @@ class SonicMotionPlayer(Module):
 
     # ------------------------------------------------------------------ threads
 
-    def _request_stop(self, run: _Run) -> None:
+    def _request_stop(self, run: _Run, reason: str) -> None:
         """Ask the run to end. No lock: the transmit thread applies it at its next tick."""
+        if run.stop_asked is None:
+            run.stop_asked = reason
         run.stop_requested.set()
 
     def _apply_stop(self, run: _Run) -> None:
@@ -833,17 +1024,26 @@ class SonicMotionPlayer(Module):
             run.freeze_said = (
                 run.session.request_freeze() if run.mode == "session" else "already ending"
             )
+            if run.freeze_said != "already ending":
+                _applied(run, run.freeze_asked or "stopped_by_request")
         if run.pause_done < run.pause_asks:
             ask = run.pause_asks
             run.pause_said = (
                 run.session.request_pause() if run.mode == "session" else "already ending"
             )
+            if run.mode == "session" and run.session.phase in ("pausing", "paused"):
+                _leave(run, "paused")  # Only a pause the session took; a refused one is no mark.
             run.pause_done = ask  # After the answer: pause_motion reads it once this is set.
         if run.stop_said is not None:
             return
         if not (run.stop_requested.is_set() or self._shutdown.is_set()):
             return
         run.stop_said = run.session.request_stop() if run.mode == "session" else "already ending"
+        if run.stop_said != "already ending":
+            if run.stop_requested.is_set():
+                _applied(run, run.stop_asked or "stopped_by_request")
+            else:
+                _applied(run, "shutdown")
 
     def _deadline(self, run: _Run) -> float:
         """When the ending must hand back: the cut after the shutdown request (stop()) or the
@@ -934,6 +1134,7 @@ class SonicMotionPlayer(Module):
 
     def _send_tick(self) -> None:
         """One 50 Hz tick: queued commands, then the run's tick or planner idle. Hold _lock."""
+        self._count_heartbeat()
         run = self._run
         msgs: list[tuple[str, bytes]] = []
         batch = self._take_command(msgs)
@@ -961,6 +1162,7 @@ class SonicMotionPlayer(Module):
             run.pose_mode_t = time.monotonic()  # After the send: only later flags count.
         if run is not None and "pose" in sent:
             if sent["pose"]:
+                self._track_lag(run, now)
                 self._tick += 1
                 run.last_sent = row0
                 run.pose_fail_t0 = None
@@ -1121,6 +1323,7 @@ class SonicMotionPlayer(Module):
         """A fresh explicit [1] after pose-mode entry: the robot is under the planner already.
         Hold _lock. A run error; no more pose windows, no return blend: straight to the handback."""
         logger.error("The deploy left pose mode by itself; handing back", motion=run.name)
+        _leave(run, "left_pose_mode")
         if run.mode == "emergency":
             c = self.config
             total = math.ceil(c.return_s * RATE) + round(c.settle_s * RATE) + 1
@@ -1160,6 +1363,7 @@ class SonicMotionPlayer(Module):
         logger.error(
             "Motion tick failed", motion=run.name, mode=run.mode, error=error, exc_info=exc
         )
+        _leave(run, "error")
         if run.error is None:
             run.error = error
             run.failed_in = run.session.phase
@@ -1225,12 +1429,22 @@ class SonicMotionPlayer(Module):
                 logger.exception("Motion supervisor failed; stopping the motion", motion=run.name)
                 run.supervisor_error = f"{type(exc).__name__}: {exc}"
                 self._stop_music(run)
-                self._request_stop(run)
+                self._request_stop(run, "error")
                 while not run.ended.wait(_POLL_S) and not self._tx_halt.is_set():
                     pass  # Never release the motion before the transmit thread has handed back.
             text = self._verdict(run)
         except Exception:
             logger.exception("Motion result failed", motion=run.name)
+        try:
+            self._last = {
+                "run_id": run.play_id,
+                "name": run.name,
+                "text": text,
+                "end_reason": _end_reason(run),
+                "confirmed": run.confirmed,
+            }
+        except Exception:
+            logger.exception("Motion end reason failed", motion=run.name)
         finally:
             try:
                 self._stop_music(run)
@@ -1239,17 +1453,133 @@ class SonicMotionPlayer(Module):
                 run.reported.set()  # stop() waits on this, never on the tool stream below.
                 with self._lifecycle:
                     run.reporting = True  # A same-tool retry no longer rebinds the stream.
-                    key = self._detach_stream(run)
+                    key = self._detach_result(run)
                 with self._lock:
                     if self._run is run:
                         self._run = None  # The motion is over: operator calls work again.
                 # Only this run's own (detached) stream from here: a new run has its own.
-                try:
-                    self.tool_update(key, text)  # May block: no lock held.
-                finally:
-                    self.stop_tool(key)
+                self._deliver_result(key, text)  # May block: no lock held.
             finally:
                 run.reported.set()
+
+    @rpc
+    def get_motion_status(self) -> dict[str, Any]:
+        """One read of the executor's state (fleet motion design 6.3). It changes nothing."""
+        run = self._run
+        status: dict[str, Any] = {
+            "state": _state(run),
+            "run_id": None,
+            "name": None,
+            "music": None,
+            "motion_time_s": None,
+            "engaged": self._engaged,
+            "approved": self._approved,
+            "why": self._why,
+            "feedback_fresh": self._fresh(),
+            "planner_active": self._in_planner(),
+            # Filled in by a later step (sync runs); fixed values until then.
+            "heartbeat_fresh": (
+                self._heartbeat.watch.fresh() if self.config.require_root_heartbeat else None
+            ),
+            "heartbeat_max_gap_s": (
+                self._hb_max_gap_s if self.config.require_root_heartbeat else None
+            ),
+            "heartbeat_expiries": self._hb_expiries,
+            "fleet_contact_fresh": None,
+            "detached": False,
+            "lag_s": 0.0,
+            "lag_max_s": 0.0,
+            "max_tick_gap_s": 0.0,
+            "leaving": "",
+            "last": self._last,
+            "sampled_wall_s": time.time(),
+        }
+        if run is not None:
+            status.update(
+                run_id=run.play_id,
+                name=run.name,
+                music=run.music is not None,
+                motion_time_s=run.player.cursor / RATE,
+                lag_s=run.lag_s,
+                lag_max_s=run.lag_max_s,
+                max_tick_gap_s=run.max_gap_s,
+                leaving=run.leaving,
+            )
+        return status
+
+    def _check_heartbeat_config(self) -> None:
+        c = self.config
+        if is_hosted_rpc_name(c.rpc_name):  # a Host fragment of a fleet run
+            if not c.require_root_heartbeat:
+                raise RuntimeError("a hosted motion executor requires require_root_heartbeat")
+            if c.heartbeat_drop_flag is not None and not c.g.simulation:
+                raise RuntimeError("heartbeat_drop_flag is allowed only in simulation")
+        if c.require_root_heartbeat and not c.g.zenoh_domain:
+            raise RuntimeError("require_root_heartbeat needs a run id (g.zenoh_domain)")
+
+    def _on_heartbeat(self, seq: int) -> None:
+        """A root heartbeat (zenoh callback): refresh the watch and record the gap."""
+        before = self._heartbeat.watch.fresh()
+        seen = self._heartbeat.watch.seen()
+        self._heartbeat.observe(seq)
+        if self._heartbeat_dropped():
+            return
+        now = time.monotonic()
+        if self._hb_t is not None and (before or seen):
+            self._hb_max_gap_s = max(self._hb_max_gap_s, now - self._hb_t)
+        self._hb_t = now
+
+    def _heartbeat_dropped(self) -> bool:
+        flag = self.config.heartbeat_drop_flag
+        return flag is not None and flag.exists()
+
+    def _count_heartbeat(self) -> None:
+        """Hold _lock (transmit thread). Count each change from fresh to expired."""
+        if not self.config.require_root_heartbeat:
+            return
+        fresh = self._heartbeat.watch.fresh()
+        if self._hb_was_fresh and not fresh:
+            self._hb_expiries += 1
+            logger.warning("Root heartbeat expired", expiries=self._hb_expiries)
+        self._hb_was_fresh = fresh
+
+    @rpc
+    def clock_probe(self) -> dict[str, float]:
+        """This PC2's wall and monotonic clocks, read first (the fleet's clock check, 6.6)."""
+        wall, mono = time.time(), time.monotonic()
+        return {"wall_s": wall, "mono_s": mono}
+
+    def _track_lag(self, run: _Run, now: float) -> None:
+        """Hold _lock (transmit thread, after a pose window went out). While the session plays,
+        the lag is the time since the first play window less one tick per play window sent since.
+        The cursor is a pure function of that count (its speed ramp included), so this is how
+        late the motion runs against its own schedule; dropped ticks after a stall stay in it."""
+        if run.mode != "session" or run.session.phase != "play" or run.player.state != "play":
+            return
+        if run.play_t0 is None:
+            run.play_t0 = now
+            return
+        run.play_ticks += 1
+        run.lag_s = (now - run.play_t0) - run.play_ticks / RATE
+        run.lag_max_s = max(run.lag_max_s, run.lag_s)
+
+    # Hooks for the tool stream; SonicMotionPlayer fills them in.
+
+    def _on_rebind(self) -> None:
+        """Hold _lifecycle. A same-tool retry while a run is active (it never waits)."""
+
+    def _on_started(self) -> None:
+        """Hold _lifecycle and _lock. A run is about to start (it never waits on a stream)."""
+
+    def _on_start_failed(self) -> None:
+        """No lock held. The run did not start after _on_started."""
+
+    def _detach_result(self, run: _Run) -> str | None:
+        """Hold _lifecycle. Detach the run's result channel; the key for _deliver_result."""
+        return None
+
+    def _deliver_result(self, key: str | None, text: str) -> None:
+        """No lock held; may block. The run's result text, after the run was released."""
 
     def _detach_stream(self, run: _Run) -> str:
         """Hold _lifecycle. Move the run's tool stream from TOOL to a key of its own, so its late
@@ -1277,6 +1607,13 @@ class SonicMotionPlayer(Module):
             if check_music_at is not None and time.monotonic() >= check_music_at:
                 check_music_at = math.inf
                 self._warn_if_music_exited(run)
+            if (
+                self.config.require_root_heartbeat
+                and not self._heartbeat.watch.fresh()
+                and not run.stop_requested.is_set()
+            ):
+                logger.warning("Root heartbeat expired during a motion; ending it", motion=run.name)
+                self._request_stop(run, "heartbeat_expired")
             if not run.lost and not self._fresh():
                 run.lost = self._link()
                 logger.warning(
@@ -1285,7 +1622,7 @@ class SonicMotionPlayer(Module):
                     link=run.lost,
                 )
                 self._stop_music(run)
-                self._request_stop(run)
+                self._request_stop(run, "feedback_lost")
 
     def _verdict(self, run: _Run) -> str:
         """After the run ended: wait out the confirmation window (to t_h + confirm_s) and word
@@ -1439,3 +1776,84 @@ class SonicMotionPlayer(Module):
                 proc.wait()
         if out is not None:
             out.close()
+
+
+class SonicMotionPlayer(SonicMotionExecutor):
+    """Plays recorded whole-body motions (dances) through the stock SONIC deploy, kit-style."""
+
+    config: SonicMotionPlayerConfig
+
+    @rpc
+    def engage(self) -> str:
+        """Operator only (not a skill): start SONIC control in the planner (standing).
+
+        The kit's `k`: the robot moves when the deploy gets this. It does not wait for deploy
+        feedback first: the real deploy publishes no g1_debug state until control starts (seen on
+        the robot: only robot_config before the first start command). The reply says whether the
+        deploy confirmed planner control afterwards.
+        """
+        return self._engage()
+
+    @rpc
+    def disengage(self) -> str:
+        """Operator only (not a skill): stop SONIC control (the kit's `k` off).
+
+        Refused unless engaged and idle in the planner (no motion running).
+        """
+        return self._disengage()
+
+    @skill(uses=[CAP_MOVEMENT], lifecycle="background")
+    def play_motion(self, name: str, music: bool = True) -> str:
+        """Play a named recorded whole-body motion (a dance) on the robot, legs included.
+
+        Requires the operator to have engaged SONIC control; this skill never starts or stops
+        control. The robot holds the motion's start pose for a moment, plays the motion, then
+        returns to the start pose and SONIC's planner takes over standing. Call stop_motion to
+        stop early. Returns at once; a tool update reports the result.
+
+        Args:
+            name: The motion's name, as in the dance kit's motion folder (for example "bad_hit").
+            music: Play the motion's music on the robot speaker.
+        """
+        return self._play(name, music)[0]
+
+    @skill
+    def stop_motion(self) -> str:
+        """Stop the running motion: it slows to a stop where both feet are level, returns to the start pose, then SONIC's planner takes over standing.
+
+        A paused motion returns at once. The motion's tool update reports where it stopped.
+        """
+        return super().stop_motion()
+
+    @skill
+    def freeze_motion(self) -> str:
+        """Stop the running motion at once: it slows down where it is, without waiting for level feet, then returns slowly to the start pose and SONIC's planner takes over standing.
+
+        For odd or dangerous motion. The motion's tool update reports where it stopped.
+        """
+        return super().freeze_motion()
+
+    @skill
+    def pause_motion(self) -> str:
+        """Pause the running motion: it slows to a stop where both feet are level and holds that pose. Use stop_motion to return to the start pose."""
+        return super().pause_motion()
+
+    def _on_rebind(self) -> None:
+        self.start_tool(TOOL)
+
+    def _on_started(self) -> None:
+        # start_tool takes only the tool table's own lock; it never waits on the stream.
+        self.start_tool(TOOL)
+
+    def _on_start_failed(self) -> None:
+        self.stop_tool(TOOL)
+
+    def _detach_result(self, run: _Run) -> str | None:
+        return self._detach_stream(run)
+
+    def _deliver_result(self, key: str | None, text: str) -> None:
+        assert key is not None
+        try:
+            self.tool_update(key, text)  # May block: no lock held.
+        finally:
+            self.stop_tool(key)

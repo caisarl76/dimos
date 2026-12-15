@@ -14,7 +14,8 @@
 
 """Key console for the person at the robot's terminal: one keypress stops the dance.
 
-One HTTP session to the dance blueprint's MCP server on 127.0.0.1; each key sends one JSON-RPC
+One HTTP session to the dance blueprint's MCP server on 127.0.0.1 (or, with --local-port, to the
+motion executor's loopback endpoint: POST /pause /stop /freeze, GET /status); each key sends one JSON-RPC
 tools/call at once (no CLI start-up), on its own thread, so a key is never held up by a call in
 flight. The request goes out first; the line with the reply is printed afterwards. The terminal
 switches to key mode before anything is printed and keeps keys typed earlier; the READY line says
@@ -36,12 +37,12 @@ import tty
 from typing import Any
 
 import requests
-from urllib3.exceptions import NewConnectionError
 
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT
 
 KEYS = {"p": "pause_motion", "i": "stop_motion", "f": "freeze_motion", " ": "freeze_motion"}
 FREEZE = "freeze_motion"
+LOCAL_ROUTES = {"pause_motion": "/pause", "stop_motion": "/stop", "freeze_motion": "/freeze"}
 QUIT = {"q", "\x03", "\x04"}  # q, Ctrl-C, Ctrl-D
 TIMEOUT_S = 2.0
 FREEZE_OFF = (
@@ -64,7 +65,7 @@ def _nothing_left(exc: Exception) -> bool:
     if isinstance(exc, requests.ConnectTimeout):
         return True
     reason = getattr(exc.args[0], "reason", None) if exc.args else None
-    return isinstance(reason, NewConnectionError)
+    return type(reason).__name__ == "NewConnectionError"  # urllib3's, not a declared dependency
 
 
 class Console:
@@ -74,8 +75,10 @@ class Console:
         session: Any = None,
         out: Callable[[str], None] = print,
         freeze: bool = False,
+        local: bool = False,
     ) -> None:
-        self.url = url
+        self.url = url  # local: the endpoint's base URL
+        self.local = local
         self.session = session if session is not None else requests.Session()
         self.out = out
         self.freeze = freeze
@@ -112,6 +115,11 @@ class Console:
         r.raise_for_status()
         return r.json()  # type: ignore[no-any-return]
 
+    def call_local(self, tool: str) -> str:
+        r = self.session.post(self.url + LOCAL_ROUTES[tool], timeout=TIMEOUT_S)
+        r.raise_for_status()
+        return str(r.json()["text"])
+
     def press(self, ch: str) -> threading.Thread | None:
         """Send the key's tool call on a new thread at once; None when nothing is sent."""
         tool = KEYS.get(ch)
@@ -128,10 +136,17 @@ class Console:
     def _send(self, ch: str, tool: str) -> None:
         t0 = time.monotonic()
         try:
-            text = _reply_text(self.call("tools/call", {"name": tool, "arguments": {}}))
+            text = (
+                self.call_local(tool)
+                if self.local
+                else _reply_text(self.call("tools/call", {"name": tool, "arguments": {}}))
+            )
         except Exception as exc:
             if _nothing_left(exc):
-                text = f"NOT SENT: cannot connect to MCP at {self.url}; is the blueprint running?"
+                what = "local endpoint" if self.local else "MCP"
+                text = (
+                    f"NOT SENT: cannot connect to {what} at {self.url}; is the blueprint running?"
+                )
             else:
                 text = (
                     "NO REPLY: it may or may not have been applied - press the key again"
@@ -147,6 +162,19 @@ class Console:
 
     def check(self) -> None:
         """Print whether the MCP server answers and which of the live keys' tools it lacks."""
+        if self.local:
+            try:
+                r = self.session.get(self.url + "/status", timeout=TIMEOUT_S)
+                r.raise_for_status()
+                r.json()
+            except Exception as exc:
+                self.say(
+                    f"local endpoint at {self.url} does not answer ({type(exc).__name__}):"
+                    " keys will fail"
+                )
+            else:
+                self.say("local endpoint answers")
+            return
         try:
             tools = {t["name"] for t in self.call("tools/list")["result"]["tools"]}
         except Exception as exc:
@@ -189,14 +217,24 @@ def run(console: Console, fd: int) -> None:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    p.add_argument("--port", type=int, default=DEFAULT_MCP_PORT, help="MCP port on 127.0.0.1")
+    ports = p.add_mutually_exclusive_group()
+    ports.add_argument("--port", type=int, default=DEFAULT_MCP_PORT, help="MCP port on 127.0.0.1")
+    ports.add_argument(
+        "--local-port",
+        type=int,
+        help="talk to the motion executor's loopback endpoint on this port instead of MCP",
+    )
     p.add_argument(
         "--enable-freeze",
         action="store_true",
         help="make f and SPACE send freeze_motion (not yet validated on hardware)",
     )
     a = p.parse_args()
-    run(Console(f"http://127.0.0.1:{a.port}/mcp", freeze=a.enable_freeze), sys.stdin.fileno())
+    if a.local_port is not None:
+        console = Console(f"http://127.0.0.1:{a.local_port}", freeze=a.enable_freeze, local=True)
+    else:
+        console = Console(f"http://127.0.0.1:{a.port}/mcp", freeze=a.enable_freeze)
+    run(console, sys.stdin.fileno())
 
 
 if __name__ == "__main__":
