@@ -308,3 +308,228 @@ before the next Play, even when the line also says `control returned to SONIC's 
   `not confirmed`, and the operator's `engage` sends them again.
 - After a stall (the module's 50 Hz loop late), the dance is not sped up to catch up: it lags the
   music from then on.
+
+## 10. Fleet dance (two robots, workstation as host)
+
+Recorded dances on 222 and 224 from one run on the workstation (`unitree-g1-sonic-dance-fleet`,
+issue #48). Each robot's executor runs on its Host `g1-<id>` on its PC2, beside the stock SONIC
+deploy. The skills, one MCP server (loopback) and the fleet page run on the workstation. Design:
+`docs/superpowers/specs/2026-12-14-g1-fleet-motion-player-design.md` (spec below).
+
+Nothing in this section has run on a robot. Numbers marked "simulation, loopback" come from
+`docs/artifacts/g1_fleet_motion_20261214/README.md`. They are not hardware results. This section
+prepares the hardware checks. It is not yet a deploy procedure that runs as written.
+
+| Part | State (2026-12-16) |
+|---|---|
+| Workstation software (skills, fleet module, page) | done |
+| Hosted simulation (fake deploys, loopback) | passed |
+| PC2 Host packaging (container, start script) | not done |
+| Multi-robot step S5 | not done |
+| Hardware acceptance (order below) | not run |
+
+Start (after every gate below passed). The Hosts start first, `dimos host start -f`: the
+workstation's, then one on each PC2 (`HOST__NAME=g1-<id>`, `HOST__CONNECT` to the workstation).
+No PC2 Host container or start script exists in this repo yet (multi-robot step S5 is not done);
+`<host-container>` below is that container once it exists.
+
+```
+G1_SONIC_HOSTS_FILE=<hosts.json> ROBOT_IPS=192.168.0.222,192.168.0.224 dimos run unitree-g1-sonic-dance-fleet
+```
+
+- `hosts.json`: one entry per robot, `ip` required. It may set `kit_dir`, `reference_port`,
+  `feedback_endpoint`, `music_iface`, `local_control_port` (default 7791).
+- Fleet page: `http://127.0.0.1:7792/`. `--sonicfleetdancepage.host <LAN address>` shares it.
+
+### The person at each robot (fleet)
+
+The fleet's executor has no engage or disengage RPC. The single-robot commands of section 9
+(`pc2-dance.sh engage`, `disengage`, `pause`, `return`) call `SonicMotionPlayer` over RPC and do
+not work here. In the fleet, the person at the robot uses the executor's local endpoint on that
+PC2: `http://127.0.0.1:7791` (`local_control_port`). Only a shell on that PC2 reaches it.
+
+```
+curl -s -X POST http://127.0.0.1:7791/engage      # SONIC control on, in the planner (robot stands)
+curl -s -X POST http://127.0.0.1:7791/disengage   # SONIC control off (only when no dance runs)
+curl -s -X POST http://127.0.0.1:7791/stop        # return to the start pose, then the planner
+curl -s -X POST http://127.0.0.1:7791/pause       # slow to a stop and hold that pose
+curl -s http://127.0.0.1:7791/status
+```
+
+The key console sends the same actions with one key: `p` pause, `i` stop (return), `q` quit.
+`f`/SPACE (freeze) only with `--enable-freeze`; freeze is not validated on hardware. Run it from
+a checkout at the fleet revision. The event checkout on 224 has no `--local-port`.
+
+```
+python -m dimos.robot.unitree.g1.sonic_dance_keys --local-port 7791
+```
+
+Engage and disengage are never on the page, in MCP or on the workstation. A local stop or pause
+of a member stops the other members of a sync run (spec 6.10).
+
+### Preflight list (the user runs these; none is done yet)
+
+A line passes only as the spec words it. Run each command on the machine named.
+
+Clock:
+
+1. Chrony runs on the workstation and on each PC2. Each PC2 uses the workstation as its server.
+   Pass: `chronyc tracking` on each PC2 shows an offset below 5 ms. (2026-12-03: pc2_222 was
+   about 990 s behind.)
+
+   ```
+   chronyc tracking
+   ```
+
+2. 222 on Wi-Fi. Pass: the offset stays below 5 ms over 10 minutes.
+
+   ```
+   watch -n 30 chronyc tracking
+   ```
+
+Host and container on each PC2:
+
+3. The Host container can bind port 5556 and read `tcp://localhost:5557` (host networking).
+   Pass: the container shares the host network, and the stock deploy's 5557 listener is visible.
+
+   ```
+   docker inspect -f '{{.HostConfig.NetworkMode}}' <host-container>
+   ss -ltn 'sport = :5557'
+   ```
+
+4. `kit_dir` is mounted into the container, read-only. Pass: the mount shows `RW false`.
+
+   ```
+   docker inspect -f '{{range .Mounts}}{{.Source}} -> {{.Destination}} RW {{.RW}}{{"\n"}}{{end}}' <host-container>
+   ```
+
+5. The music helper runs inside the container: its unitree_sdk2 libraries (RPATH) and the
+   192.168.123.x interface are visible. Pass: no `not found` line, and the interface is listed.
+
+   ```
+   docker exec <host-container> ldd <kit_dir>/music_helper/<helper binary>
+   docker exec <host-container> ip -4 addr
+   ```
+
+6. The image holds the run's revision. Pass: `dimos host ls` shows every Host on it.
+
+   ```
+   dimos host ls
+   ```
+
+7. Port 5556 is free: no navigation graph, greeter or event stack runs. Pass: no output.
+
+   ```
+   ss -ltn 'sport = :5556'
+   ```
+
+Robot and files:
+
+8. The stock deploy's `g1_debug` message carries `body_q`, and its rate is known. Pass: one
+   message read from `tcp://localhost:5557` has `body_q`. Without `body_q`, the video is the only
+   applied-start measure. (No repo command reads this message; use the stock deploy's own tools.)
+9. 222 has the dance kit (motions, music, music helper). The hashes of the motion and music files
+   to play are equal on 222 and 224, and both run the same `speed`. The music file has the speed
+   in its name: `music/<name>_x<speed>.wav`, for example `wave_x3_x1.wav` at speed 1.0 and
+   `wave_x3_x0.5.wav` at 0.5. Pass: the two `sha256sum` outputs are equal line by line.
+
+   ```
+   cd <kit_dir> && sha256sum motion/<name>.npz music/<name>_x1.wav
+   ```
+
+10. 222 has Dex3 hands. Pass: each motion is checked for hand-body contact before 222 plays it.
+    The check tool is not built yet (issue #51).
+11. 224: the fleet folder and container are separate from the event setup. Pass: the file hashes
+    of the event folders are equal before and after. Runs on 224 need the user's go-ahead (below).
+
+    ```
+    find ~/dance/kit ~/jihun/dimos-dance ~/jihun/dance-kit -type f -exec sha256sum {} + | sort -k2 > /tmp/event-before.sha256
+    ```
+
+    Run it again after, into `/tmp/event-after.sha256`, then `diff` the two files. No output is a pass.
+12. Speaker volume for the music robot is set. Pass: the person at that robot confirms it
+    (`--g1_<id>/sonicmotionexecutor.music_volume N` on the root's `dimos run`; the volume stays
+    on the speaker after the run).
+
+### Trust statement (spec 6.8)
+
+This design trusts every local process and every logged-in user of the PC2. That is accepted for
+development and for the isolated checks. The endpoint listens on `127.0.0.1` of the PC2 only. The
+PC2 Host container uses host networking, so every process and every ssh session on that PC2 can
+reach it, and no other machine can. The bind does not prove that a person made the call. Who may
+log in to the PC2 is the control. No token is added. Any change that makes the endpoint reachable
+from outside the PC2 goes back to design review.
+
+Review PC2 access before real operation: who can log in, and which containers share the host
+network.
+
+### Order on hardware (P7)
+
+Each step starts only after the one before it passed.
+
+1. 222 alone.
+2. 224 alone. It needs the 224 go-ahead below.
+3. Both.
+
+Pass condition for 1 and 2, each robot alone: list, play, stop, heartbeat stop and local stop
+end standing in the planner. Report the stop latency from key press to applied, next to today's
+13-58 ms.
+
+Pass condition for 3, both robots: the first scene. Report the five measures below, the heartbeat
+gaps on 222's Wi-Fi, and the safe ending under `dimos stop` at the root. The applied start skew
+is at most 50 ms in 5 of 5 judged starts. A start whose measure is "not judged" is repeated and
+listed apart.
+
+The lost-link stop on a robot runs only after its own go-ahead (below).
+
+### The five measures (spec 6.6)
+
+Every sync start reports these. Clock offset and playback lag come from the fleet and the
+executors in every run. The other three need hardware.
+
+| Measure | How it is taken on hardware |
+|---|---|
+| Clock offset | The clock check at step 1 of every sync run: 5 probes per robot, the smallest uncertainty is used, the limit is on each pair (10 ms, a first experimental value). Also `chronyc tracking` in the preflight. |
+| Start dispatch skew | Each executor logs `start_error_ms` ("Sync run first play window"): its first play window's send time less `T`, on its own monotonic clock. The status gives the same value as `start_error_s`. The skew is the difference of the two robots' values. On hardware the pair's clock error adds to it, because each PC2 turns `T` into its own clock. |
+| Applied start skew | Per robot: best time shift between the commanded joints and the measured `body_q` in the `g1_debug` feedback, over the first seconds. Check with one video of both robots (240 fps where possible, one frame is 4.2 ms). The 20 ms target and the 50 ms limit apply to this measure. |
+| Playback lag and drift | The executor gives `lag_s`, `lag_max_s` and `sampled_wall_s` in its status. For each robot the fleet adds the start error and the lag: `behind_s = start_error_s + lag_s`. Drift is the largest `behind_s` less the smallest, from one 10 Hz poll round. Marks: above 20 ms "drift"; above 50 ms for 1 s "out_of_sync" (a warning, the run goes on). A robot whose `lag_max_s` passes 0.2 s stops the run. |
+| Audio-motion offset | Video with sound of the music robot. Tune with `music_trim_s` (default 0). |
+
+When a result is "not judged": a hardware result is judged only when its uncertainty is at most
+10 ms and, where both methods exist, they agree within 20 ms. Otherwise report it as "not judged",
+not as a pass or a fail. The feedback method has an uncertainty of about one feedback period plus
+the pair's clock error. The video method has one frame.
+
+Simulation (loopback, one clock, no controller, no speaker) shows only the protocol and the
+dispatch time. In 10 sync starts the first play windows of the two fake deploys were 0.001-2.061 ms
+apart, and each executor was 0.69-1.39 ms from `T`. It says nothing about the applied start or
+the audio.
+
+### Two go-aheads the user must give
+
+Each is separate. A yes to one is not a yes to the other. Do not start the step before the user
+says it in this session.
+
+**GO-AHEAD 1: any run on robot 224.**
+
+**GO-AHEAD 2: the lost-link stop on a robot (spec 6.7).**
+
+Why the second one exists. With the workstation lost, a robot in play enters its ordinary stop
+about 1.0 s after the last heartbeat, waits for level feet, returns to the start pose and hands
+back to the planner. Expected time from root loss to the first planner request is about 6.1 s
+(`catch_long`). It is an expected time, not an upper bound: late ticks make it longer. In
+simulation, loopback, the first planner command came 4.25-4.36 s after the fault. The user
+accepted 5.1 s for an operator's `stop_motion` (2026-12-10). That is not an approval for the
+lost-link case.
+
+Robot 224's 12/23 event setup is not touched by any step: `~/dance/kit`, `~/jihun/dimos-dance`,
+`~/jihun/dance-kit` and its event deploy. The fleet folder and container are separate.
+
+### Stays open in issue #48
+
+- Automatic port 5556 handoff (navigation, then dance, then navigation; greeter). Until then a
+  robot is in one blueprint at a time. The executor refuses to start when it cannot bind 5556.
+  The PC2 Host start script of spec 6.9 (refuse when 5556 is held or another stack runs) is not
+  written yet; until it is, preflight line 7 is the only check before the start.
+- An agent blueprint. The fleet has no LLM agent and no `freeze_motion`.
+- The Dex3 collision check tool (issue #51). Until it exists, preflight line 10 is a manual check.
