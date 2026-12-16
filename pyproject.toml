@@ -938,6 +938,9 @@ ignore = [
     "dimos/robot/unitree/g1/sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_motion_player.py",
+    # Keep the executor with the single-robot player while its regression tests patch module
+    # globals and check shared timing and lock behavior; a split is a separate refactor.
+    "dimos/robot/unitree/g1/sonic_motion_player.py",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.

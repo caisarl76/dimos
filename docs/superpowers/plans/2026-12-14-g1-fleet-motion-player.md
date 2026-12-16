@@ -121,7 +121,7 @@ All paths are under `dimos/robot/unitree/g1/` unless a full path is given.
 
 ---
 
-### Task 0: P0 — base
+### Task 0: P0 - base
 
 **Files:** merge only; `dimos/robot/all_blueprints.py` regenerated.
 
@@ -136,7 +136,7 @@ All paths are under `dimos/robot/unitree/g1/` unless a full path is given.
 
 ---
 
-### Task 1: P0.5 — one workstation module reaches many namespaced instances
+### Task 1: P0.5 - one workstation module reaches many namespaced instances
 
 **Files:**
 - Test: `test_fleet_rpc_reach.py` (new)
@@ -145,7 +145,7 @@ All paths are under `dimos/robot/unitree/g1/` unless a full path is given.
 **Interfaces:**
 - Consumes: `three_hosts` (`fleet_test_support.py`), `dimos.hosted.protocol.run_module_rpc_name`, `ZenohRPC`.
 - **Result (2026-12-14): way (b) passed all checks and was tried first, because the blueprint machinery owns the proxies' lifetime; way (a) was not needed. See spec 6.1. The fleet module declares slots `_executor_0` … `_executor_7: MotionExecutorSpec | None`; `sonic_dance_fleet.py` adds `.remappings([(SonicMotionFleet, f"_executor_{i}", f"g1_{id}/sonicmotionexecutor")])`; calls use `proxy.rpc.call_sync(..., rpc_timeout=...)`. Toy modules: `fleet_rpc_reach_test_support.py`.**
-- Produces: `reach(robot_id: str) -> RpcHandle` — the one way a workstation module gets a callable handle to the module of a given type in namespace `g1_<id>` on Host `g1-<id>`. Tasks 8-9 use exactly this. Put it in `sonic_motion_fleet.py` if it needs more than a few lines; its name and signature are fixed here.
+- Produces: `reach(robot_id: str) -> RpcHandle` - the one way a workstation module gets a callable handle to the module of a given type in namespace `g1_<id>` on Host `g1-<id>`. Tasks 8-9 use exactly this. Put it in `sonic_motion_fleet.py` if it needs more than a few lines; its name and signature are fixed here.
 
 - [ ] **Step 1: Write the test.** A toy module `Echo` (RPCs `who() -> str` returning its namespace, `slow(seconds: float) -> str`), one per namespace `g1_222`/`g1_224`, each hosted on its stand-in; a toy workstation module `Caller` (no namespace) with RPC `ask(robot_id: str, method: str) -> str` that uses `reach`.
 
@@ -185,7 +185,7 @@ def test_no_client_left_after_stop(reach_fleet):
 
 ---
 
-### Task 2: P1 — Executor split, single-robot path unchanged
+### Task 2: P1 - Executor split, single-robot path unchanged
 
 **Files:**
 - Create: `sonic_motion_executor.py`
@@ -263,7 +263,7 @@ def test_status_read_changes_nothing(executor):           # 50 reads during a pl
 
 ---
 
-### Task 4: P2 — `SonicMotionSkills`, one robot hosted
+### Task 4: P2 - `SonicMotionSkills`, one robot hosted
 
 **Files:**
 - Create: `sonic_motion_skills.py`
@@ -300,7 +300,7 @@ def test_skill_module_on_a_robot_host_is_refused(three_hosts): ...   # placement
 
 ---
 
-### Task 5: P3 — root heartbeat in the Executor (6.7)
+### Task 5: P3 - root heartbeat in the Executor (6.7)
 
 **Files:** Modify `sonic_motion_executor.py`; Test `test_sonic_motion_executor.py`.
 
@@ -329,7 +329,7 @@ def test_single_robot_player_ignores_heartbeat(player): ...        # default off
 
 ---
 
-### Task 6: P3 — local control, operator-only, port rule, fleet blueprint (6.8, 6.9, 6.13)
+### Task 6: P3 - local control, operator-only, port rule, fleet blueprint (6.8, 6.9, 6.13)
 
 **Files:**
 - Create: `sonic_motion_local_control.py`, `sonic_dance_fleet.py`, `blueprints/basic/unitree_g1_sonic_dance_fleet.py`
@@ -427,7 +427,7 @@ def test_stale_ids(executor): ...   # commit/stop_run/cancel of the run before l
   `ready(status: dict[str, Any]) -> str | None` (the reason a robot cannot join, or `None`).
   `left_plan(status: dict[str, Any] | None, expected: set[str], link_lost: bool) -> str | None`.
   `action_for(state: str, detached: bool) -> Literal["cancel", "stop_run", "none"]` (the table of 6.10).
-  `class DriftWatch` with `update(lags: dict[str, tuple[float, float]], now: float) -> DriftVerdict` — per robot `(behind_s, lag_max_s)` with `behind_s = start_error_s + lag_s` (C2 review: start error and playback lag both count; drift = max − min of `behind_s`) — (`drift_s`, `mark: Literal["ok", "drift", "out_of_sync"]`, `stop: bool`; values 0.020, 0.050 for 1.0 s, 0.2 on `lag_max_s`; `drift_action: Literal["warn", "stop"] = "warn"`).
+  `class DriftWatch` with `update(lags: dict[str, tuple[float, float]], now: float) -> DriftVerdict` - per robot `(behind_s, lag_max_s)` with `behind_s = start_error_s + lag_s` (C2 review: start error and playback lag both count; drift = max − min of `behind_s`) - (`drift_s`, `mark: Literal["ok", "drift", "out_of_sync"]`, `stop: bool`; values 0.020, 0.050 for 1.0 s, 0.2 on `lag_max_s`; `drift_action: Literal["warn", "stop"] = "warn"`).
   `class PollHealth(link_lost_s: float = 0.8)` (`ok(now)`, `failed(now)`, `lost(now) -> bool`: true when the last good answer is older than `link_lost_s`; it is asked by a timer, so it does not wait for a call to return).
 
 - [ ] **Step 1: Failing tests,** with these fixed cases: offsets `+4 ms` and `-4 ms`, `u = 1 ms` each → pass (10 ms); `+5` and `-5`, `u = 1` → fail (12 ms); one robot → pass; conditions differing in `speed` only → `[("224", "speed")]`; `music_sha256` `None` on both → no difference, `None` on one → difference; `left_plan` for `leaving="stopped_local"`, for state `paused`, for `ended` + `completed` (→ `None`), for a link lost by `PollHealth` (no good answer for 0.8 s; 0.7 s → not lost), for a status with a missing key (→ counted as a failed poll, not an exception; Review Focus 4); `action_for` for each row of the 6.10 table and for a detached member (`none`); drift 0.019 → `ok`, 0.021 → `drift`, 0.051 for 0.9 s → `drift`, for 1.0 s → `out_of_sync` and `stop=False`, `lag_max_s` 0.21 on one robot → `stop=True`, `drift_action="stop"` → `stop=True` at `out_of_sync`.
@@ -436,7 +436,7 @@ def test_stale_ids(executor): ...   # commit/stop_run/cancel of the run before l
 
 ---
 
-### Task 9: P4 — `SonicMotionFleet` module, two robots
+### Task 9: P4 - `SonicMotionFleet` module, two robots
 
 **Files:**
 - Create: `sonic_motion_fleet.py`
@@ -484,7 +484,7 @@ def test_two_play_all_at_once(dance_fleet)                              # Review
 
 ---
 
-### Task 10: P3 and P5 — process-level simulation
+### Task 10: P3 and P5 - process-level simulation
 
 **Files:**
 - Create: `demo_fleet_dance_sim.py`, `docs/artifacts/g1_fleet_motion_20261214/run-fleet-dance.sh`, `docs/artifacts/g1_fleet_motion_20261214/README.md` (results)
@@ -512,7 +512,7 @@ def test_two_play_all_at_once(dance_fleet)                              # Review
 
 ---
 
-### Task 11: P6 — fleet page
+### Task 11: P6 - fleet page
 
 **Files:**
 - Create: `sonic_fleet_dance_page.py`
@@ -537,7 +537,7 @@ def test_html_has_no_fleet_logic(page_html):                      # no "sync_", 
 
 ---
 
-### Task 12: P7 — hardware procedure (written, not run)
+### Task 12: P7 - hardware procedure (written, not run)
 
 **Files:** Modify `docker/g1-demo/RUNBOOK.md` (new section "Fleet dance"); no `RUNBOOK.ko.md` change unless the user asks.
 
@@ -582,3 +582,41 @@ def test_html_has_no_fleet_logic(page_html):                      # no "sync_", 
 - Added: net_cut_222, net_delay_222 (222 on its own workstation port, isolation checked); 32 MiB music.
 - Found by the harness: stop times must be read for both robots in one loop (sequential reads made the
   second robot's time the harness's). The fake deploy log is in microseconds (ms hid the skew).
+
+### Changes made during C5 (Tasks 11-12)
+
+- Page `sonic_fleet_dance_page.py` calls `SonicMotionFleet` through a Spec (same Host), no MCP hop.
+  Port 7792 (`FLEET_PAGE_PORT`); a host of `0.0.0.0`, `::` or empty fails at config. The robot
+  rows also mark the sync members and the music robot (the 6.12 mockup's "music").
+- Hosted page tests use a `dance_extra` fixture (more workstation blueprints) in `fleet_test_support.py`.
+- Screenshots: `page_shots` case of the C4 harness, headless Google Chrome in the namespace with a
+  throwaway profile; files under `docs/artifacts/g1_fleet_motion_20261214/page/` (PNG is LFS).
+- RUNBOOK section 10 drafted by a subagent, checked here. Not in the spec's repo: a PC2 Host start
+  script (6.9) and a PC2 Host container; the RUNBOOK says so and keeps a `<host-container>` placeholder.
+- Pre-commit found: no pre-commit hook is installed in this clone (commits C1-C4 ran none);
+  `sonic_motion_player.py` is 108 KB, over the 75 KB large-file limit (71.5 KB on fork main);
+  em dashes in this plan (fixed); results JSON without a final newline (harness fixed).
+
+### Changes made after the C5 review
+
+- Large file: `sonic_motion_player.py` is in `[tool.largefiles].ignore`, with the reason (its
+  tests patch module globals and check shared timing and locks). A split is a separate refactor.
+  The hook also lists `.github/workflows/ci.yml` and `demo_navigation_fleet.py`; both come
+  unchanged from the multi-robot base `19f8cef14e`. No hook is installed (shared git directory);
+  pre-commit runs by hand on the branch's files, and the C1-C4 commits are not rewritten.
+- Page buttons read the music settings when pressed (they were fixed at each 500 ms render).
+  The poll no longer rebuilds the tables: rows are built when the robots or the motion files
+  change, and cells are updated in place.
+- Stale state: `fleet_state` gives `status_age_s` per robot and, for the run, `music` and
+  `ended` (member -> end reason). A lost robot's row shows its last answer in grey with its age
+  and "engaged: unknown"; a member that ended shows how; a lost member shows "its end not seen
+  yet". When the page cannot reach the workstation, it says so with the age of the last answer
+  and dims the tables. A stop reply says a stop is confirmed only by the robot's row.
+- Host check: the page resolves the host as the server would bind it; "0", "0.0", "0x0" (all
+  0.0.0.0) are refused like "0.0.0.0" and "::".
+- Browser test (`test_sonic_fleet_dance_page_browser.py`, `web_browser` marker, Playwright of
+  the `browser-tests` group; falls back to the installed Google Chrome). With the old
+  render-time capture, its first test fails (it sent music robot 222 after 224 was chosen).
+- RUNBOOK section 10: a status table; the fleet operator controls (local endpoint by curl, key
+  console with `--local-port`) kept apart from section 9's single-robot commands; the music
+  file name `<name>_x<speed>.wav`; the start and drift measures as the code computes them.
