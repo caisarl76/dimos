@@ -1,0 +1,132 @@
+{
+  "robots": {
+    "222": {
+      "status": {
+        "state": "play",
+        "run_id": "5d259620ce6a4cd59a1bc451e7d7d03a",
+        "name": "wave_x3",
+        "music": false,
+        "motion_time_s": 1.2,
+        "engaged": true,
+        "approved": false,
+        "why": "the last motion did not report a result",
+        "feedback_fresh": true,
+        "planner_active": false,
+        "heartbeat_fresh": true,
+        "heartbeat_max_gap_s": 0.10066429199650884,
+        "heartbeat_expiries": 0,
+        "fleet_contact_fresh": true,
+        "detached": false,
+        "sync": true,
+        "start_error_s": 0.0009588615503162146,
+        "lag_s": -0.0001998369628564145,
+        "lag_max_s": 0.0008359211031347957,
+        "max_tick_gap_s": 0.021380692021921277,
+        "leaving": "",
+        "last": null,
+        "sampled_wall_s": 1797382391.1287985,
+        "renewed": true
+      },
+      "link": "lost",
+      "status_age_s": 6.81,
+      "motions": {
+        "bad_hit": {
+          "frames": 1694,
+          "duration_s": 33.86666666666667,
+          "motion_sha256": "b2f795506d4553e884cfffb6250e6c083ba56da2e298e54349e04c03ac97e1fa",
+          "music_sha256": null
+        },
+        "catch_long": {
+          "frames": 1692,
+          "duration_s": 33.833333333333336,
+          "motion_sha256": "0426fb2f9db157d71f62f5bd7eaef0c6c8b654f6262eed2e138b518e7f171525",
+          "music_sha256": null
+        },
+        "wave_x3": {
+          "frames": 787,
+          "duration_s": 15.72,
+          "motion_sha256": "aa0492ad7c285bac0ea4d4cba5cb39c9146ec6b75280cca41c5b9302b937a0a8",
+          "music_sha256": "73b4085d4356180cdc2bea1893ef525dfb7949dfffc9e74e18e02b46d78b2d9a"
+        }
+      }
+    },
+    "224": {
+      "status": {
+        "state": "idle",
+        "run_id": null,
+        "name": null,
+        "music": null,
+        "motion_time_s": null,
+        "engaged": true,
+        "approved": true,
+        "why": "the last motion did not report a result",
+        "feedback_fresh": true,
+        "planner_active": true,
+        "heartbeat_fresh": true,
+        "heartbeat_max_gap_s": 0.10113628290127963,
+        "heartbeat_expiries": 0,
+        "fleet_contact_fresh": null,
+        "detached": false,
+        "sync": false,
+        "start_error_s": null,
+        "lag_s": 0.0,
+        "lag_max_s": 0.0,
+        "max_tick_gap_s": 0.0,
+        "leaving": "",
+        "last": {
+          "run_id": "5d259620ce6a4cd59a1bc451e7d7d03a",
+          "name": "wave_x3",
+          "text": "wave_x3 stopped at 2.16 s; control returned to SONIC's planner (max tick gap 22 ms)",
+          "end_reason": "stopped_by_request",
+          "confirmed": true
+        },
+        "sampled_wall_s": 1797382397.852089
+      },
+      "link": "ok",
+      "status_age_s": 0.08,
+      "motions": {
+        "bad_hit": {
+          "frames": 1694,
+          "duration_s": 33.86666666666667,
+          "motion_sha256": "b2f795506d4553e884cfffb6250e6c083ba56da2e298e54349e04c03ac97e1fa",
+          "music_sha256": null
+        },
+        "catch_long": {
+          "frames": 1692,
+          "duration_s": 33.833333333333336,
+          "motion_sha256": "0426fb2f9db157d71f62f5bd7eaef0c6c8b654f6262eed2e138b518e7f171525",
+          "music_sha256": null
+        },
+        "wave_x3": {
+          "frames": 787,
+          "duration_s": 15.72,
+          "motion_sha256": "aa0492ad7c285bac0ea4d4cba5cb39c9146ec6b75280cca41c5b9302b937a0a8",
+          "music_sha256": "73b4085d4356180cdc2bea1893ef525dfb7949dfffc9e74e18e02b46d78b2d9a"
+        }
+      }
+    }
+  },
+  "run": {
+    "run_id": "5d259620ce6a4cd59a1bc451e7d7d03a",
+    "name": "wave_x3",
+    "music_robot": "224",
+    "music": true,
+    "members": [
+      "222",
+      "224"
+    ],
+    "ended": {
+      "224": "stopped_by_request"
+    },
+    "phase": "stopping",
+    "why": "robot 222: link_lost",
+    "alarm": "",
+    "drift_s": 0.00017997119110080284,
+    "mark": "ok"
+  },
+  "same": {
+    "bad_hit": "yes",
+    "catch_long": "yes",
+    "wave_x3": "yes"
+  }
+}

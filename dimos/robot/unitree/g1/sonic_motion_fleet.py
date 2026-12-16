@@ -112,6 +112,7 @@ class _SyncRun:
     name: str
     music_robot: str
     members: list[str]
+    music: bool = True
     since: float = 0.0  # when the commits went out: a status read before it is not judged
     # setup: checks and prepares (no commit yet); committing: commits in flight; active: every
     # commit succeeded, the leases run. A stop in setup -> cancelled; later -> stopping.
@@ -407,7 +408,7 @@ class SonicMotionFleet(Module):
             if self._run is not None and self._run.phase != "done":
                 return f"A synchronized run is already active ({self._run.name}); nothing started."
             # Registered before the first step, so a stop during the setup reaches it.
-            run = self._run = _SyncRun(uuid.uuid4().hex, name, music_robot, members)
+            run = self._run = _SyncRun(uuid.uuid4().hex, name, music_robot, members, music)
             self._watch = DriftWatch(drift_action=self.config.drift_action)
         try:
             reply = self._set_up(run, name, music_robot, music)
@@ -587,11 +588,14 @@ class SonicMotionFleet(Module):
     @rpc
     def fleet_state(self) -> dict[str, Any]:
         """Everything the fleet page shows, from this module's last reads."""
+        now = time.monotonic()
         with self._lock:
             robots = {
                 rid: {
                     "status": r.status,
                     "link": "lost" if r.lost else "ok",
+                    # how old the shown status is: when lost, the last one the robot gave
+                    "status_age_s": None if r.status is None else round(now - r.status_t, 2),
                     "motions": r.files,
                 }
                 for rid, r in self._robots.items()
@@ -603,7 +607,12 @@ class SonicMotionFleet(Module):
                     "run_id": run.run_id,
                     "name": run.name,
                     "music_robot": run.music_robot,
+                    "music": run.music,
                     "members": list(run.members),
+                    # members already ended in this run -> how (end reason, or why unknown)
+                    "ended": {
+                        m: res.get("end_reason") or ", ".join(res) for m, res in run.results.items()
+                    },
                     "phase": run.phase,
                     "why": run.why,
                     "alarm": run.alarm,

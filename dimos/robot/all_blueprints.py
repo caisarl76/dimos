@@ -429,6 +429,7 @@ all_modules = {
     "sonic-delivery-observation-module": "dimos.robot.unitree.g1.sonic_delivery_observation_module.SonicDeliveryObservationModule",
     "sonic-execution-module": "dimos.robot.unitree.g1.sonic_execution_module.SonicExecutionModule",
     "sonic-feedback-module": "dimos.robot.unitree.g1.sonic_feedback_module.SonicFeedbackModule",
+    "sonic-fleet-dance-page": "dimos.robot.unitree.g1.sonic_fleet_dance_page.SonicFleetDancePage",
     "sonic-motion-executor": "dimos.robot.unitree.g1.sonic_motion_player.SonicMotionExecutor",
     "sonic-motion-fleet": "dimos.robot.unitree.g1.sonic_motion_fleet.SonicMotionFleet",
     "sonic-motion-player": "dimos.robot.unitree.g1.sonic_motion_player.SonicMotionPlayer",

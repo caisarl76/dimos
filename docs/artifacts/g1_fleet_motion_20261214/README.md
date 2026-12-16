@@ -69,3 +69,21 @@ observations on this workstation, not hardware results and not upper bounds.
   partial loss and chrony offsets are not.
 - PC2 disk and CPU: the music copy and hash ran on this workstation's disk; the stall cases
   stop one process, they do not load the machine.
+
+## Fleet page shots (C5, plan Task 11)
+
+`run-fleet-dance.sh <name> page_shots` starts one stack and saves the fleet page with headless
+Google Chrome inside the same namespace (a throwaway profile under /tmp, removed after each
+shot). The shots were taken again after the C5 review fixes (2026-12-16):
+
+- `page/idle.png`: both robots idle, all motions the same on both.
+- `page/sync_run.png`: a sync run of wave_x3, music from 224. Both rows show the member, 224's row
+  "plays the music", the run line "music from robot 224", drift 0 ms. The selector under it is
+  labelled "Next run": it is the next run's setting, not this run's.
+- `page/link_cut.png`: robot 222's link cut. 222's row shows its last answer in grey italics,
+  "link lost, last answer N s ago" and "engaged: unknown"; 224's row shows how it ended
+  ("sync run: ended (stopped_by_request)"); the run line shows "stopping ... robot 222: link_lost".
+
+The fleet state read just after the cut is `page/fleet_state_after_cut.json`; the case result is
+`page/results.json`. The browser checks of the buttons are in
+`dimos/robot/unitree/g1/test_sonic_fleet_dance_page_browser.py` (`-m web_browser`, Playwright).

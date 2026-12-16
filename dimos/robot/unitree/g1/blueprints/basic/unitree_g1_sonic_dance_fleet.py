@@ -16,8 +16,11 @@
 
 Each robot's SonicMotionExecutor runs on its Host g1-<id> (started on its PC2, beside the stock
 SONIC deploy); its skills run here, beside one McpServer on loopback. The person at each robot
-engages, disengages and stops locally (sonic_dance_keys.py --local-port 7791). The fleet
-validators run before any fragment starts:
+engages and disengages on that PC2's local endpoint (POST http://127.0.0.1:7791/engage,
+/disengage); the key console (sonic_dance_keys.py --local-port 7791) pauses and stops. The
+executor has no engage RPC (RUNBOOK.md section 10). The fleet page
+(http://127.0.0.1:7792/ by default; --sonicfleetdancepage.host <LAN address> to share it) plays
+and stops one robot or all. The fleet validators run before any fragment starts:
 
     ROBOT_IPS=192.168.0.222,192.168.0.224 dimos run unitree-g1-sonic-dance-fleet
 """
@@ -30,10 +33,15 @@ from dimos.robot.unitree.g1.sonic_dance_fleet import (
     validate_dance_fleet,
     validate_dance_fleet_placement,
 )
+from dimos.robot.unitree.g1.sonic_fleet_dance_page import SonicFleetDancePage
 
 # No n_workers: globals reach every Host; each Host sets its own in its environment.
 unitree_g1_sonic_dance_fleet = (
-    autoconnect(dance_fleet_parts(global_config), McpServer.blueprint(host="127.0.0.1"))
+    autoconnect(
+        dance_fleet_parts(global_config),
+        McpServer.blueprint(host="127.0.0.1"),
+        SonicFleetDancePage.blueprint(),
+    )
     .global_config(robot_model="unitree_g1", viewer="none")
     .placement_validators(validate_dance_fleet_placement)
     .validators(validate_dance_fleet)

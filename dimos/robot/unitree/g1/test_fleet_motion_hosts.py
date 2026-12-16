@@ -28,6 +28,7 @@ import requests
 from dimos.agents.mcp.test_tool_stream import _read_sse_notifications
 from dimos.robot.unitree.g1.fleet_test_support import (  # noqa: F401  (fixtures)
     DanceFleet,
+    dance_extra,
     dance_fleet,
     dance_overrides,
     dance_robot_ids,

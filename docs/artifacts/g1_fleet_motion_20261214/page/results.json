@@ -1,0 +1,12 @@
+{
+  "page_shots": {
+    "passed": true,
+    "shots": {
+      "idle": true,
+      "sync_run": true,
+      "link_cut": true
+    },
+    "folder": "docs/artifacts/g1_fleet_motion_20261214/page",
+    "duration_s": 20.6
+  }
+}

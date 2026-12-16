@@ -178,6 +178,7 @@ class Stack:
     local: dict[str, str] = field(default_factory=dict)
     switches: dict[str, Path] = field(default_factory=dict)
     mcp_url: str = ""
+    page_url: str = ""
     tmp: dict[str, Path] = field(default_factory=dict)  # short TMPDIRs (unix socket paths)
     isolate_222: bool = False  # robot 222 links only through its own workstation port
     link_222_port: int = 0
@@ -209,7 +210,7 @@ class Stack:
                 "local_control_port": local,
                 "music_iface": "lo",
             }
-        (self.folder / "hosts.json").write_text(json.dumps(profiles, indent=2))
+        (self.folder / "hosts.json").write_text(json.dumps(profiles, indent=2) + "\n")
         env["G1_SONIC_HOSTS_FILE"] = str(self.folder / "hosts.json")
         ports = {"workstation": free_port(), **{f"g1-{r}": free_port() for r in ROBOTS}}
         self.link_222_port = free_port()
@@ -243,10 +244,12 @@ class Stack:
         for name in ports:
             path = self.folder / name / "run/dimos/host.json"
             wait_for(path.exists, 60.0, 0.1)
-        mcp_port = free_port()
+        mcp_port, page_port = free_port(), free_port()
         self.mcp_url = f"http://127.0.0.1:{mcp_port}/mcp"
+        self.page_url = f"http://127.0.0.1:{page_port}/"
         command = [str(DIMOS), "--simulation", "mujoco", "run", BLUEPRINT,
-                   "--mcpserver.port", str(mcp_port)]  # fmt: skip
+                   "--mcpserver.port", str(mcp_port),
+                   "--sonicfleetdancepage.port", str(page_port)]  # fmt: skip
         for robot in ROBOTS:
             ns = f"g1_{robot}/sonicmotionexecutor"
             command += [f"--{ns}.sync_test_switches", str(self.switches[robot])]
@@ -882,7 +885,49 @@ def case_net_delay_222(out: Path) -> dict[str, Any]:
     return _net_case(out, "delay")
 
 
+def _shot(s: Stack, path: Path) -> bool:
+    """Headless Chrome in this namespace, with a throwaway profile, saves the page."""
+    profile = Path(tempfile.mkdtemp(prefix="fd-chrome-", dir="/tmp"))
+    try:
+        subprocess.run(
+            ["google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu",
+             f"--user-data-dir={profile}", "--window-size=1100,700",
+             "--virtual-time-budget=1500", f"--screenshot={path}", s.page_url],
+            check=True, capture_output=True, timeout=60,
+        )  # fmt: skip
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
+    return path.is_file() and path.stat().st_size > 0
+
+
+def case_page_shots(out: Path) -> dict[str, Any]:
+    """Plan Task 11: the fleet page idle, in a sync run, and with robot 222's link cut."""
+    folder = out / "page"
+    folder.mkdir(exist_ok=True)
+    shots = {}
+    with stack(out, "page_shots", isolate_222=True) as s:
+        requests.get(s.page_url + "api/fleet?refresh=1", timeout=30)
+        shots["idle"] = _shot(s, folder / "idle.png")
+        s.call("play_motion_all", name="wave_x3", music_robot="224")
+        both_play(s)
+        time.sleep(1.0)
+        shots["sync_run"] = _shot(s, folder / "sync_run.png")
+        undo = _net_fault(s, "cut")
+        try:
+            first_leaving(s, time.monotonic())
+            time.sleep(0.5)
+            shots["link_cut"] = _shot(s, folder / "link_cut.png")
+        finally:
+            undo()
+        state = requests.get(s.page_url + "api/fleet", timeout=30).json()
+        (folder / "fleet_state_after_cut.json").write_text(json.dumps(state, indent=2) + "\n")
+        for r in ROBOTS:
+            s.ended(r)
+    return {"passed": all(shots.values()), "shots": shots, "folder": str(folder)}
+
+
 CASES: dict[str, Callable[[Path], dict[str, Any]]] = {
+    "page_shots": case_page_shots,
     "net_cut_222": case_net_cut_222,
     "net_delay_222": case_net_delay_222,
     "clock_offset": case_clock_offset,
@@ -920,11 +965,11 @@ def main() -> int:
             results[name] = {"passed": False, "error": repr(error), "trace": traceback.format_exc()}
         except SystemExit:
             results[name] = {"passed": False, "error": "stopped by SIGTERM (timeout)"}
-            (args.out / "results.json").write_text(json.dumps(results, indent=2))
+            (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
             raise
         results[name]["duration_s"] = round(time.monotonic() - started, 1)
         print(f"{name}: {'PASS' if results[name]['passed'] else 'FAIL'}", flush=True)
-        (args.out / "results.json").write_text(json.dumps(results, indent=2))
+        (args.out / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     return 0 if all(r["passed"] for r in results.values()) else 1
 
 

@@ -376,6 +376,12 @@ def dance_overrides() -> dict[str, dict[str, Any]]:
 
 
 @pytest.fixture
+def dance_extra() -> tuple[Any, ...]:
+    """More blueprints on the workstation (the page test overrides this)."""
+    return ()
+
+
+@pytest.fixture
 def dance_robot_ids() -> tuple[str, ...]:
     return FLEET_ROBOTS
 
@@ -388,6 +394,7 @@ def dance_fleet(
     monkeypatch: pytest.MonkeyPatch,
     dance_overrides: dict[str, dict[str, Any]],
     dance_robot_ids: tuple[str, ...],
+    dance_extra: tuple[Any, ...],
 ) -> Iterator[DanceFleet]:
     """Per robot a fake stock deploy (in this process), its own kit and test switch file, and
     its executor hosted on the robot's stand-in Host; the skills, the fleet module and one
@@ -418,7 +425,9 @@ def dance_fleet(
     monkeypatch.setattr(global_config, "simulation", "mujoco")
     g = global_config.model_copy(update={"robot_ips": ",".join(f"192.168.0.{r}" for r in robots)})
     app = (
-        autoconnect(dance_fleet_parts(g), McpServer.blueprint(host="127.0.0.1", port=mcp_port))
+        autoconnect(
+            dance_fleet_parts(g), McpServer.blueprint(host="127.0.0.1", port=mcp_port), *dance_extra
+        )
         .placement_validators(validate_dance_fleet_placement)
         .validators(validate_dance_fleet)
         .solidify()

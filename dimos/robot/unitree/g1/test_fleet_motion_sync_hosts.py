@@ -32,6 +32,7 @@ import pytest
 
 from dimos.robot.unitree.g1.fleet_test_support import (  # noqa: F401  (fixtures)
     DanceFleet,
+    dance_extra,
     dance_fleet,
     dance_overrides,
     dance_robot_ids,
@@ -249,7 +250,9 @@ def test_local_pause_stops_the_other_and_stays_paused(dance_fleet: DanceFleet) -
     _play_all(dance_fleet, name="wave")
     _until(lambda: all(_state(dance_fleet, r) == "play" for r in ROBOTS), 15.0)
     dance_fleet.local("222", "/pause")
-    assert _ended(dance_fleet, "224")["end_reason"] == "stopped_by_request"
+    # The fleet acts on its last read of 224: "play" -> stop_run, "hold" (a read from just
+    # before the first play window) -> sync_cancel. Either one stops 224 at once.
+    assert _ended(dance_fleet, "224")["end_reason"] in ("stopped_by_request", "sync_cancelled")
     _until(lambda: _state(dance_fleet, "222") == "paused", 5.0)
     time.sleep(1.3)  # past the lease
     status = dance_fleet.status("222")
