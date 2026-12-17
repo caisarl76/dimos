@@ -462,10 +462,12 @@ class SonicMotionPlayer(Module):
         # stop, an engage, the deploy out of planner control, a per-tick check). A walk call of a
         # switch pressed before that (`since`) is refused: the operator presses the key again.
         self._walk_over = -math.inf
-        # The switch (`since`) of the last accepted walk call, and when that call's burst ends: a
-        # repeat that comes later does not start the walk again, as the robot already stands.
+        # The press (`since`; sent_at for a call without it) of the last accepted walk call, when
+        # that call's burst ends, and when the press's walk ends at the latest. A repeat after
+        # either, or of an older press, does not start the walk again.
         self._walk_since = 0.0
         self._walk_until = -math.inf
+        self._walk_stop_by = math.inf
         self._walk_t = -math.inf
         self._tracker: PlannerIntentTracker | None = None
         self._walked = False
@@ -783,9 +785,14 @@ class SonicMotionPlayer(Module):
         # the next play. Its own name on the frame: clients must not take it for a motion's end.
         # The replies below belong to a live stream, which now carries this call's token.
         if not reply.startswith((f"{TOOL} started", f"{TOOL} is already running", _PAUSED)):
-            if (current_skill_context() or {}).get("acquire_token"):
+            if self._has_hold():
                 ToolStream(f"{TOOL}_refused").stop()
         return reply
+
+    @staticmethod
+    def _has_hold() -> bool:
+        """This call holds a capability: it came through the MCP server, not as a plain RPC."""
+        return bool((current_skill_context() or {}).get("acquire_token"))
 
     def _play_motion(self, name: str, music: bool) -> str:
         if self._shutdown.is_set():
@@ -794,14 +801,16 @@ class SonicMotionPlayer(Module):
         with self._lifecycle:
             if self._run is not None:
                 if self._run.session.phase in ("pausing", "paused") and not self._run.reporting:
-                    self.start_tool(TOOL)  # The live stream takes over this call's hold.
+                    if self._has_hold():
+                        self.start_tool(TOOL)  # The live stream takes over this call's hold.
                     return f"{_PAUSED}; use stop_motion first. Nothing started."
                 if self._run.reporting:  # Its stream was detached: do not rebind to it.
                     return (
                         f"{self._run.name} is reporting its result; call play_motion again in a "
                         "moment. Nothing started."
                     )
-                self.start_tool(TOOL)  # A same-tool retry: rebind the live stream to it.
+                if self._has_hold():
+                    self.start_tool(TOOL)  # A same-tool retry: rebind the live stream to it.
                 return (
                     f"play_motion is already running ({self._run.name}); its result will follow "
                     "as a tool update. Call stop_motion to stop it."
@@ -1083,21 +1092,27 @@ class SonicMotionPlayer(Module):
                     return "A later stop or walk came first; nothing sent."
                 now = time.monotonic()
                 until = sent_at + c.walk_burst_s
+                stop_by = math.inf
                 if since:
                     limit = max_s if 0 < max_s <= _WALK_SWITCH_S else _WALK_SWITCH_S
-                    over = since == self._walk_since and now >= self._walk_until
+                    stop_by = since + limit
+                    over = False
+                    if since == self._walk_since:  # A repeat: it never moves the limit back.
+                        stop_by = min(stop_by, self._walk_stop_by)
+                        over = now >= self._walk_until
                     if (
                         over
                         or since < self._walk_since
-                        or not self._walk_over < since <= sent_at < since + limit
+                        or not self._walk_over < since <= sent_at < stop_by
                     ):
                         return (
                             "This walk was ended (a stop, an engage, a safety check, a late "
                             f"repeat or the {limit:g} s limit); press the walk key again. "
                             "Nothing sent."
                         )
-                    until = min(until, since + limit)
-                    self._walk_since = since
+                    until = min(until, stop_by)
+                self._walk_since = since or sent_at
+                self._walk_stop_by = stop_by
                 self._walk_until = until
                 self._walk_cancel = sent_at
                 self._walk_t = now

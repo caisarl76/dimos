@@ -3492,6 +3492,21 @@ def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_means_30_s(long_walk
     assert "0.2 s limit" in long_walker.walk("forward", time.monotonic(), pressed, 0.2)
     now = time.monotonic()
     assert "30 s limit" in long_walker.walk("forward", now, now - 30.5, max_s)
+    pressed = time.monotonic()  # a repeat with another limit, or none, does not move the first one
+    assert long_walker.walk("forward", pressed, pressed, 0.4).startswith("Walking forward")
+    assert long_walker.walk("forward", time.monotonic(), pressed).startswith("Walking forward")
+    time.sleep(0.8)
+    assert max(_walking(long_walker.deploy, pressed)) < 0.4 + GAP_BOUND_S
+    long_walker.walk("stop")
+
+
+def test_a_walk_of_another_client_ends_the_press_before_it(long_walker):
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed).startswith("Walking forward")
+    time.sleep(0.02)
+    assert _go(long_walker, "backward").startswith("Walking backward")  # it names no press
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed)
+    assert long_walker._walk[0] < 0  # still the other client's walk
     long_walker.walk("stop")
 
 
@@ -3540,6 +3555,8 @@ def test_a_refused_play_gives_its_movement_hold_back_and_a_started_one_keeps_it(
     player.pause_motion()
     _wait_phase(player, "paused")
     assert play("wave", "t4").startswith("A motion is paused")
+    assert stop.call_count == 1 and player._tools["play_motion"]._acquire_token == "t4"
+    assert str(player.play_motion("wave", False)).startswith("A motion is paused")  # a plain RPC
     assert stop.call_count == 1 and player._tools["play_motion"]._acquire_token == "t4"
     player.stop_motion()
     wait_until(lambda: player._run is None)

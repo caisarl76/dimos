@@ -420,8 +420,9 @@ class Show:
                 act = next(acts)
             if not clean:
                 continue
-            if program.after and not self._play(program.after, False, gen=gen, after=True)[1]:
-                continue
+            if program.after and not self._cut and self.go.is_set():
+                if not self._play(program.after, False, gen=gen, after=True)[1]:
+                    continue
             self.quit.wait(program.gap_s)
 
 

@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 592752d31b40a878cccc3abd30f6c30c1673b59f4779785b4795df4a30d82cbd
+source_hash: 02d1d303ec46ca7bca5a41a772f22b74c4a5b6ca59ac6dbc29954692a93797ea
 lang: ko
 ---
 
@@ -188,7 +188,7 @@ cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit
 
 `bad_hit`을 첫 번째로 둔다: 이 춤의 멘트(`12_dance_bad`)만 "안녕하세요"로 시작한다. 두 번째와 세 번째 춤의 멘트에는 없다(사용자, 2026-12-17).
 
-모션의 시작: SONIC의 planner가 로봇을 세우는 자세는 kit의 시작 자세와 다르다. player는 deploy의 `g1_debug`(`body_q`)에서 로봇의 관절 값을 읽고, 모션 전 2 s 유지 구간 동안 명령 자세를 측정한 자세에서 시작 자세로 옮긴다(부드럽게, 1.3 s, 모션 0.3 s 전에 끝남). 로그의 `Start pose: blend from the measured joints` 줄에 가장 큰 관절 차이가 나온다. `body_q`를 한 번도 보내지 않는 deploy이거나 `--sonicmotionplayer.enter-blend=false`이면 예전처럼 시작 자세를 바로 명령한다(로그: `Start pose: commanded at once, no blend`). 측정한 관절 하나가 시작 자세에서 1.0 rad보다 멀거나 deploy가 `body_q`를 보내다가 멈추면 재생을 거부한다(`Cannot play ...: a measured joint is ... rad from the start pose`, `The SONIC deploy stopped reporting the joint positions`): 로봇이 planner가 세운 자세로 서 있지 않거나 feedback이 예상과 다르다는 뜻이다. 먼저 `cd ~/jihun/dimos-show && .venv/bin/python ~/jihun/show-kit/check_start_pose.py`로 확인한다(읽기 전용: 측정한 관절 값과 시작 자세를 나란히 출력한다).
+모션의 시작: SONIC의 planner가 로봇을 세우는 자세는 kit의 시작 자세와 다르다. player는 deploy의 `g1_debug`(`body_q`)에서 로봇의 관절 값을 읽고, 모션 전 2 s 유지 구간 동안 명령 자세를 측정한 자세에서 시작 자세로 옮긴다(부드럽게, 1.3 s, 모션 0.3 s 전에 끝남). 로그의 `Start pose: blend from the measured joints` 줄에 가장 큰 관절 차이가 나온다. `body_q`를 한 번도 보내지 않는 deploy이거나(로그: `Start pose: commanded at once, no blend`) `--sonicmotionplayer.enter-blend=false`이면(로그 없음) 예전처럼 시작 자세를 바로 명령한다. 측정한 관절 하나가 시작 자세에서 1.0 rad보다 멀거나, `body_q`를 보내던 deploy가 0.5 s 넘게 보내지 않으면 재생을 거부한다(`Cannot play ...: a measured joint is ... rad from the start pose`, `The SONIC deploy stopped reporting the joint positions`): 로봇이 planner가 세운 자세로 서 있지 않거나 feedback이 예상과 다르다는 뜻이다. 먼저 `cd ~/jihun/dimos-show && .venv/bin/python ~/jihun/show-kit/check_start_pose.py`로 확인한다(읽기 전용: 측정한 관절 값과 시작 자세를 나란히 출력한다).
 
 act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 가장 긴 춤)이면 약 62 s 걸린다. 그래서 `--act-s 65`다. 300 s 동안 공연은 act 5개를 한다.
 

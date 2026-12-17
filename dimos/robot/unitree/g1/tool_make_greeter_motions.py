@@ -25,8 +25,8 @@ the way back are smooth blends whose joint speed stays under BLEND_DQ. Rows are 
 quat wxyz, 29 joints in motor order.
 
 Each motion is refused if an arm comes within 2 cm of the body or the other arm, row by row: the
-greeter's own path check, on gear_sonic's scene_43dof.xml (pairs that are already that near in the
-start pose do not count).
+greeter's own path check, on gear_sonic's scene_43dof.xml (a pair that is already that near in the
+start pose may come at most 5 mm nearer).
 
     python -m dimos.robot.unitree.g1.tool_make_greeter_motions OUT_DIR --scene scene_43dof.xml
 """
