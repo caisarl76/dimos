@@ -291,7 +291,7 @@ docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 
 | `--greeter ACT...` | a second set of acts for the `g` key, played as the greeter command above plays them, with no time limit. Give it after the dances |
 | `--greeter-gap-s N` | rest after a greeter act [3] |
 
-Checked on a workstation against the fake deploy only (2026-12-16); not yet run on a robot.
+Run on 224 and confirmed by the user (2026-12-17): the show, the greeter acts, walking and the `event` console. Not measured: the length of a full 5 minute show, the stop distance of a walk, and a console that dies during a walk.
 
 ### Stop (PC2 terminal)
 

@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 0c49e4f02eb7e70590f63068546e6cf1d4b2188b01895673eba5f66dad18e76c
+source_hash: 3b9af37a154f438d095cb8c6547925e39f853d8392e276ed3d337f272e9bafa5
 lang: ko
 ---
 
@@ -243,7 +243,7 @@ docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 
 | `--greeter ACT...` | `g` 키로 고르는 두 번째 act 묶음. 위 그리터 명령과 같은 방식으로 재생하고 시간 제한이 없다. 춤 목록 뒤에 적는다 |
 | `--greeter-gap-s N` | 그리터 act 뒤의 휴식 [3] |
 
-워크스테이션에서 가짜 deploy로만 확인했다(2026-12-16). 로봇에서는 아직 실행하지 않았다.
+224에서 실행했고 사용자가 확인했다(2026-12-17): 공연, 그리터 act, 보행, `event` 콘솔. 재지 않은 것: 5분 공연 전체의 길이, 보행의 정지 거리, 걷는 중에 콘솔이 죽는 경우.
 
 ### 정지 (PC2 터미널)
 
