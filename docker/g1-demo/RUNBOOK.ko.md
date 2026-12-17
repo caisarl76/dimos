@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 02d1d303ec46ca7bca5a41a772f22b74c4a5b6ca59ac6dbc29954692a93797ea
+source_hash: 8516b060eeae0745a5fcec0db5b212a5d330176797aa1c4a5ed708db90ff28b3
 lang: ko
 ---
 
@@ -228,6 +228,14 @@ act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 
 ```
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
 ```
+
+터미널 4개를 한 번에(224): tmux 창 하나에 칸 4개가 열리고, 칸마다 명령이 입력만 되어 있다(실행되지 않음). 제목 순서대로 Enter를 누른다: 1 SONIC deploy, 2 blueprint(`Init Done` 뒤), 3 engage, 4 행사 콘솔. 옵션은 행사 콘솔로 전달된다. 표시된 칸이 키를 받는다. 마우스 클릭이나 Ctrl-b와 방향키로 다른 칸을 고른다.
+
+```
+~/jihun/dimos-show/docker/g1-demo/pc2-dance.sh tmux --walk-max-s 2
+```
+
+ssh 연결이 끊겨도 네 칸은 계속 돈다: 다시 접속해서 같은 명령을 실행하면 돌아간다. Ctrl-b `d`는 세션을 켜 둔 채 나온다. deploy가 도는 동안 세션을 종료하거나 1번 칸을 닫지 않는다: deploy가 끝나고 로봇의 관절이 힘을 잃는다. 로봇을 받친 뒤 1번 칸에서 `O`로 끈다.
 
 그리터 act만 따로(음악 없음, 동작과 함께 멘트, 사이클마다 새 무작위 순서, 3 s 휴식). 모션은 `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`로 만든다:
 

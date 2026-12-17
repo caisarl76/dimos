@@ -26,6 +26,13 @@
 #                                                  no time limit). d or g chooses, s starts from
 #                                                  the first act. Options as for show, e.g.
 #                                                  --walk-max-s 3
+#   PC2           pc2-dance.sh tmux [options]      the four terminals of the event in one tmux window
+#                                                  (session g1-show): 1 SONIC deploy, 2 blueprint,
+#                                                  3 engage, 4 event console (options go to it).
+#                                                  Each command is typed, NOT run: press Enter in
+#                                                  that order. Run it again to come back to the
+#                                                  session. Never kill the session while the deploy
+#                                                  runs: the robot then loses its joint torque
 #   PC2           pc2-dance.sh pause               the dance slows to a stop and holds that pose
 #   PC2           pc2-dance.sh return              pause, then return to the start pose, then planner
 #   PC2           pc2-dance.sh freeze              NOT YET VALIDATED ON HARDWARE: starts slowing down at
@@ -116,6 +123,37 @@ case ${1:-} in
       --greeter greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
       greet_wave:16_wave_aix "${@:2}"
     ;;
+  tmux)
+    S=g1-show
+    if tmux has-session -t "=$S" 2>/dev/null; then
+      echo "tmux session $S exists: back to it (nothing typed, options not used)"
+    else
+      me=docker/g1-demo/pc2-dance.sh
+      titles=("1 SONIC deploy: Enter, wait for Init Done (stop: O, robot held)"
+        "2 blueprint: after 1" "3 engage: after 2, and after each restart of 1 or 2"
+        "4 event console: after 3 (d g s w e p i, walk 8 2 4 6)")
+      commands=("$STOCK_DEPLOY"
+        "$me run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
+        "$me engage"
+        "$me event${2:+ ${*:2}}")
+      ids=("$(tmux new-session -d -s "$S" -n show -c "$PWD" -x 220 -y 50 -P -F '#{pane_id}')")
+      for _ in 1 2 3; do
+        ids+=("$(tmux split-window -t "$S:show" -c "$PWD" -P -F '#{pane_id}')")
+        tmux select-layout -t "$S:show" tiled >/dev/null
+      done
+      tmux set-option -t "$S" mouse on  # a click chooses the pane the keys go to
+      tmux set-option -w -t "$S:show" pane-border-status top
+      tmux set-option -w -t "$S:show" pane-border-format \
+        '#{?pane_active,#[reverse] KEYS GO HERE ,} #{@title} '
+      sleep 2  # the shells' start-up: the text would show twice, not be lost
+      for i in 0 1 2 3; do
+        tmux set-option -p -t "${ids[i]}" @title "${titles[i]}"
+        tmux send-keys -t "${ids[i]}" -l "${commands[i]}"
+      done
+      tmux select-pane -t "${ids[0]}"
+    fi
+    if [[ -n ${TMUX:-} ]]; then tmux switch-client -t "=$S"; else tmux attach -t "=$S"; fi
+    ;;
   play)
     [[ -n ${2:-} ]] || { echo "usage: $0 play <name> [--no-music]" >&2; exit 2; }
     music=true
@@ -135,7 +173,7 @@ case ${1:-} in
     dimos stop
     ;;
   *)
-    sed -n '2,38p' "$0" >&2
+    sed -n '2,45p' "$0" >&2
     exit 2
     ;;
 esac

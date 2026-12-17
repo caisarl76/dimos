@@ -277,6 +277,14 @@ The event in one console (224): the dances and the greeter acts, with the settin
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
 ```
 
+All four terminals at once (224): one tmux window with four panes, each with its command typed but not run. Press Enter in the order of the titles: 1 SONIC deploy, 2 blueprint (after `Init Done`), 3 engage, 4 event console. Options go to the event console. The marked pane gets the keys; a mouse click or Ctrl-b and an arrow key chooses another one.
+
+```
+~/jihun/dimos-show/docker/g1-demo/pc2-dance.sh tmux --walk-max-s 2
+```
+
+When the ssh link drops, the panes go on running: log in and run the same command to come back. Ctrl-b `d` leaves the session running. Do not kill the session or close pane 1 while the deploy runs: the deploy ends and the robot's joints lose their torque. Stop it with `O` in pane 1, the robot held.
+
 Greeter acts alone (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
 
 ```
