@@ -28,6 +28,10 @@ from typing import Any, Literal
 # time read in its handler.
 Probe = tuple[float, float, float]
 
+# A sync run's hold must fit the release: pose mode confirmed (about 0.4 s), a status read, the
+# release and its answer (calls of up to 0.3 s on slow Wi-Fi), 0.3 s before T.
+MIN_SYNC_HOLD_S = 1.5
+
 
 @dataclass(frozen=True)
 class ClockVerdict:

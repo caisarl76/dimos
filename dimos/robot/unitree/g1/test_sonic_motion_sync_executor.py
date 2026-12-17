@@ -104,8 +104,9 @@ def _prepare_commit(
 
 
 def _keep_alive(executor: SonicMotionExecutor, run_id: str, until: Any) -> None:
+    """As a fleet whose members all hold: every renewal carries the release."""
     while not until():
-        executor.sync_keepalive(run_id)
+        executor.sync_release(run_id)
         time.sleep(0.1)
 
 
@@ -138,7 +139,7 @@ def test_a_song_approved_without_music_needs_a_kit_without_its_music(
     asked for none, so a silent song passes only when the kit has no such file."""
     if not has_wav:
         (kit / "music" / "wave_x1.wav").unlink()
-    with _sync_executor(kit, deploy) as (executor, _):
+    with _sync_executor(kit, deploy, hold_s=1.5) as (executor, _):
         run_id = _new_id()
         reply = executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)
         executor.sync_cancel(run_id)
@@ -610,3 +611,94 @@ def test_walking_and_a_prepared_sync_run_exclude_each_other(kit: Path, deploy: F
         assert module.sync_prepare(run_id, "wave", False, time.time() + 3.0)["ok"]
         assert _go(module, "forward").startswith("A synchronized run is prepared")
         module.sync_cancel(run_id)
+
+
+# ---------------------------------------------------------------- the release (plan Task 6a)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_without_the_release_in_time_the_robot_holds_and_goes_back_to_the_planner(
+    kit: Path, deploy: FakeDeploy, late: bool
+) -> None:
+    """The lease is renewed all along, so only the missing release keeps it from playing."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id, start = _prepare_commit(executor, lead=1.6)
+        while executor._run is not None or executor._pending is not None:
+            if late and time.time() > start - 0.08:
+                executor.sync_release(run_id)
+            else:
+                executor.sync_keepalive(run_id)
+            time.sleep(0.02)
+        last = _last(executor)
+        status = executor.get_motion_status()
+        poses = [_joint_pos(p) for _, p in deploy.snapshot() if _kind(p) == "pose"]
+        assert poses and all(np.array_equal(p, poses[0]) for p in poses)  # only the start pose
+        assert last["end_reason"] == "not_released" and last["confirmed"], last
+        assert last["start_error_s"] is None
+        # Ready for the next run, which plays.
+        assert status["state"] == "idle" and status["approved"] and not status["released"]
+        again, _t = _prepare_commit(executor, lead=1.6)
+        _keep_alive(executor, again, lambda: _phase_is(executor, "play"))
+        executor.stop_run(again)
+        _last(executor)
+
+
+def test_the_hold_is_ready_once_the_deploy_reports_pose_mode(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy, hold_s=1.0) as (executor, _):
+        run_id, _t = _prepare_commit(executor, lead=2.1)
+        assert executor.sync_release(run_id)["released"] is False  # before the hold: too early
+        seen: list[tuple[str, bool]] = []
+        while not seen or seen[-1] != ("hold", True):
+            s = executor.sync_keepalive(run_id)
+            seen.append((s["state"], s["hold_ready"]))
+            time.sleep(0.01)
+            assert len(seen) < 400, seen[-1]
+        assert ("hold", False) in seen  # holding, but pose mode not confirmed yet
+        assert ("committed", True) not in seen
+        assert executor.sync_release(run_id)["released"] is True
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        assert executor.get_motion_status()["hold_ready"] is False
+        executor.stop_run(run_id)
+        _last(executor)
+
+
+def test_pose_mode_lost_after_the_release_leaves_before_the_start(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    with _sync_executor(kit, deploy, hold_s=1.5) as (executor, _):
+        run_id, start = _prepare_commit(executor, lead=2.7)
+        _keep_alive(executor, run_id, lambda: executor.get_motion_status()["released"])
+        with deploy.lock:
+            deploy.active = 1  # the deploy went back to its planner by itself
+        _keep_alive(executor, run_id, lambda: executor._run is None)
+        left = time.time()
+        last = _last(executor)
+    assert left < start, left - start
+    assert last["end_reason"] == "pose_mode_lost" and last["start_error_s"] is None, last
+
+
+@pytest.mark.parametrize("flags", [1, 2])
+def test_a_stray_planner_flag_does_not_end_a_released_hold(
+    kit: Path, deploy: FakeDeploy, flags: int
+) -> None:
+    with _sync_executor(kit, deploy, hold_s=1.5) as (executor, _):
+        run_id, _t = _prepare_commit(executor, lead=2.7)
+        _keep_alive(executor, run_id, lambda: executor.get_motion_status()["released"])
+        with deploy.lock:
+            deploy.burst = flags
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        executor.stop_run(run_id)
+        assert _last(executor)["end_reason"] == "stopped_by_request"
+
+
+def test_feedback_lost_after_the_release_leaves_before_the_start(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    with _sync_executor(kit, deploy, hold_s=2.0) as (executor, _):
+        run_id, start = _prepare_commit(executor, lead=3.2)
+        _keep_alive(executor, run_id, lambda: executor.get_motion_status()["released"])
+        deploy.silent.set()
+        _keep_alive(executor, run_id, lambda: executor.get_motion_status()["leaving"] != "")
+        left = time.time()
+        last = _last(executor)
+    assert left < start and last["start_error_s"] is None, last

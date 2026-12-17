@@ -71,6 +71,9 @@ class FakeExecutor:
     def sync_keepalive(self, run_id: str) -> Any:
         return self._record("sync_keepalive", run_id)
 
+    def sync_release(self, run_id: str) -> Any:
+        return self._record("sync_release", run_id)
+
     def stop_run(self, run_id: str) -> Any:
         return self._record("stop_run", run_id)
 
@@ -102,7 +105,8 @@ def test_prepare_passes_the_arguments(served: tuple[FakeExecutor, str]) -> None:
 
 @pytest.mark.parametrize(
     "path,name", [("/commit", "sync_commit"), ("/cancel", "sync_cancel"),
-                  ("/keepalive", "sync_keepalive"), ("/stop_run", "stop_run")]
+                  ("/keepalive", "sync_keepalive"), ("/release", "sync_release"),
+                  ("/stop_run", "stop_run")]
 )  # fmt: skip
 def test_run_scoped_calls(served: tuple[FakeExecutor, str], path: str, name: str) -> None:
     ex, url = served

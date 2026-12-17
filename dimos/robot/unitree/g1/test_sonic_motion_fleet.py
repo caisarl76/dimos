@@ -42,6 +42,10 @@ class FakeExecutor:
         self.calls: list[tuple[float, str, tuple[Any, ...]]] = []
         self.gates: dict[str, threading.Event] = {}  # method -> held until set
         self.down = False
+        self.holds = True  # reaches its start pose; False: stays committed
+        self.takes_release = True
+        self.hold_s = 2.0
+        self.new = True  # False: an older player that needs no release
         self.status: dict[str, Any] = {
             "state": "idle",
             "run_id": None,
@@ -72,13 +76,23 @@ class FakeExecutor:
             gate.wait(10.0)
         with self.lock:
             s = self.status
-            if method in ("get_motion_status", "sync_keepalive"):
+            if method in ("sync_keepalive", "sync_release") and s["run_id"] == args[0]:
+                if s["state"] == "committed" and self.holds:
+                    s.update(state="hold", hold_ready=True)
+                elif method == "sync_release" and s["state"] == "hold" and self.takes_release:
+                    s.update(released=True)
+            if method in ("get_motion_status", "sync_keepalive", "sync_release"):
                 return dict(s)
             if method == "clock_probe":
                 return {"wall_s": time.time(), "mono_s": time.monotonic()}
             if method == "sync_prepare":
-                s.update(state="prepared", run_id=args[0])
-                return {"ok": True, "text": "prepared", "conditions": {"speed": 1.0}}
+                s.update(state="prepared", run_id=args[0], hold_ready=False, released=False)
+                return {
+                    "ok": True,
+                    "text": "prepared",
+                    "needs_release": self.new,
+                    "conditions": {"speed": 1.0, "hold_s": self.hold_s},
+                }
             if method == "sync_commit":
                 ok = s["run_id"] == args[0]
                 if ok:
@@ -87,7 +101,7 @@ class FakeExecutor:
             if method in ("sync_cancel", "stop_run", "stop_motion"):
                 if s["run_id"] is not None:
                     s["last"] = {"run_id": s["run_id"], "end_reason": "stopped_by_request"}
-                s.update(state="idle", run_id=None)
+                s.update(state="idle", run_id=None, hold_ready=False, released=False)
                 return "stopped" if method == "stop_motion" else {"ok": True, "text": "stopped"}
             raise AssertionError(method)
 
@@ -226,7 +240,7 @@ def test_coordinator_failure_stops_the_keepalives(
     time.sleep(1.0)
     hang.set()
     for fake in fakes.values():
-        renewals = [t for t, m, _ in fake.calls if m == "sync_keepalive"]
+        renewals = [t for t, m, _ in fake.calls if m in ("sync_keepalive", "sync_release")]
         assert renewals and renewals[-1] - t_fail <= 0.45, renewals[-1] - t_fail
 
 
@@ -282,7 +296,7 @@ def test_setup_exception_after_a_partial_prepare_leaves_no_busy_run(
 
     fakes["224"].handle = broken  # type: ignore[method-assign]
     reply = fleet.play_motion_all("wave", "", False)
-    assert reply.startswith("Setup failed (TypeError"), reply
+    assert reply.startswith("Setup failed ("), reply
     assert _phase(fleet) == "done"
     for fake in fakes.values():
         assert "sync_cancel" in fake.methods() and "sync_commit" not in fake.methods()
@@ -313,3 +327,135 @@ def test_setup_exception_while_committing_is_cancelled(
         assert "sync_keepalive" not in fake.methods()
     wait_until(lambda: _phase(fleet) == "done", 5.0)
     wait_until(lambda: all(f.status["state"] == "idle" for f in fakes.values()), 5.0)
+
+
+def test_the_release_goes_out_only_when_every_member_holds(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    fakes["224"].holds = False
+    assert "starts in" in fleet.play_motion_all("wave", "", False)
+    wait_until(lambda: fakes["222"].status["state"] == "hold", 2.0)
+    time.sleep(0.5)
+    assert all("sync_release" not in f.methods() for f in fakes.values())
+    fakes["224"].holds = True
+    wait_until(lambda: all(f.status["released"] for f in fakes.values()), 2.0)
+    time.sleep(2.5)  # past T
+    assert _phase(fleet) == "active"
+    fleet.stop_motion_all()
+
+
+@pytest.mark.parametrize("fault", ["never holds", "release not taken"])
+def test_all_stop_before_the_start_when_one_member_is_not_released(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor], fault: str
+) -> None:
+    if fault == "never holds":
+        fakes["224"].holds = False
+    else:
+        fakes["224"].takes_release = False
+    t0 = time.monotonic()
+    assert "starts in" in fleet.play_motion_all("wave", "", False)
+    wait_until(lambda: all(f.status["state"] == "idle" for f in fakes.values()), 4.0)
+    assert time.monotonic() - t0 < 3.0  # lead_s: before T
+    wait_until(lambda: _phase(fleet) == "done", 2.0)
+    assert "not released in time: robot" in fleet.fleet_state()["run"]["why"]
+    assert "224" in fleet.fleet_state()["run"]["why"]
+
+
+def test_a_player_without_the_release_is_refused_before_the_commit(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    fakes["222"].new = False
+    reply = fleet.play_motion_all("wave", "", False)
+    assert "Robot 222 runs an older player without the release" in reply, reply
+    for fake in fakes.values():
+        assert not {"sync_commit", "sync_keepalive"} & set(fake.methods())
+
+
+def test_a_released_member_that_lost_its_pose_mode_stops_all_before_the_start(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    t0 = time.monotonic()
+    assert "starts in" in fleet.play_motion_all("wave", "", False)
+    wait_until(lambda: all(f.status["released"] for f in fakes.values()), 2.0)
+    with fakes["224"].lock:
+        fakes["224"].status["leaving"] = "pose_mode_lost"  # still says released=True
+    wait_until(lambda: all(f.status["state"] == "idle" for f in fakes.values()), 4.0)
+    assert time.monotonic() - t0 < 3.0  # before T
+    assert fleet.fleet_state()["run"]["why"] == "robot 224: pose_mode_lost"
+
+
+def test_a_member_that_dies_after_its_release_stops_the_other_before_the_start(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    """224 goes silent at T-0.7 s: its link counts as lost only after T (0.8 s)."""
+    assert "starts in" in fleet.play_motion_all("wave", "", False)
+    run = fleet._run
+    assert run is not None and run.start_mono is not None
+    wait_until(lambda: len(run.released_t) == 2, 2.5)
+    time.sleep(max(0.0, run.start_mono - 0.7 - time.monotonic()))
+    fakes["224"].down = True
+    wait_until(lambda: fakes["222"].status["state"] == "idle", 2.0)
+    assert time.monotonic() < run.start_mono
+    assert run.why == "not released in time: robot 224"
+
+
+@pytest.mark.parametrize("step", [-0.5, 0.5])
+def test_a_clock_step_during_the_prepare_does_not_move_the_release_limit(
+    fleet: SonicMotionFleet,
+    fakes: dict[str, FakeExecutor],
+    monkeypatch: pytest.MonkeyPatch,
+    step: float,
+) -> None:
+    gate = threading.Event()
+    fakes["224"].gates["sync_prepare"] = gate
+    t0 = time.monotonic()
+    reply = _play_all_in_thread(fleet)
+    wait_until(lambda: "sync_prepare" in fakes["224"].methods(), 5.0)
+    t1 = time.monotonic()
+    real = time.time
+    monkeypatch.setattr(time, "time", lambda: real() + step)
+    gate.set()
+    assert "starts in" in reply.result(10.0)
+    run = fleet._run
+    assert run is not None and run.start_mono is not None
+    assert t0 + 3.0 - 0.05 <= run.start_mono <= t1 + 3.0  # lead_s from before the step
+    fleet.stop_motion_all()
+
+
+@pytest.mark.parametrize("resumes_s", [-0.1, 0.05])
+def test_a_release_answer_after_the_limit_does_not_count_when_the_coordinator_is_late(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor], resumes_s: float
+) -> None:
+    """The coordinator pauses from T-0.4 s until resumes_s after T (also over the whole check);
+    224's answer arrives at about T-0.2 s."""
+    fakes["224"].takes_release = False
+    judge = fleet._coordinate_once
+    paused: list[float] = []
+
+    def late(now: float) -> None:
+        run = fleet._run
+        if run is not None and run.start_mono is not None and not paused:
+            if run.start_mono - 0.4 < now:
+                paused.append(now)
+                time.sleep(max(0.0, run.start_mono - 0.28 - time.monotonic()))
+                fakes["224"].takes_release = True
+                time.sleep(max(0.0, run.start_mono + resumes_s - time.monotonic()))
+                now = time.monotonic()
+        judge(now)
+
+    fleet._coordinate_once = late  # type: ignore[method-assign]
+    assert "starts in" in fleet.play_motion_all("wave", "", False)
+    run = fleet._run
+    assert run is not None and run.start_mono is not None
+    wait_until(lambda: run.phase != "active", 4.0)
+    assert run.released_t["224"] > run.start_mono - 0.3  # it did arrive, but too late
+    assert run.why == "not released in time: robot 224"
+
+
+def test_a_hold_too_short_for_the_release_is_refused(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    for fake in fakes.values():
+        fake.hold_s = 1.0
+    assert "too short for the release" in fleet.play_motion_all("wave", "", False)
+    assert all("sync_commit" not in f.methods() for f in fakes.values())

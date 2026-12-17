@@ -31,6 +31,8 @@ from pathlib import Path
 import re
 from typing import Any, Literal, NamedTuple
 
+from dimos.robot.unitree.g1.sonic_motion_fleet_core import MIN_SYNC_HOLD_S
+
 PAIR_FIELDS: tuple[str, ...] = (
     "frames",
     "duration_s",
@@ -130,11 +132,16 @@ def check_prepared(
             text = reply.get("text") if isinstance(reply, dict) else None
             problems.append(f"{robot}: not prepared ({text or 'bad reply'})")
             continue
+        if reply.get("needs_release") is not True:  # it would play on the keepalives alone
+            problems.append(f"{robot}: runs an older player without the release")
+            continue
         bad = [f for f in PAIR_FIELDS if not _FIELD_OK[f](cond.get(f))]
         if bad:
             problems.append(f"{robot}: missing or bad play conditions {bad}")
             continue
         conditions[robot] = cond
+        if cond["hold_s"] < MIN_SYNC_HOLD_S:
+            problems.append(f"{robot}: hold_s is under {MIN_SYNC_HOLD_S:g} s, too short to release")
         want = approved.get(robot)
         if want is None:
             problems.append(f"{robot}: not in the approved table for {song!r}")

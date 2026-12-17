@@ -39,7 +39,8 @@ COND = {"frames": 1500, "duration_s": 29.98, "speed": 1.0, "hold_s": 2.0, "ramp_
 
 class FakeRobot:
     """The Executor calls the endpoint makes, with a status that moves like the real one:
-    prepared -> committed -> (first keepalive after the commit) play -> ended by finish()."""
+    prepared -> committed -> (first keepalive after the commit) hold -> (release) play -> ended
+    by finish()."""
 
     def __init__(self, name: str, motion_sha: str, music_sha: str | None) -> None:
         self.name = name
@@ -49,6 +50,7 @@ class FakeRobot:
         self.clock_offset = 0.0
         self.clock_delay = 0.0  # seconds before each clock answer (a slow Wi-Fi)
         self.fail: set[str] = set()  # methods that answer ok: False
+        self.new = True  # False: an older player that needs no release
         self.prepared_music: bool | None = None
         self.start_wall: float | None = None
         self.status: dict[str, Any] = {
@@ -76,10 +78,10 @@ class FakeRobot:
             return {"ok": False, "text": "busy"}
         with self.lock:
             self.prepared_music, self.start_wall = music, start_wall_s
-            self.status.update(state="prepared", run_id=run_id)
+            self.status.update(state="prepared", run_id=run_id, hold_ready=False, released=False)
         # As the player: the hash of the music file it has, played or not.
         cond = {**COND, "motion_sha256": self.motion_sha, "music_sha256": self.music_sha}
-        return {"ok": True, "text": "prepared", "conditions": cond}
+        return {"ok": True, "text": "prepared", "conditions": cond, "needs_release": self.new}
 
     def sync_commit(self, run_id: str) -> Any:
         self._note("sync_commit")
@@ -93,9 +95,17 @@ class FakeRobot:
         self._note("sync_keepalive")
         with self.lock:
             if self.status["run_id"] == run_id and self.status["state"] == "committed":
+                self.status.update(state="hold", hold_ready=True)
+            return {**self.status, "renewed": True}
+
+    def sync_release(self, run_id: str) -> Any:
+        self._note("sync_release")
+        with self.lock:
+            if self.status["run_id"] == run_id and self.status["state"] == "hold":
                 self.status.update(
-                    state="play", start_error_s=0.004 if self.name == "224" else 0.001
-                )
+                    state="play", hold_ready=False, released=True,
+                    start_error_s=0.004 if self.name == "224" else 0.001,
+                )  # fmt: skip
             return {**self.status, "renewed": True}
 
     def _end(self, reason: str, confirmed: bool = True) -> None:
@@ -454,3 +464,28 @@ def test_music_for_another_robot_than_the_music_robot_is_refused(pairs_file: Pat
 def test_the_console_rejects_a_robot_given_twice() -> None:
     with pytest.raises(SystemExit, match="twice"):
         _robots(["224=http://a:1", "224=http://b:1"])
+
+
+def test_a_player_without_the_release_is_refused_before_the_commit(rig: Rig) -> None:
+    rig.robots["222"].new = False
+    reply = rig.fleet.play_song("bad")
+    assert "222: runs an older player without the release" in reply, reply
+    for robot in rig.robots.values():
+        assert not {"sync_commit", "sync_keepalive"} & set(robot.methods())
+
+
+@pytest.mark.parametrize("correct", [False, True])
+def test_the_release_limit_follows_the_robots_clocks(pairs_file: Path, correct: bool) -> None:
+    """Both robots 0.5 s ahead of the workstation: uncorrected they start 0.5 s early, so the
+    coordinator judges the release that much earlier; corrected they start at T."""
+    rig = Rig(pairs_file, correct_clock=correct)
+    try:
+        for robot in rig.robots.values():
+            robot.clock_offset = 0.5
+        assert "starts in" in rig.fleet.play_song("bad")
+        run = rig.fleet._run
+        assert run is not None and run.start_mono is not None
+        robots = [r.start_wall - 0.5 - time.time() + time.monotonic() for r in rig.robots.values()]  # type: ignore[operator]
+        assert min(robots) - 0.05 <= run.start_mono <= min(robots)
+    finally:
+        rig.close()

@@ -164,6 +164,7 @@ def serve_event(
         "/commit": lambda b: executor.sync_commit(_run_id(b)),
         "/cancel": lambda b: executor.sync_cancel(_run_id(b)),
         "/keepalive": lambda b: executor.sync_keepalive(_run_id(b)),
+        "/release": lambda b: executor.sync_release(_run_id(b)),
         "/stop_run": lambda b: executor.stop_run(_run_id(b)),
     }
     gets: dict[str, Callable[[], Any]] = {

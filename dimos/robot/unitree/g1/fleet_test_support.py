@@ -319,7 +319,7 @@ def load_public_blueprint(name: str) -> MetaBlueprint:
 # ---------------------------------------------------------------- fleet dance (motion executor)
 
 DANCE_FAST: dict[str, Any] = dict(
-    hold_s=0.5, return_s=0.4, settle_s=0.2, confirm_s=0.6, music_iface="test0"
+    hold_s=1.5, return_s=0.4, settle_s=0.2, confirm_s=0.6, music_iface="test0"
 )
 DANCE_RUN = "fleet-dance-1"
 

@@ -337,6 +337,71 @@ def case_local_stop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
             and report.get("results") == {"224": "confirmed", "222": "confirmed"}}  # fmt: skip
 
 
+def _no_play(s: Stack, fault: Callable[[], None] | None, until: float) -> dict[str, Any]:
+    """Start a run, inject `fault` right after the reply, and watch that neither robot ever
+    reports play until `until` s after the planned start; then the stand-ins' frames."""
+    t0 = time.monotonic()
+    reply = s.fleet.play_song("bad")
+    if "starts in" not in reply:
+        return {"reply": reply, "pass": False}
+    if fault is not None:
+        fault()
+    states: dict[str, set[str]] = {r: set() for r in ROBOTS}
+    end = time.monotonic() + s.fleet.config.lead_s + until
+    while time.monotonic() < end:
+        for r in ROBOTS:
+            states[r].add(str((s.status(r) or {}).get("state")))
+        time.sleep(0.02)
+    report = s.done()
+    lasts = {r: (s.status(r) or {}).get("last") or {} for r in ROBOTS}
+    return {"reply": reply[:80], "states": {r: sorted(v) for r, v in states.items()},
+            "held": {r: s.streamed_after(r, t0) for r in ROBOTS},
+            "results": report.get("results"), "why": report.get("why"),
+            "end_reason": {r: x.get("end_reason") for r, x in lasts.items()},
+            "confirmed": {r: x.get("confirmed") for r, x in lasts.items()},
+            # start_error_s is set by a robot's first play window, also between two reads
+            "played": sorted(r for r in ROBOTS if "play" in states[r]
+                             or lasts[r].get("start_error_s") is not None)}  # fmt: skip
+
+
+def case_release_lost_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """222 holds but every release call to it fails: neither robot plays."""
+    with stack(out, st, "release_lost_222", correct_clock=False,
+               switches={"222": {"drop_release": True}}) as s:  # fmt: skip
+        r = _no_play(s, None, 2.0)
+    r["pass"] = bool(r.get("played") == [] and r["held"]["224"] and r["confirmed"]["224"])
+    return r
+
+
+def case_not_ready_at_hold_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """222's deploy dies after the commit: 222 drops out at its hold; 224, alone, never plays."""
+    with stack(out, st, "not_ready_at_hold_222", correct_clock=False) as s:
+        r = _no_play(s, lambda: s.kill("standin_222"), 2.0)
+    r["pass"] = bool(r.get("played") == [] and r["confirmed"]["224"])
+    return r
+
+
+def case_coordinator_stalls_before_release(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """The coordinator's judgement fails after the commits (the polls go on for 0.3 s): no
+    release, then no lease. Neither robot plays."""
+
+    def broken(now: float) -> None:
+        raise RuntimeError("coordinator broken (injected)")
+
+    with stack(out, st, "coordinator_stalls_before_release", correct_clock=False) as s:
+        good = s.fleet._coordinate_once
+
+        def fault() -> None:
+            s.wait(lambda: any((s.status(r) or {}).get("state") == "hold" for r in ROBOTS), 8.0)
+            s.fleet._coordinate_once = broken
+            s.wait(lambda: all((s.status(r) or {}).get("state") == "idle" for r in ROBOTS), 8.0)
+            s.fleet._coordinate_once = good
+
+        r = _no_play(s, fault, 0.5)
+    r["pass"] = bool(r.get("played") == [] and all(r["confirmed"].values()))
+    return r
+
+
 def case_prepare_fail(out: Path, st: dict[str, Path]) -> dict[str, Any]:
     with stack(out, st, "prepare_fail", correct_clock=False) as s:
         (s.out / "222" / "kit" / "motion" / "bad_hit_222.npz").unlink()
@@ -459,6 +524,9 @@ CASES = {
     "wifi_cut_222": case_wifi_cut_222,
     "executor_kill_222": case_executor_kill_222,
     "deploy_kill_222": case_deploy_kill_222,
+    "release_lost_222": case_release_lost_222,
+    "not_ready_at_hold_222": case_not_ready_at_hold_222,
+    "coordinator_stalls_before_release": case_coordinator_stalls_before_release,
 }
 
 

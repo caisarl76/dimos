@@ -30,6 +30,7 @@ from typing import Any
 import requests
 
 from dimos.robot.unitree.g1.sonic_event_rules import (
+    WALL_JUMP_S,
     ClockPlan,
     ClockSample,
     check_prepared,
@@ -49,6 +50,7 @@ _POSTS = {
     "sync_commit": "/commit",
     "sync_cancel": "/cancel",
     "sync_keepalive": "/keepalive",
+    "sync_release": "/release",
     "stop_run": "/stop_run",
 }
 
@@ -201,6 +203,7 @@ class EventFleet(SonicMotionFleet):
         samples: dict[str, list[ClockSample]] = {robot: [] for robot in members}
         tried = dict.fromkeys(members, 0)
         end = time.monotonic() + CLOCK_BUDGET_S
+        wall_base = time.time() - time.monotonic()
         for _ in range(CLOCK_PROBES):
             if time.monotonic() > end:
                 break
@@ -222,7 +225,14 @@ class EventFleet(SonicMotionFleet):
         if self._stopped(run, "setup"):
             return stopped
         # 3. Prepare: each robot its approved motion, its own start time, music as approved.
-        t_wall = time.time() + self.config.lead_s
+        # One wall/monotonic pair for the whole run: a later step of this host's clock moves
+        # neither T (the robots keep it on their monotonic clocks) nor the release limit.
+        t_now, t_mono = time.time(), time.monotonic()
+        if abs((t_now - t_mono) - wall_base) > WALL_JUMP_S:
+            return (
+                "The workstation clock was set during the clock check; nothing started. Try again."
+            )
+        t_wall = t_now + self.config.lead_s
         starts = {robot: start_for(robot, t_wall, plan, self.correct_clock) for robot in members}
         with self._lock:
             self._starts[run_id] = starts
@@ -256,6 +266,9 @@ class EventFleet(SonicMotionFleet):
             stop_before_commit = run.phase != "setup"
             if not stop_before_commit:
                 run.phase, run.since = "committing", time.monotonic()
+                # The earliest T of any robot's own clock: the release is judged before that.
+                early = min(starts[r] - plan.offsets[r] - plan.uncertainty[r] for r in members)
+                run.start_mono = t_mono + (early - t_now)
         if stop_before_commit:
             self._cancel_all(members, run_id)
             return stopped
@@ -282,7 +295,7 @@ class EventFleet(SonicMotionFleet):
             return (
                 f"Commit failed on robot {', '.join(bad)}; the run was cancelled. Nothing started."
             )
-        lead = t_wall - time.time()
+        lead = self.config.lead_s - (time.monotonic() - t_mono)
         sound = f"music from {music_robot}" if music else "no music"
         return f"Synchronized run {run_id[:8]} of {name!r} starts in {lead:.1f} s ({sound}); {plan.text}."
 

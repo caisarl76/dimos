@@ -1231,7 +1231,12 @@ class SonicMotionExecutor(Module):
                 "enter_blend": c.enter_blend,
                 "revision": self._revision,
             }
-            self._prepared_reply = {"ok": True, "text": verdict.text, "conditions": conditions}
+            self._prepared_reply = {
+                "ok": True,
+                "text": verdict.text,
+                "needs_release": True,  # this version does not play without the release
+                "conditions": conditions,
+            }
             logger.info("Sync run prepared", run_id=run_id, motion=name, music=music)
             return self._prepared_reply
 
@@ -1275,6 +1280,24 @@ class SonicMotionExecutor(Module):
 
         return self._wire(renew)
 
+    @rpc
+    def sync_release(self, run_id: str) -> dict[str, Any]:
+        """The fleet's go to play `run_id`: every robot holds its start pose. Also renews the
+        lease, as sync_keepalive; the status says whether this robot is released."""
+        if self._switch("drop_release"):
+            raise RuntimeError("test switch: the release was dropped")
+
+        def release() -> dict[str, Any]:
+            with self._lock:
+                now = time.monotonic()
+                renewed = self._slot.keepalive(run_id, now)
+                run = self._run
+                ready = run is not None and run.play_id == run_id and self._hold_ready(run)
+                self._slot.release(run_id, now, ready)
+            return {**self._status(), "renewed": renewed}
+
+        return self._wire(release)
+
     def _switch(self, name: str) -> Any:
         """A sim test switch's value (False without the file or the key)."""
         path = self.config.sync_test_switches
@@ -1305,6 +1328,20 @@ class SonicMotionExecutor(Module):
         ):
             self._drop_pending("heartbeat_expired", "the root heartbeat expired before the start")
             return
+        run = self._run
+        if (
+            slot.state == "started"
+            and slot.released
+            and run is not None
+            and run.sync
+            and run.mode == "session"
+            and run.session.phase == "hold"
+            and not run.stop_requested.is_set()
+            # As in the play (_run_tick): one stray planner flag is no loss, several in a row are.
+            and (not self._fresh() or (self._in_planner() and _planner_seen(self._flag[2])))
+        ):  # Released, then out of pose mode before T: leave now, so the fleet stops the others.
+            logger.warning("Pose mode lost in a released hold", run_id=slot.run_id)
+            self._request_stop(run, "pose_mode_lost")
         action = slot.tick(time.monotonic(), 1 / RATE)
         if action == "self_cancel":
             why = (
@@ -1313,6 +1350,10 @@ class SonicMotionExecutor(Module):
                 else "no commit came before the hold time"
             )
             self._drop_pending("sync_cancelled", why)
+        elif action == "not_released":
+            if self._run is not None:  # In its hold: _apply_stop hands it back this very tick.
+                logger.warning("Sync run not released; it does not play", run_id=slot.run_id)
+                self._request_stop(self._run, "not_released")
         elif action == "contact_lost":
             if self._pending is not None:
                 self._drop_pending("fleet_lost", "the fleet's keepalives stopped before the start")
@@ -2186,6 +2227,16 @@ class SonicMotionExecutor(Module):
             raise RuntimeError("test switch: the answer was dropped")
         return out
 
+    def _hold_ready(self, run: _Run) -> bool:
+        """`run` holds its start pose and the deploy reports pose mode since its first command."""
+        return (
+            run.mode == "session"
+            and run.session.phase == "hold"
+            and not run.stop_requested.is_set()
+            and run.pose_mode_t is not None
+            and self._flag_is(0, after=run.pose_mode_t)
+        )
+
     def _status(self) -> dict[str, Any]:
         """get_motion_status without the switches (the local endpoint's read)."""
         run = self._run
@@ -2213,6 +2264,8 @@ class SonicMotionExecutor(Module):
             "fleet_contact_fresh": slot.contact_fresh(time.monotonic()) if sync else None,
             "detached": slot.detached if sync else False,
             "sync": sync,
+            "hold_ready": False,  # holds the start pose, and the deploy reports pose mode
+            "released": slot.released if sync else False,
             "start_error_s": None,
             "lag_s": 0.0,
             "lag_max_s": 0.0,
@@ -2232,6 +2285,7 @@ class SonicMotionExecutor(Module):
                 max_tick_gap_s=run.max_gap_s,
                 leaving=run.leaving,
                 start_error_s=run.start_error_s,
+                hold_ready=self._hold_ready(run),
             )
         elif pending is not None:
             status.update(

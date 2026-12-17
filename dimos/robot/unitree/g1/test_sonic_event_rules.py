@@ -52,7 +52,7 @@ def _reply(motion: str, music: str | None, **over: Any) -> dict[str, Any]:
         "revision": "r",
     }
     cond.update(over)
-    return {"ok": True, "text": "prepared", "conditions": cond}
+    return {"ok": True, "text": "prepared", "needs_release": True, "conditions": cond}
 
 
 def _ok() -> dict[str, dict[str, Any]]:
@@ -115,7 +115,7 @@ def test_check_prepared_refuses_a_failed_or_bad_reply() -> None:
     replies = _ok()
     replies["222"] = {"ok": False, "text": "busy"}
     assert any("222" in p for p in check_prepared("bad", replies, PAIRS))
-    replies["222"] = {"ok": True, "conditions": "x"}
+    replies["222"] = {"ok": True, "needs_release": True, "conditions": "x"}
     assert any("222" in p for p in check_prepared("bad", replies, PAIRS))
 
 
@@ -344,6 +344,12 @@ def test_check_prepared_refuses_a_field_missing_on_both() -> None:
 def test_check_prepared_refuses_bad_values(over: dict[str, Any]) -> None:
     replies = {"224": _reply(A224, MUSIC, **over), "222": _reply(A222, None, **over)}
     assert any("bad play conditions" in p for p in check_prepared("bad", replies, PAIRS))
+
+
+def test_check_prepared_refuses_a_hold_too_short_for_the_release() -> None:
+    replies = {"224": _reply(A224, MUSIC, hold_s=1.4), "222": _reply(A222, None, hold_s=1.4)}
+    problems = check_prepared("bad", replies, PAIRS)
+    assert len(problems) == 2 and all("too short to release" in p for p in problems), problems
 
 
 @pytest.mark.parametrize("silent", [("224",), ("222",), ("224", "222")])

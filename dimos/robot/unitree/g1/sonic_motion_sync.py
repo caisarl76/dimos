@@ -25,6 +25,12 @@ What this cannot rule out: the fleet confirmed, then its cancel was lost less th
 `contact_expiry_s` before the hold time. That member begins the hold, and stops by the lease
 within `contact_expiry_s` of the last keepalive (still in the hold, or early in the play).
 
+The play needs one more go, the release: the fleet sends it only once every member reports that it
+holds its start pose in pose mode. A started member without it RELEASE_BY_S before T never plays
+(tick says `not_released`); the executor stops it from its hold. What this cannot rule out: a member
+was released, then lost contact, while another was not: it stops by the lease, so it can play alone
+for at most `contact_expiry_s` after its last keepalive.
+
 The executor holds one SyncSlot, calls it under its own lock, and acts on what tick() returns.
 Times are the executor's monotonic clock; the shared start time T arrives as wall time and is
 turned into monotonic time once, at prepare, so a later wall-clock step does not move it.
@@ -39,9 +45,10 @@ from typing import Literal
 REMEMBERED = 16  # ended or cancelled run ids refused afterwards
 MIN_HOLD_LEAD_S = 1.0  # T - hold_s must be at least this far after the prepare
 MAX_LEAD_S = 30.0  # T at most this far after the prepare
+RELEASE_BY_S = 0.1  # the release must be here this long before T
 
 SlotState = Literal["empty", "prepared", "committed", "started"]
-Action = Literal["none", "self_cancel", "contact_lost", "begin_hold"]
+Action = Literal["none", "self_cancel", "contact_lost", "begin_hold", "not_released"]
 
 
 @dataclass(frozen=True)
@@ -62,6 +69,8 @@ class SyncSlot:
         self._committed: Verdict | None = None
         self._keepalive_t = 0.0
         self.confirmed = False  # a keepalive came after the commit
+        self.released = False  # the fleet's go for the play itself
+        self._refused = False  # T came too near without it: a later release changes nothing
         self._lost_said = False
         self._ended: deque[str] = deque(maxlen=REMEMBERED)
 
@@ -97,7 +106,7 @@ class SyncSlot:
         self.state, self.run_id, self.detached = "prepared", run_id, False
         self.start_mono = now_mono + lead
         self.hold_begin_mono = self.start_mono - hold_s
-        self._lost_said = False
+        self._lost_said = self.released = self._refused = False
         self._committed = None
         self._prepared = Verdict(True, f"Prepared {run_id}: start in {lead:.2f} s.")
         return self._prepared
@@ -131,9 +140,21 @@ class SyncSlot:
         """Renew the fleet contact lease; only for this run while the fleet still holds it."""
         if run_id != self.run_id or self.state not in ("committed", "started") or self.detached:
             return False
+        if not self.contact_fresh(now_mono):
+            return False  # an expired lease stays expired: the next tick says contact_lost
         self._keepalive_t = now_mono
         self.confirmed = True
         return True
+
+    def release(self, run_id: str, now_mono: float, ready: bool) -> bool:
+        """Every member holds its start pose: `run_id` may play. True when released (now or
+        before). Nothing changes before this member's hold, after the limit, when this member is
+        not `ready` itself (holding in pose mode) or when its lease has expired."""
+        if run_id != self.run_id or self.state != "started" or self.detached:
+            return False
+        if ready and self.contact_fresh(now_mono) and now_mono < self.start_mono - RELEASE_BY_S:
+            self.released = True
+        return self.released
 
     def contact_fresh(self, now_mono: float) -> bool | None:
         """None when the lease does not apply (no committed run, or detached)."""
@@ -154,6 +175,13 @@ class SyncSlot:
                 return "self_cancel"  # the fleet never confirmed every commit
             self.state = "started"
             return "begin_hold"
+        if (
+            self.state == "started"
+            and not (self.released or self._refused)
+            and now_mono >= self.start_mono - RELEASE_BY_S
+        ):
+            self._refused = True
+            return "not_released"
         return "none"
 
     def detach(self) -> None:
@@ -167,4 +195,4 @@ class SyncSlot:
         if run_id == self.run_id:
             self.state, self.run_id = "empty", None
             self._prepared = self._committed = None
-            self.detached = False
+            self.detached = self.released = False

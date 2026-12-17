@@ -40,6 +40,7 @@ from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.robot.unitree.g1.sonic_motion_fleet_core import (
+    MIN_SYNC_HOLD_S,
     DriftVerdict,
     DriftWatch,
     PollHealth,
@@ -60,6 +61,9 @@ _CLOCK_PROBES = 5
 _RESEND_S = 0.5  # a stop or cancel to a robot that did not answer is sent again this often
 # A sync member that follows the plan is in one of these states. The motion's own ending
 # (returning, settle, handback) is the plan too; an ending after a stop carries `leaving`.
+_RELEASED_BY_S = 0.3  # every member must have confirmed its release this long before T
+_RELEASE_FRESH_S = 0.45  # a read this old still counts then: one lost call (0.3 s) and a period
+_CLOCK_STEP_S = 0.005  # this host's wall clock moved by more against its monotonic one: set
 _COORD_STALE_S = 0.3  # no finished coordinator tick for this long: no keepalive goes out
 _EXPECTED = {"prepared", "committed", "hold", "play", "returning", "settle", "handback", "ended"}
 
@@ -76,6 +80,7 @@ class MotionExecutorRpcSpec(Spec, Protocol):
     def sync_commit(self, run_id: str) -> dict[str, Any]: ...
     def sync_cancel(self, run_id: str) -> dict[str, Any]: ...
     def sync_keepalive(self, run_id: str) -> dict[str, Any]: ...
+    def sync_release(self, run_id: str) -> dict[str, Any]: ...
     def clock_probe(self) -> dict[str, float]: ...
 
 
@@ -119,6 +124,11 @@ class _SyncRun:
     phase: Literal["setup", "committing", "active", "stopping", "cancelled", "done"] = "setup"
     missing_since: dict[str, float] = field(default_factory=dict)  # robot -> since when
     keep: set[str] = field(default_factory=set)  # members the fleet wants to keep playing
+    release_judged: bool = False
+    start_mono: float | None = None  # the earliest robot's T on this host's monotonic clock
+    release: bool = False  # every member holds its start pose: renewals carry the go to play
+    released_t: dict[str, float] = field(default_factory=dict)  # robot -> when its first
+    # answer with released=True arrived
     why: str = ""  # the first member's reason for leaving the plan
     alarm: str = ""
     drift: DriftVerdict | None = None
@@ -209,10 +219,11 @@ class SonicMotionFleet(Module):
                 coordinating = t0 - self._coord_ok_t <= _COORD_STALE_S
                 keep = run is not None and robot in run.keep and coordinating
                 run_id = run.run_id if run is not None else ""
+                renew = "sync_release" if run is not None and run.release else "sync_keepalive"
                 member = run is not None and robot in run.members and run.phase != "done"
             try:
                 if keep:
-                    status = self._call(robot, "sync_keepalive", run_id)
+                    status = self._call(robot, renew, run_id)
                 else:
                     status = self._call(robot, "get_motion_status")
                 good = valid_status(status)
@@ -223,6 +234,13 @@ class SonicMotionFleet(Module):
                 if good:
                     r.status, r.status_t = status, t0
                     r.health.ok(now)
+                    if (
+                        run is not None
+                        and robot in run.members
+                        and status.get("run_id") == run.run_id
+                        and status.get("released") is True
+                    ):
+                        run.released_t.setdefault(robot, now)
             period = self.config.sync_poll_s if member else self.config.poll_s
             self._halt.wait(max(0.0, period - (now - t0)))
 
@@ -272,6 +290,8 @@ class SonicMotionFleet(Module):
                         logger.warning("Sync member left the plan", run_id=run.run_id, why=run.why)
                         break
                 if run.phase == "active":
+                    self._release(run, now)
+                if run.phase == "active":
                     run.drift = self._drift(run, statuses, now)
                     if run.drift is not None and run.drift.stop:
                         run.keep.clear()
@@ -309,6 +329,46 @@ class SonicMotionFleet(Module):
                 logger.info("Sync run over", run_id=run.run_id, why=run.why or "completed")
         for target, method, args in sends:
             self._send(target, method, *args)
+
+    def _release(self, run: _SyncRun, now: float) -> None:
+        """Hold _lock. Let the members play once all hold their start pose; stop them all when one
+        has not confirmed its release _RELEASED_BY_S before T (each also refuses by itself)."""
+        statuses = [
+            r.status
+            for r in (self._robots[m] for m in run.members)
+            if r.status_t >= run.since and not r.lost and isinstance(r.status, dict)
+        ]
+        mine = [s for s in statuses if s.get("run_id") == run.run_id]
+        if not run.release:
+            run.release = len(mine) == len(run.members) and all(
+                s.get("hold_ready") is True for s in mine
+            )
+            if run.release:
+                logger.info("Every sync member holds; releasing the play", run_id=run.run_id)
+        if run.start_mono is None or now < run.start_mono - _RELEASED_BY_S:
+            return
+        if now >= run.start_mono and run.release_judged:
+            return
+        run.release_judged = True
+        # Every tick from the limit to T; once after T when a stall skipped all of them. Released in time (by when the answer came, also if this
+        # tick is late), and a recent read still shows it in its hold (or playing): one that died
+        # after its release is noticed before the link counts as lost.
+        there = {
+            m
+            for m, r in ((m, self._robots[m]) for m in run.members)
+            if now - r.status_t <= _RELEASE_FRESH_S
+            and isinstance(r.status, dict)
+            and r.status.get("run_id") == run.run_id
+            and r.status.get("state") in ("hold", "play")
+            and not r.status.get("leaving")
+        }
+        by = run.start_mono - _RELEASED_BY_S
+        missing = [m for m in run.members if run.released_t.get(m, now + 1) > by or m not in there]
+        if missing:
+            run.keep.clear()
+            run.phase = "stopping"
+            run.why = f"not released in time: robot {', '.join(missing)}"
+            logger.warning("Sync run stopped before its play", run_id=run.run_id, why=run.why)
 
     def _give_up(self, run: _SyncRun, member: str, status: Any, now: float) -> None:
         """Hold _lock. A result that cannot come any more counts as unknown after a wait:
@@ -449,6 +509,7 @@ class SonicMotionFleet(Module):
             return stopped
         # 2. Clocks.
         probes: dict[str, list[tuple[float, float, float]]] = {}
+        wall_base = time.time() - time.monotonic()
         for robot in members:
             probes[robot] = []
             for _ in range(_CLOCK_PROBES):
@@ -464,7 +525,14 @@ class SonicMotionFleet(Module):
         if self._stopped(run, "setup"):
             return stopped
         # 3. Prepare.
-        start_wall = time.time() + self.config.lead_s
+        # One wall/monotonic pair for the whole run: a later step of this host's clock moves
+        # neither T (the robots keep it on their monotonic clocks) nor the release limit.
+        t_now, t_mono = time.time(), time.monotonic()
+        if abs((t_now - t_mono) - wall_base) > _CLOCK_STEP_S:
+            return (
+                "The workstation clock was set during the clock check; nothing started. Try again."
+            )
+        start_wall = t_now + self.config.lead_s
         replies = self._all(
             members,
             lambda robot: self._call(
@@ -486,6 +554,20 @@ class SonicMotionFleet(Module):
             robot, reply = next(iter(failed.items()))
             text = reply.get("text") if isinstance(reply, dict) else f"no answer ({reply})"
             return f"Robot {robot} could not prepare: {text} Nothing started."
+        old = [r for r in members if replies[r].get("needs_release") is not True]
+        if old:  # it would play on the keepalives alone
+            self._cancel_all(members, run_id)
+            return (
+                f"Robot {', '.join(old)} runs an older player without the release; nothing started."
+            )
+        holds = {r: replies[r]["conditions"].get("hold_s", MIN_SYNC_HOLD_S) for r in members}
+        short = [r for r, hold in holds.items() if hold < MIN_SYNC_HOLD_S]
+        if short:
+            self._cancel_all(members, run_id)
+            return (
+                f"Robot {', '.join(short)}: hold_s is under {MIN_SYNC_HOLD_S:g} s, too short for "
+                "the release; nothing started."
+            )
         # 4. Same files, same settings.
         differ = conditions_differ({r: replies[r]["conditions"] for r in members})
         if differ:
@@ -500,6 +582,9 @@ class SonicMotionFleet(Module):
             else:
                 stop_before_commit = False
                 run.phase, run.since = "committing", time.monotonic()
+                # The earliest T of any robot's own clock: the release is judged before that.
+                early = max(offset + unsure for offset, unsure in clock.offsets.values())
+                run.start_mono = t_mono + (start_wall - t_now) - early
         if stop_before_commit:
             self._cancel_all(members, run_id)
             return stopped
@@ -526,7 +611,7 @@ class SonicMotionFleet(Module):
             return (
                 f"Commit failed on robot {', '.join(bad)}; the run was cancelled. Nothing started."
             )
-        lead = start_wall - time.time()
+        lead = self.config.lead_s - (time.monotonic() - t_mono)
         logger.info("Sync run committed", run_id=run_id, motion=name, members=members)
         return (
             f"Synchronized run {run_id[:8]} of {name} starts in {lead:.1f} s on robots "

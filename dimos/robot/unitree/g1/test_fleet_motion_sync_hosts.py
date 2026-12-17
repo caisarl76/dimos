@@ -240,7 +240,8 @@ def test_local_stop_propagates_within_half_a_second(dance_fleet: DanceFleet) -> 
     print(f"\nMEASURED propagation_s={delay:.3f}")
     assert delay <= 0.5, delay
     assert ends["222"]["end_reason"] == "stopped_local"
-    assert ends["224"]["end_reason"] == "stopped_by_request"
+    # sync_cancelled: the fleet's last read of 224 was still its hold (see the next test).
+    assert ends["224"]["end_reason"] in ("stopped_by_request", "sync_cancelled")
     assert all(e["confirmed"] for e in ends.values())
 
 

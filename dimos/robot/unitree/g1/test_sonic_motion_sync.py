@@ -26,6 +26,12 @@ TICK = 0.02
 HOLD = 2.0
 
 
+def _renew(slot: SyncSlot, run_id: str, *times: float) -> None:
+    """The fleet's keepalives, each within the lease of the one before."""
+    for t in times:
+        assert slot.keepalive(run_id, t), t
+
+
 def _prepared(slot: SyncSlot, run_id: str = "r1", lead: float = 5.0) -> None:
     assert slot.prepare(run_id, 1000.0, 50.0, 1000.0 + lead, HOLD, busy=False).ok
 
@@ -89,7 +95,7 @@ def test_committed_slot_begins_the_hold_on_the_nearest_tick() -> None:
     slot = SyncSlot()
     _prepared(slot)
     slot.commit("r1", 50.1)
-    slot.keepalive("r1", 52.9)
+    _renew(slot, "r1", 51.0, 52.0, 52.9)
     assert slot.tick(52.98, TICK) == "none"
     assert slot.tick(52.991, TICK) == "begin_hold"
     assert slot.state == "started"
@@ -103,7 +109,7 @@ def test_cancel() -> None:
     assert slot.cancel("r1") == "dropped" and slot.state == "empty"
     _prepared(slot, "r2")
     slot.commit("r2", 50.1)
-    slot.keepalive("r2", 52.9)
+    _renew(slot, "r2", 51.0, 52.0, 52.9)
     slot.tick(53.0, TICK)
     assert slot.cancel("r2") == "stop" and slot.state == "started"
     assert slot.cancel("r9") == "none"
@@ -142,8 +148,9 @@ def test_detached_slot_has_no_lease() -> None:
     slot = SyncSlot(contact_expiry_s=1.0)
     _prepared(slot)
     slot.commit("r1", 50.1)
-    slot.keepalive("r1", 52.9)
+    _renew(slot, "r1", 51.0, 52.0, 52.9)
     slot.tick(53.0, TICK)
+    assert slot.release("r1", 53.1, True)  # it plays: only a playing robot can be paused
     slot.detach()
     assert slot.contact_fresh(60.0) is None
     assert slot.tick(60.0, TICK) == "none"
@@ -221,3 +228,47 @@ def test_hold_begins_only_after_a_confirming_keepalive_within_the_lease(
         t = round(t + TICK / 2, 6)
     if not times:
         assert not began
+
+
+def _started(slot: SyncSlot) -> None:
+    """r1 holds from 53, T = 55 on the slot's clock."""
+    _prepared(slot)
+    slot.commit("r1", 50.1)
+    _renew(slot, "r1", 51.0, 52.0, 52.9)
+    assert slot.tick(53.0, TICK) == "begin_hold"
+
+
+def test_a_started_run_without_a_release_is_refused_once_shortly_before_the_start() -> None:
+    slot = SyncSlot(contact_expiry_s=10.0)
+    _started(slot)
+    assert slot.tick(54.89, TICK) == "none"
+    assert slot.tick(54.91, TICK) == "not_released"
+    assert slot.tick(54.93, TICK) == "none"
+    assert not slot.release("r1", 54.95, True) and not slot.released  # too late
+    assert slot.tick(55.1, TICK) == "none"
+
+
+def test_a_release_counts_only_for_this_run_in_its_hold() -> None:
+    slot = SyncSlot(contact_expiry_s=10.0)
+    _prepared(slot)
+    assert not slot.release("r1", 50.0, True)  # prepared
+    slot.commit("r1", 50.1)
+    slot.keepalive("r1", 52.9)
+    assert not slot.release("r1", 52.9, True)  # committed
+    assert slot.tick(53.0, TICK) == "begin_hold"
+    assert not slot.release("r9", 53.5, True) and not slot.released
+    assert not slot.release("r1", 54.0, False)  # this member is not ready itself
+    assert slot.release("r1", 54.8, True)
+    assert slot.tick(54.95, TICK) == "none" and slot.release("r1", 55.5, True)  # a repeat
+    slot.finish("r1")
+    _prepared(slot, "r2")
+    assert not slot.released
+
+
+def test_an_expired_lease_is_not_renewed_and_gives_no_release() -> None:
+    """The transmit thread stalls over the expiry; a late call must not revive the lease."""
+    slot = SyncSlot(contact_expiry_s=1.0)
+    _started(slot)  # the last keepalive at 52.9
+    assert not slot.release("r1", 53.95, True)
+    assert not slot.keepalive("r1", 53.95)
+    assert slot.tick(53.96, TICK) == "contact_lost"
