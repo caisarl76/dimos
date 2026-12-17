@@ -105,10 +105,12 @@ def shuffled(items: list[Act], rng: random.Random) -> Iterator[Act]:
 class GestureStream:
     """223's MCP tool stream on a thread: `up` while it is connected, `ended` on a stop notice or a loss."""
 
-    def __init__(self, mcp_url: str) -> None:
+    def __init__(self, mcp_url: str, tool: str = TOOL) -> None:
         self.up = threading.Event()
         self.ended = threading.Event()
+        self.result: str | None = None  # the tool's last update: its result text
         self._mcp_url = mcp_url
+        self._tool = tool
         self._stop = threading.Event()
         self._lock = threading.Lock()  # close() against the thread registering its socket
         self._sse: socket.socket | None = None
@@ -142,7 +144,7 @@ class GestureStream:
                 self._stream(url.hostname or "localhost", url.port or 80, url.path or "/")
             except Exception as exc:  # any end of the stream, close()'s shutdown included
                 if not self._stop.is_set():
-                    logger.warning("223's MCP stream down; reconnecting", error=repr(exc))
+                    logger.warning("MCP stream down; reconnecting", error=repr(exc))
             self.up.clear()
             self.ended.set()  # a gesture's end can no longer be heard
             if self._stop.wait(RECONNECT_S):
@@ -164,7 +166,7 @@ class GestureStream:
             if resp.status != 200:
                 raise ConnectionError(f"HTTP {resp.status} {resp.reason}")
             sock.settimeout(STREAM_TIMEOUT_S)
-            logger.info("223's MCP stream connected")
+            logger.info("MCP stream connected")
             self.up.set()
             for raw in resp:
                 line = raw.decode().rstrip("\r\n")
@@ -173,10 +175,11 @@ class GestureStream:
                 msg = json.loads(line[len("data: ") :])
                 params = msg.get("params") or {}
                 if msg.get("method") == TOOL_STREAM_STOPPED_METHOD:
-                    if params.get("tool_name") == TOOL:
+                    if params.get("tool_name") == self._tool:
                         self.ended.set()
-                elif params.get("logger") == TOOL:
-                    logger.info("223 result", text=params.get("data"))
+                elif params.get("logger") == self._tool:
+                    self.result = params.get("data")
+                    logger.info("Tool result", tool=self._tool, text=self.result)
         finally:
             with self._lock:
                 self._sse = None

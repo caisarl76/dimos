@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 0c49e4f02eb7e70590f63068546e6cf1d4b2188b01895673eba5f66dad18e76c
+source_hash: 02d1d303ec46ca7bca5a41a772f22b74c4a5b6ca59ac6dbc29954692a93797ea
 lang: ko
 ---
 
@@ -170,6 +170,83 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 | `--sonicdancepage.port=N` | 페이지 [7790] |
 | `--mcpserver.port=N` | MCP. 페이지와 아래 명령이 쓴다 [9990] |
 
+### 공연 루프 (PC2 터미널)
+
+`pc2-dance.sh show <motion>[:<line>]...`은 공연 콘솔이다. `keys`(4단계)와 페이지(5단계) 대신 쓴다. 정지 키도 들어 있다. act 하나는 음성 멘트(`<lines-dir>/<line>.wav`, `g1_audio.py`가 끝까지 재생)와 그 뒤의 춤(음악 포함), 그리고 (`--after`가 있으면) 음악 없는 모션 하나다: 로봇이 박수에 화답한다. act는 처음부터 순서대로 반복된다. `s`를 누르기 전에는 아무것도 시작하지 않는다. 콘솔은 engage, disengage를 하지 않고 5556 포트도 열지 않는다. 위의 순서대로 deploy, blueprint, `engage`를 먼저 실행한다.
+
+```
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh show bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 --lines-dir ~/jihun/show-lines
+```
+
+224에서 공연은 춤과 별도의 폴더를 쓴다. 복사본은 `~/jihun/dimos-show`(배포: `PC2_DANCE_DIR=jihun/dimos-show docker/g1-demo/pc2-dance.sh deploy pc2_1`), 키트는 `~/jihun/show-kit`(`motion/`: 춤 3개, `wave_x3`, 아래의 팔 모션. `music`과 `music_helper`는 `~/dance/kit`을 가리키는 링크), 멘트는 `~/jihun/show-lines`다. 공연용 blueprint(터미널 2):
+
+```
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1
+```
+
+`--sonicdancepage.host=127.0.0.1`은 춤 페이지를 PC2 안에서만 열리게 한다. 이 옵션이 없으면 행사장 네트워크의 누구나 페이지에서 춤을 시작할 수 있다. 콘솔이 대기 중이고 사람이 로봇 옆에 있을 때도 마찬가지다.
+
+`bad_hit`을 첫 번째로 둔다: 이 춤의 멘트(`12_dance_bad`)만 "안녕하세요"로 시작한다. 두 번째와 세 번째 춤의 멘트에는 없다(사용자, 2026-12-17).
+
+모션의 시작: SONIC의 planner가 로봇을 세우는 자세는 kit의 시작 자세와 다르다. player는 deploy의 `g1_debug`(`body_q`)에서 로봇의 관절 값을 읽고, 모션 전 2 s 유지 구간 동안 명령 자세를 측정한 자세에서 시작 자세로 옮긴다(부드럽게, 1.3 s, 모션 0.3 s 전에 끝남). 로그의 `Start pose: blend from the measured joints` 줄에 가장 큰 관절 차이가 나온다. `body_q`를 한 번도 보내지 않는 deploy이거나(로그: `Start pose: commanded at once, no blend`) `--sonicmotionplayer.enter-blend=false`이면(로그 없음) 예전처럼 시작 자세를 바로 명령한다. 측정한 관절 하나가 시작 자세에서 1.0 rad보다 멀거나, `body_q`를 보내던 deploy가 0.5 s 넘게 보내지 않으면 재생을 거부한다(`Cannot play ...: a measured joint is ... rad from the start pose`, `The SONIC deploy stopped reporting the joint positions`): 로봇이 planner가 세운 자세로 서 있지 않거나 feedback이 예상과 다르다는 뜻이다. 먼저 `cd ~/jihun/dimos-show && .venv/bin/python ~/jihun/show-kit/check_start_pose.py`로 확인한다(읽기 전용: 측정한 관절 값과 시작 자세를 나란히 출력한다).
+
+act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 가장 긴 춤)이면 약 62 s 걸린다. 그래서 `--act-s 65`다. 300 s 동안 공연은 act 5개를 한다.
+
+`wave_hello_mirror`(양손을 들고 관객에게 흔든다)와 `closing_talk`은 kit에 있는 팔 모션이다. 그리터 모션과 함께 만든다(아래). `ovation`(양손을 머리 옆으로 든다)은 `--after`에 쓸 수 있는 예비 모션이다.
+
+| 키 | 동작 |
+|---|---|
+| `s` | 시작, 또는 다음 act부터 계속 |
+| `w` | 대기: 지금 춤을 끝까지 춘 뒤 새로 시작하지 않는다(`--after` 모션도 하지 않는다). 로봇은 SONIC planner 아래에서 선다 |
+| `e` | 공연 종료: 지금 춤을 끝까지 춘 뒤 `--closing` 모션을 재생하고 그 멘트를 들려준다. 그 뒤 콘솔은 `THE SHOW IS OVER`를 출력하고 대기한다. 루프가 대기 중일 때의 `e`는 마무리를 바로 재생한다. 공연을 끝내는 동안 `s`와 두 번째 `e`는 아무것도 하지 않는다. `w`, `p`, `i`는 종료를 취소한다. SONIC은 계속 로봇을 세우고 있다: SONIC은 운영자만 끈다(deploy 터미널의 `O`) |
+| `p` | 키 콘솔과 같은 `pause_motion`. 그 뒤 루프는 `s`를 기다린다 |
+| `i` | 키 콘솔과 같은 `stop_motion`. 그 뒤 루프는 `s`를 기다린다 |
+| `8` `2` `4` `6` | 앞으로 걷기, 뒤로 걷기, 왼쪽으로 돌기, 오른쪽으로 돌기. 루프가 대기 중일 때만, 그리고 blueprint를 `--sonicmotionplayer.walk-enabled=true`로 실행했을 때만 동작한다. 키는 스위치다: 짧게 한 번 누르면 걷기 시작하고(0.30 m/s, 0.20 rad/s), 같은 키(또는 보행 키가 아닌 아무 키)를 다시 누르면 멈추고, 다른 보행 키를 누르면 방향이 바뀐다. 키를 누르고 있지 않는다: 누르고 있거나 빠르게 여러 번 누르면 보행이 멈춘다. 새 보행은 마지막 보행 키에서 1 s가 지난 뒤에만 시작한다. 보행은 `--walk-max-s`(5 s) 뒤에 스스로 멈춘다. 계속하려면 키를 다시 누른다 |
+| `5` 또는 SPACE | 바로 선다(보행 정지) |
+| `d` `g` | `--greeter`가 있을 때(`event` 명령): 춤(`d`) 또는 그리터 act(`g`)를 고른다. 재생 중인 act는 끝까지 가고 `--after` 모션은 하지 않으며 새로 시작하는 것은 없다. 그 뒤 `s`가 고른 쪽을 첫 act부터 시작한다 |
+| `q` 또는 Ctrl-C | 콘솔만 닫는다. 재생 중인 춤은 끝까지 간다 |
+
+루프는 다음 경우에도 대기한다(`WAITING (<이유>); s goes on` 출력): 춤이 시작되지 않을 때, 춤이 끝까지 재생되지 않았거나 결과에 `control returned to SONIC's planner`가 없을 때(실패, 그리고 `i`로 멈춘 경우도 포함), 120 s 안에 종료 알림이 없을 때, MCP 스트림이 끊겼을 때, 공연 시간이 끝났을 때. `p` 뒤에는 `s`보다 `i`를 먼저 누른다. `i` 뒤에는 `WAITING (... stopped at ...)` 줄을 기다린 뒤 `s`를 누른다. 춤 도중의 `w` 다음 `s`: 공연은 `--after` 모션 없이 다음 act로 계속된다. 이유에 engage를 다시 하라는 말이 있으면 `pc2-dance.sh engage`를 실행한 뒤 `s`를 누른다. 음성 멘트가 실패하면 그 내용을 출력하고 춤은 그대로 춘다. 멘트 도중의 `w`: 춤을 시작하지 않고, `s` 뒤에 같은 act를 다시 한다.
+
+| 옵션 | 뜻 [기본값] |
+|---|---|
+| `--duration-s N` | 첫 `s`부터의 공연 시간. 대기 시간도 포함한다 [300]. 끝난 뒤의 `s`는 새 공연을 시작한다 |
+| `--act-s N` | 공연 시간이 이만큼 남아 있을 때만 act를 시작한다. 그래서 공연이 시간을 넘지 않는다 [50]. 가장 긴 멘트 + 춤 + `--after` 모션의 길이로 정한다 |
+| `--after MOTION` | 깨끗하게 끝난 act마다 그 뒤에 음악 없이 재생하는 모션. `w`, `p`, `i`, `e` 뒤에는 하지 않는다 [없음] |
+| `--closing MOTION[:LINE]` | `e` 키의 모션과 멘트 [없음: `e`는 공연만 끝낸다] |
+| `--closing-delay-s N` | 마무리 멘트는 모션이 수락된 뒤 이만큼 지나서 시작한다 [1.5] |
+| `--walk-max-s N` | `8` `2` `4` `6`으로 켠 보행은 이 시간이 지나면 스스로 멈춘다. 0 초과 30 이하 [5] |
+| `--lines-dir DIR` | 16 kHz 모노 wav가 있는 폴더 [`~/lines`] |
+| `--voice-command CMD` | 로봇의 재생 명령 [`~/miniconda3/envs/unitree/bin/python ~/g1_audio.py`] |
+| `--voice-volume N` | 0~100 [100] |
+| `--port N` | 127.0.0.1의 MCP 포트 [9990] |
+
+보행(`walk-enabled`): blueprint를 `--sonicmotionplayer.walk-enabled=true`로 시작한다. 공연, 그리터 act, 보행을 같은 blueprint로 한다: 보행 때문에 다시 시작할 필요가 없다(첫 보행 키 전까지는 옵션 없이 실행할 때와 같은 바이트를 보낸다). 보행 키를 쓸 때는 `walk-burst-s`를 주지 않는다: burst가 0.4 s보다 짧으면 로봇이 출발과 정지를 반복해서 걷지 못한다(224에서 0.1 s로 확인). 이때 콘솔이 보행을 끝내고 이유를 출력한다. 보행 키의 응답에 속도가 나온다(`Walking forward at 0.3 m/s for up to 0.8 s`). 춤이 재생 중일 때, `engage` 전, 직전 춤이 깨끗하게 끝나지 않았을 때, deploy feedback에 heading이 없을 때는 보행을 거부한다. 로봇이 걷는 동안과 그 뒤 2 s 동안은 춤(과 `disengage`)을 거부한다. `s`는 먼저 로봇을 세운다. engage나 춤 뒤 첫 보행 키를 누르기 전까지 blueprint는 `walk-enabled` 없이 실행할 때와 같은 바이트를 보낸다. 보행 뒤에는 다음 춤이나 engage까지 로봇이 멈춘 순간의 heading을 유지한다. 로봇의 heading이 planner의 기준 heading에서 0.3 rad보다 멀면 첫 보행을 거부한다(`--sonicmotionplayer.walk-heading-tol`). 보행이 켜져 있는 동안 콘솔은 0.2 s마다 walk 호출을 다시 보내고, 호출 하나는 0.8 s 동안만 유효하며 `--walk-max-s`를 넘지 않는다(정지 호출이 사라져도 player가 이 제한을 지킨다). 앞 호출이 끝난 뒤에 온 반복 호출은 거부되므로, 응답이 느리면 보행이 끝난다. 그래서 걷는 중에 콘솔이나 blueprint가 죽으면 로봇은 1 s 안에 선다. blueprint가 스스로 보행을 끝내면(engage, deploy가 planner 제어에서 벗어남, 안전 검사) 콘솔의 반복 호출은 거부되고 콘솔이 이유를 출력한다. 키를 다시 누른다. 콘솔은 PC2에서 돌기 때문에 ssh 연결이 멈춰도 콘솔은 멈추지 않는다. 그때는 `--walk-max-s`에서 보행이 끝난다. 속도는 `--sonicmotionplayer.walk-speed`이다(0.10~0.30 m/s, 기본 0.30: 공연을 위한 사용자 결정. `sonic_navigation`이 222에서 확인한 범위는 0.10~0.20이다). 속도는 명령하는 값이고 잰 값이 아니다. 한 번 걷는 거리 전체를 가는 방향으로(뒤로 걸을 때는 뒤쪽도) 비워 둔다: 0.30 m/s로 `--walk-max-s` 5 s면 1.5 m이고 정지 거리(아직 재지 않음)가 더해지므로 2.5 m 이상이다. 운영자는 키로 더 일찍 세울 수 있지만, ssh 연결이 멈추면 세울 수 없다. `docs/superpowers/specs/2026-12-16-g1-224-show-design.md`의 하드웨어 시험 순서를 따른다(첫 단계: blueprint에 `--sonicmotionplayer.walk-burst-s=0.1 --sonicmotionplayer.walk-speed=0.10`, 콘솔에 `--walk-max-s 0.1`: 한 번 누르면 0.1 s 한 번만 움직인다).
+
+행사를 콘솔 하나로(224): 춤과 그리터 act를 이 페이지의 두 명령과 같은 설정으로 실행한다. `d`나 `g`로 고르고 `s`로 시작한다. 그리터 act에는 시간 제한이 없다: `w`, `d`, `e`를 누를 때까지 계속한다(여기서 `e`는 마무리 없이 루프만 끝낸다). 새 공연은 항상 첫 act(`bad_hit`)부터 시작한다: 공연 시간이 끝난 뒤, `e` 뒤, `d`나 `g` 뒤. `w` 뒤의 `s`는 다음 act로 이어 간다. 뒤에 `show`의 옵션을 붙일 수 있다(예: `--walk-max-s 3`). `SHOW_LINES_DIR`로 다른 멘트 폴더를 지정한다.
+
+```
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
+```
+
+그리터 act만 따로(음악 없음, 동작과 함께 멘트, 사이클마다 새 무작위 순서, 3 s 휴식). 모션은 `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`로 만든다:
+
+```
+docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 3 greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance greet_wave:16_wave_aix --lines-dir ~/jihun/show-lines
+```
+
+| 옵션 | 뜻 [기본값] |
+|---|---|
+| `--no-music` | 음악 없이 모션을 재생한다 |
+| `--line-with-dance` | 멘트를 모션 전이 아니라 모션이 접수된 때 시작한다(`--no-music`과 같이 쓴다) |
+| `--line-delay-s N` | `--line-with-dance`일 때: 모션 접수 뒤 이만큼 기다린다 [0] |
+| `--shuffle` | 사이클마다 새 무작위 순서. 같은 act를 연달아 하지 않는다 |
+| `--gap-s N` | act 뒤의 휴식 [0] |
+| `--greeter ACT...` | `g` 키로 고르는 두 번째 act 묶음. 위 그리터 명령과 같은 방식으로 재생하고 시간 제한이 없다. 춤 목록 뒤에 적는다 |
+| `--greeter-gap-s N` | 그리터 act 뒤의 휴식 [3] |
+
+224에서 실행했고 사용자가 확인했다(2026-12-17): 공연, 그리터 act, 보행, `event` 콘솔. 재지 않은 것: 5분 공연 전체의 길이, 보행의 정지 거리, 걷는 중에 콘솔이 죽는 경우.
+
 ### 정지 (PC2 터미널)
 
 권장: 키 콘솔 `pc2-dance.sh keys`(MCP가 다른 포트면 `--port N`). 키 하나만 누르고 Enter는 필요 없다. 데모의 정지 키는 `p`와 `i`다. 콘솔은 먼저 터미널을 키 모드로 바꾸고, 살아 있는 키를 출력한다(`READY: keys are live: p i q`). 시작 중에 누른 키는 보관했다가 한 번 보낸다.
@@ -202,7 +279,7 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 
 | 응답 | 뜻 |
 |---|---|
-| `play_motion started; ...` | 시작 자세를 2 s 유지한 뒤 재생한다 |
+| `play_motion started; ...` | 2 s 동안 로봇이 서 있던 자세에서 춤의 시작 자세로 옮겨 간 뒤(측정한 관절 값에서 시작하는 블렌드, 아래 참조) 재생한다 |
 | `SONIC control is not engaged ...` | 먼저 `engage`를 실행한다 |
 | `... the operator must engage again. Nothing started.` | 직전 춤이 깨끗하게 확인되며 끝나지 않았거나 deploy가 재시작되었다: `engage`를 실행한다 |
 | `No fresh feedback from the SONIC deploy (...)` | (Play) 기본 deploy가 돌지 않거나 feedback을 보내지 않는다. `engage`는 feedback이 필요 없다: deploy는 첫 start 명령 전까지 아무것도 보내지 않는다 |

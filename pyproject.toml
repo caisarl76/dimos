@@ -913,6 +913,10 @@ ignore = [
     "dimos/robot/unitree/g1/sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_motion_player.py",
+    # grew with the operator walk input; the fleet branch (issue #48) splits this module
+    "dimos/robot/unitree/g1/sonic_motion_player.py",
+    # a 12.6 s arm clip at 50 Hz (gestures/SOURCE.md)
+    "dimos/robot/unitree/g1/gestures/clips/talk_natural.csv",
     "misc/DimSim/scenes/apartment/objects/manifest.json",
     "misc/DimSim/src/engine.js",
     # Generated golden vectors (web/shared/fixtures/gen.ts); grows per panel kind.

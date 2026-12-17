@@ -153,6 +153,23 @@ class MotionPlayer:
         self._ret: tuple[int, NDArray[np.float64], NDArray[np.float64]] | None = None
         self._ret_s = return_s  # this return's length (a freeze returns more slowly)
         self._last: tuple[NDArray[np.float64], NDArray[np.float64]] | None = None
+        # The way into the start pose (enter_from): joints to start from, the hold tick the blend
+        # starts at, its length in ticks; and the tick of the first window of the hold.
+        self._enter: tuple[NDArray[np.float64], int, int] | None = None
+        self._enter_t0: int | None = None
+
+    def enter_from(self, joints: NDArray[np.float64], after: int, ticks: int) -> None:
+        """Before play(): the hold blends from `joints` (the pose the robot has now) to the start
+        pose with a smoothstep, in place of commanding the start pose at once. The blend starts
+        `after` ticks into the hold and takes `ticks`. The root quaternion is the start pose's."""
+        joints = np.asarray(joints, np.float64)
+        if self.state != "hold" or self._enter_t0 is not None:
+            raise ValueError("enter_from is for a player that has not started")
+        if joints.shape != (self._m.joints.shape[1],) or not np.isfinite(joints).all():
+            raise ValueError(f"bad joints to enter from: shape {joints.shape} or non-finite")
+        if after < 0 or ticks < 1:
+            raise ValueError(f"bad enter blend: after={after}, ticks={ticks}")
+        self._enter = (joints.copy(), after, ticks)
 
     def _pose_at(self, c: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         c = min(max(c, 0.0), self._n - 1.0)
@@ -172,6 +189,7 @@ class MotionPlayer:
             self.velocity = 0.0
             self._vt = self._speed
             self._stop_at = None
+            self._enter = None  # The hold after a return is the start pose itself.
             self.state = "play"
 
     def request_pause(self, now: bool = False) -> float:
@@ -229,6 +247,16 @@ class MotionPlayer:
                 joints.append((1 - s) * self._ret[1] + s * jm)
                 quats.append(_nlerp(self._ret[2], q0, s))
                 continue
+            if self.state == "hold" and self._enter is not None:
+                if self._enter_t0 is None:
+                    self._enter_t0 = tick
+                start, after, ticks = self._enter
+                s = min(1.0, max(0.0, (tick + j - self._enter_t0 - after) / ticks))
+                s = s * s * (3 - 2 * s)
+                jm, q0 = self._pose_at(0.0)
+                joints.append((1 - s) * start + s * jm)
+                quats.append(q0)
+                continue
             jm, qq = self._pose_at(c)
             joints.append(jm)
             quats.append(qq)
@@ -267,6 +295,16 @@ Phase = Literal[
 ]
 
 _HOLD_COMMAND_TICKS = (10, 15, 20)
+# The way into the start pose (MotionSession's enter_joints). The blend starts with the last
+# pose-mode command, so the deploy follows it from its first row, and ends this long before the
+# motion starts. A robot further than ENTER_MAX_RAD from the start pose, or a blend that would
+# peak above ENTER_MAX_DQ (a short hold), is refused: under SONIC's planner the robot stands near
+# that pose, so more means the robot is not standing or the measured joints are not what the
+# code takes them for, and neither a blend nor a start pose commanded at once is safe then.
+ENTER_REST_S = 0.3
+ENTER_MIN_S = 0.5
+ENTER_MAX_RAD = 1.0
+ENTER_MAX_DQ = 2.0  # rad/s; a smoothstep over T s peaks at 1.5 * distance / T
 _HANDBACK_COMMAND_TICKS = (0, 5, 10, 15, 20)
 
 
@@ -296,6 +334,7 @@ class MotionSession:
         hold_s: float = 2.0,
         settle_s: float = 1.0,
         freeze_return_s: float = 4.0,
+        enter_joints: NDArray[np.float64] | None = None,
     ) -> None:
         if not (math.isfinite(hold_s) and hold_s >= 0.5):
             raise ValueError(f"hold_s must be finite and >= 0.5 (got {hold_s})")
@@ -308,6 +347,29 @@ class MotionSession:
         self._player = player
         self._hold_ticks = round(hold_s * RATE)
         self._settle_ticks = round(settle_s * RATE)
+        # The hold's way into the start pose: (blend seconds, largest joint step in rad), or why
+        # there is none. With none the hold commands the start pose from its first tick.
+        self.enter: tuple[float, float] | None = None
+        self.no_enter = "no measured joints"
+        if enter_joints is not None:
+            after = _HOLD_COMMAND_TICKS[-1]
+            ticks = self._hold_ticks - after - round(ENTER_REST_S * RATE)
+            far = float(np.abs(np.asarray(enter_joints, np.float64) - player._m.joints[0]).max())
+            short = ticks < ENTER_MIN_S * RATE
+            if short and far <= ENTER_MAX_RAD:
+                self.no_enter = f"hold_s {hold_s:g} leaves less than {ENTER_MIN_S:g} s for it"
+            else:
+                peak = math.inf if short else 1.5 * far * RATE / ticks
+                if not (far <= ENTER_MAX_RAD and peak <= ENTER_MAX_DQ):  # Also a NaN.
+                    raise ValueError(
+                        f"a measured joint is {far:.2f} rad from the start pose (limit "
+                        f"{ENTER_MAX_RAD:g}; the way there would peak at {peak:.1f} rad/s, limit "
+                        f"{ENTER_MAX_DQ:g}): the robot does not stand as SONIC's planner holds "
+                        "it, or the deploy's body_q is not as expected (enter_blend=false plays "
+                        "without this check)"
+                    )
+                player.enter_from(enter_joints, after, ticks)
+                self.enter = (ticks / RATE, far)
         self._n = 0  # ticks spent in the current phase
         self._base = "finished"
         self._paused_at: float | None = None  # the cursor where a pause came to rest

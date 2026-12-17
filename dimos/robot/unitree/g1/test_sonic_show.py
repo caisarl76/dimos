@@ -1,0 +1,804 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import argparse
+from collections.abc import Callable
+import math
+import sys
+import threading
+import time
+from typing import Any
+
+import pytest
+
+from dimos.robot.unitree.g1.sonic_show import (
+    CLEAN,
+    STARTED,
+    Program,
+    Show,
+    ShowConsole,
+    _walk_max,
+    parse_act,
+    speaker,
+)
+
+ACTS = [("bad_hit", "12_bad"), ("catch_long", "13_catch")]
+
+
+class _Stream:
+    def __init__(self) -> None:
+        self.up = threading.Event()
+        self.ended = threading.Event()
+        self.result: str | None = None
+        self.up.set()
+
+
+class _Robot:
+    """A fake blueprint: records lines and dances; a dance ends `dance_s` after its start
+    (None: it never ends)."""
+
+    def __init__(self, dance_s: float | None = 0.05, result: str | None = None) -> None:
+        self.events: list[str] = []
+        self.said: list[str] = []
+        self.stream = _Stream()
+        self.dance_s = dance_s
+        self.result = result
+        self.reply = STARTED
+
+    def speak(self, line: str) -> str | None:
+        self.events.append(f"line {line}")
+        return None
+
+    def start(self, motion: str, music: bool = True) -> str:
+        self.events.append(f"dance {motion}" if music else f"motion {motion}")
+        if self.reply.startswith(STARTED) and self.dance_s is not None:
+            threading.Timer(self.dance_s, self._end, [motion]).start()
+        return self.reply
+
+    def _end(self, motion: str) -> None:
+        self.stream.result = self.result or f"{motion} finished; {CLEAN} (max tick gap 20 ms)"
+        self.stream.ended.set()
+
+    def show(self, **kwargs: Any) -> Show:
+        show = Show(ACTS, self.start, self.speak, self.stream, self.said.append, **kwargs)
+        threading.Thread(target=show.run, daemon=True).start()
+        return show
+
+
+def _until(done: Callable[[], bool], timeout: float = 5.0) -> None:
+    end = time.monotonic() + timeout
+    while not done():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def test_nothing_starts_before_s_then_each_act_is_its_line_and_its_dance_in_order() -> None:
+    robot = _Robot()
+    show = robot.show()
+    time.sleep(0.4)
+    assert robot.events == []
+    show.resume()
+    _until(lambda: len(robot.events) >= 6)
+    show.quit.set()
+    assert robot.events[:6] == [
+        "line 12_bad",
+        "dance bad_hit",
+        "line 13_catch",
+        "dance catch_long",
+        "line 12_bad",
+        "dance bad_hit",
+    ]
+
+
+def test_w_lets_the_running_dance_end_then_s_goes_on_with_the_next_act() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show()
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.hold("w")
+    time.sleep(0.8)  # the dance ended at 0.3 s: nothing new started
+    assert robot.events == ["line 12_bad", "dance bad_hit"]
+    assert any("dance bad_hit ended" in line for line in robot.said)
+    show.resume()
+    _until(lambda: "dance catch_long" in robot.events)
+    show.quit.set()
+    assert robot.events[2:4] == ["line 13_catch", "dance catch_long"]
+
+
+def test_w_during_the_line_starts_no_dance_and_the_same_act_plays_after_s() -> None:
+    robot = _Robot()
+    show = robot.show()
+    spoke = robot.speak
+
+    def speak_then_wait(line: str) -> str | None:
+        spoke(line)
+        show.hold("w")
+        return None
+
+    show.speak = speak_then_wait
+    show.resume()
+    _until(lambda: not show.go.is_set() and robot.events == ["line 12_bad"])
+    time.sleep(0.4)
+    assert robot.events == ["line 12_bad"]
+    show.speak = spoke
+    show.resume()
+    _until(lambda: len(robot.events) >= 3)
+    show.quit.set()
+    assert robot.events[1:3] == ["line 12_bad", "dance bad_hit"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "result", "why"),
+    [
+        ("SONIC control is not engaged; nothing started.", "", "bad_hit not started"),
+        ("", "", "bad_hit not started"),
+        (STARTED, f"bad_hit failed: x; {CLEAN}", "did not end clean"),
+        (STARTED, f"bad_hit stopped at 9.00 s; {CLEAN}", "did not end clean"),
+        (STARTED, f"catch_long finished; {CLEAN}", "did not end clean"),  # a late notice
+        (
+            STARTED,
+            "bad_hit failed: x; planner return requested, not confirmed",
+            "did not end clean",
+        ),
+    ],
+)
+def test_a_dance_that_does_not_start_or_end_clean_makes_the_loop_wait(
+    reply: str, result: str, why: str
+) -> None:
+    robot = _Robot(result=result)
+    robot.reply = reply
+    show = robot.show()
+    show.resume()
+    _until(lambda: any(why in line for line in robot.said))
+    time.sleep(0.4)
+    show.quit.set()
+    assert not show.go.is_set()
+    assert robot.events == ["line 12_bad", "dance bad_hit"]
+
+
+def test_a_lost_stream_or_a_missing_stop_notice_makes_the_loop_wait() -> None:
+    robot = _Robot(dance_s=None)
+    show = robot.show(timeout_s=0.2)
+    show.resume()
+    _until(lambda: any("no stop notice" in line for line in robot.said))
+    robot.stream.up.clear()
+    robot.stream.ended.set()  # as GestureStream on a loss: ended, no result
+    show.quit.set()
+    assert not show.go.is_set()
+    assert robot.events == ["line 12_bad", "dance bad_hit"]
+
+
+def test_no_act_starts_when_less_than_one_act_of_show_time_is_left() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(duration_s=1.0, act_s=0.5)
+    show.resume()
+    _until(lambda: any("show time" in line for line in robot.said))
+    show.quit.set()
+    # Acts start at about 0 s and 0.3 s; at 0.6 s only 0.4 s is left.
+    assert robot.events == ["line 12_bad", "dance bad_hit", "line 13_catch", "dance catch_long"]
+    assert not show.go.is_set()
+
+
+def test_keys_s_and_w_drive_the_loop_and_p_i_make_it_wait_and_send_their_tool() -> None:
+    posted: list[str] = []
+
+    class _Reply:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict[str, object]:
+            return {"result": {"content": [{"type": "text", "text": "ok"}]}}
+
+    class _Session:
+        def post(self, url: str, json: dict[str, dict[str, str]], timeout: float) -> _Reply:
+            posted.append(json["params"]["name"])
+            return _Reply()
+
+    show = Show(ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), lambda line: None)
+    console = ShowConsole("http://unused/mcp", show, session=_Session(), out=lambda line: None)
+    assert console.press("s") is None and show.go.is_set()
+    assert console.press("w") is None and not show.go.is_set()
+    for key, tool in (("p", "pause_motion"), ("i", "stop_motion")):
+        show.go.set()
+        thread = console.press(key)
+        assert thread is not None
+        thread.join(5)
+        assert not show.go.is_set() and posted[-1] == tool
+
+
+def test_line_with_dance_starts_the_line_after_the_dance_is_accepted() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(line_with_dance=True, gap_s=0.2)
+    show.resume()
+    _until(lambda: len(robot.events) >= 4)
+    show.quit.set()
+    assert robot.events[:4] == ["dance bad_hit", "line 12_bad", "dance catch_long", "line 13_catch"]
+
+
+def test_the_after_motion_follows_each_clean_dance_but_not_one_the_operator_made_the_last() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="ovation")
+    show.resume()
+    _until(lambda: len(robot.events) == 5)  # the second dance has started
+    show.hold("w")  # it ends, and no answer to the applause follows
+    time.sleep(0.8)
+    show.quit.set()
+    assert robot.events == [
+        "line 12_bad",
+        "dance bad_hit",
+        "motion ovation",
+        "line 13_catch",
+        "dance catch_long",
+    ]
+
+
+def test_e_lets_the_dance_end_then_plays_the_closing_with_its_line_and_the_show_is_over() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="ovation", closing=("talk", "14_closing"), closing_delay_s=0.05)
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.finish()
+    _until(lambda: any("SHOW IS OVER" in line for line in robot.said))
+    assert robot.events == ["line 12_bad", "dance bad_hit", "motion talk", "line 14_closing"]
+    assert not show.go.is_set() and not show.end.is_set()
+    show.finish()  # while it waits: the closing plays at once
+    _until(lambda: robot.events.count("motion talk") == 2)
+    show.quit.set()
+
+
+def test_w_then_s_during_a_dance_goes_on_with_the_next_act_without_the_after_motion() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="ovation")
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.hold("w")
+    show.resume()
+    _until(lambda: "dance catch_long" in robot.events)
+    show.quit.set()
+    assert robot.events[:4] == ["line 12_bad", "dance bad_hit", "line 13_catch", "dance catch_long"]
+
+
+def test_a_stop_key_after_e_cancels_the_closing() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(closing=("talk", "14_closing"))
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.finish()
+    show.hold("i")
+    time.sleep(0.8)
+    show.quit.set()
+    assert robot.events == ["line 12_bad", "dance bad_hit"]
+    assert any("the ending (e) is cancelled" in line for line in robot.said)
+    assert not any("SHOW IS OVER" in line for line in robot.said)
+
+
+def test_s_and_a_second_e_do_nothing_while_the_show_ends() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(closing=("talk", "14_closing"), closing_delay_s=0.0)
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.finish()
+    show.resume()  # before the closing: the dance must not lead to a next act
+    _until(lambda: "motion talk" in robot.events)
+    show.resume()  # during the closing
+    show.finish()
+    _until(lambda: any("SHOW IS OVER" in line for line in robot.said))
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events == ["line 12_bad", "dance bad_hit", "motion talk", "line 14_closing"]
+    assert not show.go.is_set() and not show.end.is_set()
+
+
+def test_a_closing_that_ends_before_its_line_starts_has_no_line_and_is_not_the_end() -> None:
+    robot = _Robot(dance_s=0.05, result=f"talk stopped at 0.10 s; {CLEAN}")
+    show = robot.show(closing=("talk", "14_closing"), closing_delay_s=0.4)
+    show.finish()
+    _until(lambda: any("did not end clean" in line for line in robot.said))
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events == ["motion talk"]
+    assert not any("SHOW IS OVER" in line for line in robot.said)
+
+
+def test_a_wait_key_is_handled_after_a_start_in_flight_has_its_answer() -> None:
+    order: list[str] = []
+    shows: list[Show] = []
+
+    def key() -> None:
+        shows[0].hold("i")
+        order.append("key")
+
+    def start(motion: str, music: bool) -> str:
+        threading.Thread(target=key).start()  # the operator presses i with play_motion on its way
+        time.sleep(0.2)
+        order.append("answer")
+        return STARTED
+
+    stream = _Stream()
+    show = Show(ACTS, start, lambda line: None, stream, lambda text: None)
+    shows.append(show)
+    loop = threading.Thread(target=show.run, daemon=True)
+    loop.start()
+    show.resume()
+    _until(lambda: len(order) == 2)
+    show.quit.set()
+    stream.ended.set()
+    loop.join(5)
+    assert order == ["answer", "key"]  # so the key's stop_motion finds the motion
+
+
+def _walk_console(
+    reply: str = "Walking {} at 0.3 m/s for up to 0.8 s; repeat to keep moving.", **kwargs: Any
+) -> tuple[ShowConsole, Show, list[dict[str, Any]], list[str]]:
+    """A console on a fake MCP session: (console, show, the walk calls posted, the lines said)."""
+    posted: list[dict[str, Any]] = []
+    said: list[str] = []
+
+    class _Reply:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict[str, object]:
+            return {"result": {"content": [{"type": "text", "text": self.text}]}}
+
+    class _Session:
+        def post(self, url: str, json: dict[str, dict[str, Any]], timeout: float) -> _Reply:
+            posted.append(json["params"])
+            direction = json["params"]["arguments"].get("direction")
+            stop = direction == "stop"
+            return _Reply("Walk stopped; the robot stands." if stop else reply.format(direction))
+
+    show = Show(ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), lambda line: None)
+    console = ShowConsole("http://unused/mcp", show, session=_Session(), out=said.append, **kwargs)
+    return console, show, posted, said
+
+
+def _directions(posted: list[dict[str, Any]]) -> list[str]:
+    return [call["arguments"]["direction"] for call in posted if call["name"] == "walk"]
+
+
+def test_a_walk_key_is_a_switch_the_console_repeats_the_call_until_the_key_is_pressed_again() -> (
+    None
+):
+    console, show, posted, said = _walk_console()
+    show.go.set()
+    assert console.press("8") is None and not posted  # the loop runs: no walking
+    assert "press w first" in said[-1]
+    show.go.clear()
+    time.sleep(1.1)  # a new press, not the same key still held
+    before = time.monotonic()
+    assert console.press("8") is not None
+    _until(lambda: len(posted) >= 3)  # one press: the console keeps the walk going
+    assert set(_directions(posted)) == {"forward"} and posted[0]["name"] == "walk"
+    stamps = [call["arguments"]["sent_at"] for call in posted]
+    assert before <= stamps[0] and stamps == sorted(stamps)  # this host's monotonic clock
+    pressed = {call["arguments"]["since"] for call in posted}
+    assert len(pressed) == 1 and before <= pressed.pop() <= stamps[0]  # one press, named in each
+    assert stamps[1] - stamps[0] >= 0.15  # about WALK_REPEAT_S apart, not a busy loop
+    time.sleep(1.1)  # longer than a held key's repeat gap: a second press
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted)[-1] == "stop" and not console.walking
+    count = len(posted)
+    time.sleep(0.5)
+    assert len(posted) == count  # nothing more is sent after the stop
+    assert len([line for line in said if "Walking" in line]) == 1  # the repeats print once
+
+
+def test_a_held_walk_key_or_fast_presses_end_with_the_robot_standing() -> None:
+    console, show, posted, _ = _walk_console()
+    for _ in range(12):  # a held key repeats about every 0.03 s
+        console.press("8")
+        time.sleep(0.03)
+    assert not console.walking  # the first repeat stopped it and no later one started it
+    _until(lambda: _directions(posted)[-1] == "stop")
+    assert _directions(posted).count("stop") == 1  # one stop call, not one per repeat
+    time.sleep(1.1)
+    console.press("8")  # a new press after the quiet time walks again
+    _until(lambda: _directions(posted)[-1] == "forward")
+    console.press("4")  # another key too soon after it: the doubt stops the walk
+    _until(lambda: _directions(posted)[-1] == "stop")
+    assert not console.walking and "left" not in _directions(posted)
+    for _ in range(5):  # a held stop key
+        console.press("5")
+    time.sleep(0.2)
+    assert _directions(posted).count("stop") == 2 and not console.walking
+
+
+def test_another_walk_key_changes_the_direction_and_5_stops() -> None:
+    console, show, posted, _ = _walk_console()
+    console.press("8")
+    _until(lambda: "forward" in _directions(posted))
+    time.sleep(1.1)
+    console.press("4")
+    _until(lambda: "left" in _directions(posted))
+    count = len(posted)
+    _until(lambda: len(posted) >= count + 2)
+    assert set(_directions(posted[count:])) == {"left"}  # the forward repeats ended
+    assert "stop" not in _directions(posted)  # a change of direction, with no stand between
+    console.press("5").join(5)  # type: ignore[union-attr]
+    assert _directions(posted)[-1] == "stop" and not console.walking
+
+
+def test_a_walk_stops_by_itself_after_the_time_limit_and_when_a_call_is_refused() -> None:
+    console, show, posted, said = _walk_console(walk_max_s=0.5)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert not thread.is_alive() and not console.walking
+    assert _directions(posted)[-1] == "stop" and "0.5 s limit" in said[-1]
+    assert 2 <= _directions(posted).count("forward") <= 4
+
+    console, show, posted, said = _walk_console(
+        reply="Walking is disabled (the blueprint runs without walk-enabled); nothing sent."
+    )
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and not console.walking
+    assert "not accepted" in said[-1]
+
+    # A burst shorter than the repeat gap: the robot would start and stop, so the walk ends with
+    # the reason. One burst alone (the first hardware step, --walk-max-s 0.1) is still allowed.
+    short = "Walking {} at 0.3 m/s for up to 0.1 s; repeat to keep moving."
+    console, show, posted, said = _walk_console(reply=short)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and "walk-burst-s=0.1" in said[-1]
+    console, show, posted, said = _walk_console(reply=short, walk_max_s=0.1)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and "0.1 s limit" in said[-1]
+
+    # A key pressed just after a walk ended by itself was meant to stop it: it starts nothing.
+    console, show, posted, said = _walk_console(walk_max_s=0.3)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    count = len(posted)
+    assert console.press("8") is None and not console.walking and len(posted) == count
+
+    class _Down:
+        def post(self, url: str, json: dict[str, Any], timeout: float) -> None:
+            posted.append(json["params"])
+            raise ConnectionError("down")
+
+    console, show, posted, said = _walk_console()
+    console.session = _Down()  # the MCP server is gone
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and not console.walking
+
+
+@pytest.mark.parametrize("key", ["w", "p", "x"])
+def test_any_other_key_makes_a_walking_robot_stand(key: str) -> None:
+    console, show, posted, _ = _walk_console()
+    console.press("8")
+    _until(lambda: "forward" in _directions(posted))
+    console.press(key)
+    _until(lambda: "stop" in _directions(posted))
+    assert not console.walking
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "0", "-1", "31"])
+def test_the_walk_time_limit_must_be_a_real_bound(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        _walk_max(text)
+    assert _walk_max("5") == 5.0
+
+
+def test_s_and_e_make_the_robot_stand_first_and_a_closing_console_ends_the_walk() -> None:
+    for key in "se":
+        console, show, posted, _ = _walk_console()
+        console.press("8")
+        _until(lambda p=posted: "forward" in _directions(p))  # type: ignore[misc]
+        console.press(key)
+        _until(lambda p=posted: _directions(p)[-1] == "stop")  # type: ignore[misc]
+        assert not console.walking
+        count = len(posted)
+        console.press(key)  # no walk is on: nothing more is sent
+        assert len(posted) == count
+        show.quit.set()
+
+    console, show, posted, said = _walk_console()
+    thread = console.press("8")
+    assert thread is not None
+    _until(lambda: "forward" in _directions(posted))
+    show.quit.set()  # the console closes
+    thread.join(5)
+    assert _directions(posted)[-1] == "stop" and "console closes" in said[-1]
+
+
+def test_a_wait_key_while_the_start_is_tried_again_starts_nothing() -> None:
+    started: list[str] = []
+    said: list[str] = []
+    shows: list[Show] = []
+
+    def start(motion: str, music: bool) -> str:
+        started.append(motion)
+        # the operator presses w while the loop waits to try again
+        threading.Thread(target=shows[0].hold, args=("w",), daemon=True).start()
+        return "The robot is walking or just walked; wait 1.2 s. Nothing started."
+
+    show = Show(ACTS, start, lambda line: None, _Stream(), said.append)
+    shows.append(show)
+    loop = threading.Thread(target=show.run, daemon=True)
+    loop.start()
+    show.resume()
+    _until(lambda: len(started) == 1)
+    time.sleep(1.5)  # longer than the pause before the next try
+    show.quit.set()
+    loop.join(5)
+    assert started == ["bad_hit"] and not any("not started" in line for line in said)
+
+
+def test_a_start_refused_just_after_a_walk_is_tried_again() -> None:
+    replies = iter(["The robot is walking or just walked; wait 1.2 s. Nothing started.", STARTED])
+    stream = _Stream()
+    started: list[str] = []
+
+    def start(motion: str, music: bool) -> str:
+        started.append(motion)
+        return next(replies)
+
+    show = Show(ACTS, start, lambda line: None, stream, lambda line: None)
+    loop = threading.Thread(target=show.run, daemon=True)
+    loop.start()
+    show.resume()
+    _until(lambda: len(started) == 2, 5.0)
+    show.quit.set()
+    stream.ended.set()
+    loop.join(5)
+    assert started == ["bad_hit", "bad_hit"]
+
+
+def test_speaker_plays_the_wav_and_reports_a_failure() -> None:
+    check = 'import sys; sys.exit(sys.argv[1:] != ["play", "/l/a.wav", "100"])'
+    ok = speaker(f"{sys.executable} -c '{check}'", "/l", 100)
+    assert ok("a") is None
+    bad = speaker(f"{sys.executable} -c 'import sys; sys.exit(\"no wav\")'", "/l", 100)
+    assert bad("a") == "no wav"
+    assert "FileNotFoundError" in (speaker("/no/such/python x.py", "/l", 100)("a") or "")
+
+
+def test_parse_act() -> None:
+    assert parse_act("bad_hit:12_bad") == ("bad_hit", "12_bad")
+    assert parse_act("wave_x3") == ("wave_x3", "")
+
+
+# ---------------------------------------------------------------- two programs: d and g
+
+GREETS = [("greet_invite", "06_invite"), ("greet_take", "07_take")]
+
+
+def _greeter(**kwargs: Any) -> Program:
+    """The greeter acts as main() makes them, without the shuffle (a fixed order to assert)."""
+    settings: dict[str, Any] = dict(music=False, line_with_dance=True, duration_s=math.inf)
+    return Program("the greeter acts", GREETS, **(settings | kwargs))
+
+
+def test_a_new_show_starts_at_the_first_act_after_the_show_time_and_after_e() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(duration_s=1.0, act_s=0.8)  # one act at 0 s; at 0.3 s the time is over
+    show.resume()
+    _until(lambda: any("show time" in line for line in robot.said))
+    assert robot.events == ["line 12_bad", "dance bad_hit"] and not show.go.is_set()
+    robot.events.clear()
+    show.resume()  # a new show: bad_hit again, not catch_long, the next in order
+    _until(lambda: len(robot.events) >= 2)
+    assert robot.events[:2] == ["line 12_bad", "dance bad_hit"]
+    show.finish()  # e: no closing was given, the show is over after this dance
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said))
+    robot.events.clear()
+    show.resume()
+    _until(lambda: len(robot.events) >= 2)
+    show.quit.set()
+    assert robot.events[:2] == ["line 12_bad", "dance bad_hit"]
+
+
+def test_a_choice_and_s_during_a_voice_line_start_the_chosen_acts_not_the_old_dance() -> None:
+    robot = _Robot(dance_s=0.2)
+    speaking, go_on = threading.Event(), threading.Event()
+
+    def speak(line: str) -> str | None:
+        robot.events.append(f"line {line}")
+        speaking.set()
+        go_on.wait(5)
+        return None
+
+    robot.speak = speak  # type: ignore[method-assign]
+    show = robot.show(greeter=_greeter())
+    show.resume()
+    assert speaking.wait(5)  # the line of bad_hit is heard
+    show.select("g")
+    show.resume()  # both keys before the line ends
+    go_on.set()
+    _until(lambda: len(robot.events) >= 2)
+    show.quit.set()
+    assert robot.events[:2] == ["line 12_bad", "motion greet_invite"]  # bad_hit never starts
+    assert "dance bad_hit" not in robot.events
+
+
+def test_d_then_e_while_a_closing_plays_is_a_new_ending_with_its_own_closing() -> None:
+    robot = _Robot(dance_s=0.4)
+    show = robot.show(closing=("closing_talk", "14_closing"), greeter=_greeter())
+    show.finish()  # e while waiting: the closing starts at once
+    _until(lambda: "motion closing_talk" in robot.events)
+    show.select("g")  # cancels the ending; the closing motion still plays to its end
+    show.finish()  # e in the greeter acts: no closing there
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said))
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events.count("motion closing_talk") == 1  # not played again for the greeter
+
+
+def test_g_lets_the_dance_end_then_s_plays_the_greeter_acts_and_d_goes_back() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="wave", greeter=_greeter())
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.select("g")
+    time.sleep(0.8)  # the dance ended at 0.3 s: no answer to the applause, nothing new
+    assert robot.events == ["line 12_bad", "dance bad_hit"] and not show.go.is_set()
+    assert any("dance bad_hit ended" in line for line in robot.said)
+    assert any("the greeter acts chosen" in line for line in robot.said)
+    robot.events.clear()
+    show.resume()
+    _until(lambda: len(robot.events) >= 4)
+    show.select("d")
+    # Without music, the line with its gesture (after the start), and no --after motion.
+    assert robot.events[0] == "motion greet_invite" and "line 06_invite" in robot.events[1:3]
+    assert "motion greet_take" in robot.events and "motion wave" not in robot.events
+    assert not any(e.startswith("dance") for e in robot.events)
+    _until(lambda: any("greet_take ended" in line for line in robot.said))
+    robot.events.clear()
+    show.resume()
+    _until(lambda: len(robot.events) >= 3)
+    show.quit.set()
+    assert robot.events[:3] == ["line 12_bad", "dance bad_hit", "motion wave"]  # the first dance
+
+
+def test_the_greeter_acts_have_no_time_limit_and_g_while_waiting_starts_nothing() -> None:
+    robot = _Robot(dance_s=0.05)
+    show = robot.show(duration_s=0.3, act_s=0.2, greeter=_greeter())
+    show.select("g")
+    time.sleep(0.4)
+    assert robot.events == []  # a choice is not a start
+    show.resume()
+    time.sleep(1.2)  # four times the dances' show time
+    assert len([e for e in robot.events if e.startswith("motion")]) >= 8
+    assert not any("show time" in line for line in robot.said)
+    show.select("d")  # the dances' show clock starts with their own first s, not before
+    time.sleep(0.4)
+    robot.events.clear()
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.quit.set()
+
+
+def test_e_in_the_greeter_acts_ends_the_loop_without_a_closing_and_g_cancels_an_ending() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(closing=("closing_talk", "14_closing"), greeter=_greeter())
+    show.select("g")
+    show.resume()
+    _until(lambda: "motion greet_invite" in robot.events)
+    show.finish()
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said))
+    assert "motion closing_talk" not in robot.events  # the closing belongs to the dances
+    assert not any(e == "motion greet_take" for e in robot.events)
+    robot.events.clear()
+    show.select("d")
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.finish()  # e during the dance, then g: the ending is cancelled, no closing plays
+    show.select("g")
+    time.sleep(0.8)
+    show.quit.set()
+    assert "motion closing_talk" not in robot.events and not show.end.is_set()
+    assert any("ending (e) is cancelled" in line for line in robot.said)
+
+
+def test_the_d_and_g_keys_choose_and_without_a_greeter_they_say_so() -> None:
+    said: list[str] = []
+    show = Show(ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), said.append)
+    console = ShowConsole("http://unused/mcp", show, out=said.append)
+    assert " d g" not in console.ready_line() and "d g" not in console.legend()
+    assert console.press("g") is None and show.program is show.programs["d"]
+    assert "without --greeter" in said[-1]
+    show.go.set()
+    show.end.set()
+    assert console.press("d") is None and "without --greeter" in said[-1]
+    assert show.go.is_set() and show.end.is_set()  # it changes nothing: no wait, no cancel
+    show.go.clear()
+    show.end.clear()
+
+    show = Show(
+        ACTS,
+        lambda m, music: STARTED,
+        lambda line: None,
+        _Stream(),
+        said.append,
+        greeter=_greeter(),
+    )
+    console = ShowConsole("http://unused/mcp", show, out=said.append)
+    assert "s w e d g p i q" in console.ready_line() and "d g" in console.legend()
+    show.go.set()
+    assert console.press("g") is None
+    assert show.program.name == "the greeter acts" and not show.go.is_set()
+    assert console.press("d") is None and show.program is show.programs["d"]
+
+
+def test_a_stream_lost_during_the_line_starts_no_dance() -> None:
+    robot = _Robot()
+
+    def speak(line: str) -> str | None:
+        robot.events.append(f"line {line}")
+        robot.stream.up.clear()  # as GestureStream on a loss
+        robot.stream.ended.set()
+        return None
+
+    robot.speak = speak  # type: ignore[method-assign]
+    show = robot.show()
+    show.resume()
+    _until(lambda: any("stream is down" in line for line in robot.said))
+    time.sleep(0.2)
+    show.quit.set()
+    assert robot.events == ["line 12_bad"] and not show.go.is_set()
+
+
+def test_w_then_s_during_a_dance_goes_on_without_the_after_motion() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="wave")
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.hold("w")
+    show.resume()
+    _until(lambda: "dance catch_long" in robot.events)
+    assert "motion wave" not in robot.events
+    _until(lambda: "motion wave" in robot.events)  # the next act is a whole one again
+    show.quit.set()
+
+
+def test_a_stop_key_that_meets_the_end_of_the_walk_starts_no_new_walk() -> None:
+    console, show, posted, _ = _walk_console(walk_max_s=0.3)
+    thread = console.press("8")
+    assert thread is not None
+    with console._walk_lock:  # the key thread is in its step while the walk reaches its limit
+        time.sleep(0.6)
+        assert console.walking  # the walk's own end waits for the step
+        console._walk_key = -math.inf  # a long quiet time: the press counts as a deliberate one
+        stop = console.press("8")  # meant to stop the walk
+    assert stop is not None
+    stop.join(5)
+    thread.join(5)
+    time.sleep(0.3)
+    assert not console.walking and _directions(posted)[-1] == "stop"
+    last_walk = max(i for i, d in enumerate(_directions(posted)) if d == "forward")
+    assert "stop" not in _directions(posted)[:last_walk]
+
+
+def test_every_walk_call_of_a_press_names_the_time_limit() -> None:
+    console, show, posted, _ = _walk_console(walk_max_s=0.5)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    calls = [c["arguments"] for c in posted if c["arguments"]["direction"] == "forward"]
+    assert calls and all(c["max_s"] == 0.5 for c in calls)
