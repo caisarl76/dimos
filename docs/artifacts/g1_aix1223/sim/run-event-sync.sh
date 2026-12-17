@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Event two-robot sync, offline process sim (event sync plan Task 5).
+# Builds the controller stand-in from each robot's deploy source, read from the GR00T repo with
+# git archive (nothing in that repo changes): 222 = the handover deploy e182107 (-DHARNESS_BUILD),
+# 224 = a9d20b2 (the base of 224's deploy). Then runs event_cases.py in a user + network
+# namespace with only lo (no LAN, no other session's traffic; iptables and tc act only there).
+#   run-event-sync.sh <scratch dir> <out dir> [case,case,...]
+set -euo pipefail
+scratch=${1:?scratch dir}; out=${2:?out dir}; cases=${3:-}
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../../../.." && pwd)
+groot=${GROOT:-/home/jihun/work/GR00T-WholeBodyControl}
+py=${PYTHON:-/home/jihun/work/dimos-g1-fleet-motion/.venv/bin/python}
+deploy=gear_sonic_deploy/src/g1/g1_deploy_onnx_ref
+mkdir -p "$scratch" "$out"
+for robot in 222 224; do
+  rev=$([ $robot = 222 ] && echo e182107 || echo a9d20b2)
+  src="$scratch/src-$rev"
+  if [ ! -x "$scratch/standin_$robot" ]; then
+    rm -rf "$src" && mkdir -p "$src"
+    git -C "$groot" archive "$rev" "$deploy" | tar -x -C "$src"
+    flag=$([ $robot = 222 ] && echo -DHARNESS_BUILD || true)
+    g++ -std=c++20 -O1 $flag -I "$src/$deploy/include" "$here/controller_standin.cpp" \
+      "$src/$deploy/src/cnpy.cpp" -o "$scratch/standin_$robot" -lzmq -lz -lpthread
+    echo "stand-in $robot built from $rev"
+  fi
+done
+unshare --user --map-root-user --net /bin/bash -c '
+  set -e; ip link set lo up; ip link set lo multicast on; ip route add 224.0.0.0/4 dev lo
+  cd "$1" && PYTHONPATH="$1" exec "$2" -u "$3/event_cases.py" --standin-224 "$4/standin_224" \
+    --standin-222 "$4/standin_222" --out "$5" ${6:+--cases "$6"}
+' _ "$repo" "$py" "$here" "$scratch" "$out" "$cases" 2>&1 | tee "$out/run.log"

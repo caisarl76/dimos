@@ -1,0 +1,491 @@
+# Copyright 2026 Dimensional Inc.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Event two-robot sync, process-level offline sim (event sync plan Task 5). Run by
+run-event-sync.sh inside a network namespace with only lo.
+
+Per robot: the controller stand-in built from that robot's deploy source (222: the handover
+deploy e182107 with --harness-planner-hold; 224: a9d20b2), an Executor process with the event
+endpoint (event_executor.py). The coordinator (EventFleet) runs here, or in a child process for
+the coordinator-kill case. Both robots share this host's clock, so the true start skew is known:
+robot i really starts at (start sent - injected clock offset + its start error).
+
+    event_cases.py --standin-224 B --standin-222 B --out D [--cases a,b]
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from typing import Any
+
+import requests
+
+import dimos
+from dimos.robot.unitree.g1.event_sync import EventFleet
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[3]
+MOTION = REPO / "dimos/robot/unitree/g1/test_data/motion_player/bad_hit.npz"
+NAMES = {"224": "bad_hit", "222": "bad_hit_222"}
+BASE = {"224": 18600, "222": 18620}  # +0 reference, +1 feedback, +2 event, +3 local
+ROBOTS = ("224", "222")
+HELPER = '#!/bin/sh\necho "$(date +%s.%N) $*" >> "{log}"\nexec sleep 120\n'
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _sh(*cmd: str) -> None:
+    subprocess.run(cmd, check=True, capture_output=True)
+
+
+class Stack:
+    def __init__(self, out: Path, standins: dict[str, Path], correct_clock: bool,
+                 offsets: dict[str, float] | None = None,
+                 switches: dict[str, dict[str, Any]] | None = None) -> None:  # fmt: skip
+        self.out = out
+        self.procs: dict[str, subprocess.Popen[bytes]] = {}
+        self.offsets = offsets or {}
+        out.mkdir(parents=True, exist_ok=True)
+        pairs: dict[str, Any] = {"bad": {}}
+        for robot in ROBOTS:
+            d = out / robot
+            kit = d / "kit"
+            (kit / "motion").mkdir(parents=True)
+            (kit / "music").mkdir()
+            (kit / "music_helper" / "build").mkdir(parents=True)
+            shutil.copy(MOTION, kit / "motion" / f"{NAMES[robot]}.npz")
+            helper = kit / "music_helper" / "build" / "dance_music"
+            helper.write_text(HELPER.format(log=d / "music.log"))
+            helper.chmod(0o755)
+            music = None
+            if robot == "224":
+                wav = kit / "music" / f"{NAMES[robot]}_x1.wav"
+                wav.write_bytes(b"RIFF" + bytes(64))
+                music = _sha(wav)
+            pairs["bad"][robot] = {"motion": NAMES[robot],
+                                   "motion_sha256": _sha(kit / "motion" / f"{NAMES[robot]}.npz"),
+                                   "music_sha256": music}  # fmt: skip
+            sw = {**(switches or {}).get(robot, {})}
+            if robot in self.offsets:
+                sw["clock_offset_s"] = self.offsets[robot]
+            (d / "switches.json").write_text(json.dumps(sw))
+            p = BASE[robot]
+            cmd = [str(standins[robot]), "--port", str(p), "--feedback-port", str(p + 1),
+                   "--reserve", "46", "--log", str(d / "standin.log")]  # fmt: skip
+            if robot == "222":
+                cmd += ["--harness-planner-hold", "1"]
+            self._spawn(f"standin_{robot}", cmd, d)
+        self.pairs = out / "pairs.json"
+        self.pairs.write_text(json.dumps(pairs))
+        env = {**os.environ, "PYTHONPATH": str(REPO)}
+        for robot in ROBOTS:
+            p, d = BASE[robot], out / robot
+            cmd = [sys.executable, str(HERE / "event_executor.py"), "--kit", str(d / "kit"),
+                   "--port", str(p), "--feedback-port", str(p + 1), "--event-port", str(p + 2),
+                   "--local-port", str(p + 3), "--switches", str(d / "switches.json")]  # fmt: skip
+            self._spawn(f"executor_{robot}", cmd, d, env)
+        for robot in ROBOTS:
+            self.wait_event(f"executor_{robot}", "engaged", 30)
+        self.urls = {r: f"http://127.0.0.1:{BASE[r] + 2}" for r in ROBOTS}
+        self.correct_clock = correct_clock
+        self.fleet = EventFleet(urls=self.urls, pairs_file=self.pairs, correct_clock=correct_clock,
+                                show_robot=None, lost_give_up_s=3.0)  # fmt: skip
+        self.fleet.start()
+
+    def _spawn(self, name: str, cmd: list[str], d: Path, env: dict[str, str] | None = None) -> None:
+        self.procs[name] = subprocess.Popen(
+            cmd, stdout=(d / f"{name}.out").open("wb"), stderr=subprocess.STDOUT, env=env,
+            cwd=REPO,
+        )  # fmt: skip
+
+    def events(self, name: str) -> list[dict[str, Any]]:
+        robot = name.split("_")[-1]
+        out = []
+        for line in (self.out / robot / f"{name}.out").read_text(errors="replace").splitlines():
+            if line.startswith("{"):
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    pass
+        return out
+
+    def wait_event(self, name: str, event: str, timeout: float) -> dict[str, Any]:
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            for e in self.events(name):
+                if e.get("event") == event:
+                    if event == "engaged" and not str(e.get("text", "")).startswith("Engaged"):
+                        raise RuntimeError(f"{name} did not engage: {e}")
+                    return e
+            time.sleep(0.1)
+        raise TimeoutError(f"{name}: no {event}")
+
+    def status(self, robot: str) -> dict[str, Any] | None:
+        try:
+            body: dict[str, Any] = requests.get(self.urls[robot] + "/status", timeout=1.0).json()
+            return body
+        except Exception:
+            return None
+
+    def wait(self, cond: Callable[[], bool], timeout: float, poll: float = 0.02) -> float | None:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            if cond():
+                return time.monotonic() - t0
+            time.sleep(poll)
+        return None
+
+    def playing(self, robot: str) -> bool:
+        s = self.status(robot)
+        return bool(s and s.get("state") == "play")
+
+    def stopping(self, robot: str) -> bool:
+        s = self.status(robot)
+        return bool(
+            s
+            and (s.get("leaving") or s.get("state") in ("returning", "settle", "handback", "idle"))
+        )
+
+    def done(self, timeout: float = 25.0) -> dict[str, Any]:
+        self.wait(lambda: self.fleet.event_report()["phase"] == "done", timeout, 0.1)
+        return self.fleet.event_report()
+
+    def true_skew(self, report: dict[str, Any]) -> float | None:
+        starts, errors = report.get("starts_sent_wall_s") or {}, report.get("start_error_s") or {}
+        if set(starts) != set(ROBOTS) or set(errors) != set(ROBOTS):
+            return None
+        real = {r: starts[r] - self.offsets.get(r, 0.0) + errors[r] for r in ROBOTS}
+        return float(abs(real["224"] - real["222"]))
+
+    def streamed_after(self, robot: str, t0: float) -> bool:
+        for line in (self.out / robot / "standin.log").read_text(errors="replace").splitlines():
+            f = line.split()
+            if len(f) > 3 and float(f[0]) >= t0 and f[2] == "streamed":
+                return True
+        return False
+
+    def stop_times(
+        self, robots: tuple[str, ...], t0: float, timeout: float
+    ) -> dict[str, float | None]:
+        """Seconds from the fault at t0 until each robot is stopping, measured for all robots at
+        the same time (one poller per robot), so one robot's wait does not delay another's
+        (review R18). None: not stopping within `timeout` of t0."""
+
+        def one(robot: str) -> float | None:
+            while time.monotonic() - t0 < timeout:
+                if self.stopping(robot):
+                    return time.monotonic() - t0
+                time.sleep(0.01)
+            return None
+
+        with ThreadPoolExecutor(len(robots)) as pool:
+            return dict(zip(robots, pool.map(one, robots), strict=True))
+
+    def kill(self, name: str, sig: int = signal.SIGKILL) -> None:
+        self.procs[name].send_signal(sig)
+
+    def close(self) -> None:
+        self.fleet.stop()
+        for name, proc in self.procs.items():
+            if proc.poll() is None:
+                proc.send_signal(signal.SIGTERM if name.startswith("executor") else signal.SIGKILL)
+        for proc in self.procs.values():
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+@contextmanager
+def stack(out: Path, standins: dict[str, Path], name: str, **kw: Any) -> Any:
+    d = out / name
+    shutil.rmtree(d, ignore_errors=True)
+    s = Stack(d, standins, **kw)
+    try:
+        yield s
+    finally:
+        s.close()
+
+
+def _both_play(s: Stack) -> None:
+    """Both robots in play (the start is about 6 s after the reply), or the case fails."""
+    if s.wait(lambda: all(s.playing(r) for r in ROBOTS), 12.0) is None:
+        raise RuntimeError(f"not both playing: {s.fleet.event_report()}")
+
+
+def _play_then_stop(s: Stack, song: str = "bad", play_s: float = 1.5) -> dict[str, Any]:
+    reply = s.fleet.play_song(song)
+    if "starts in" not in reply:
+        return {"reply": reply, "pass": False}
+    if s.wait(lambda: all(s.playing(r) for r in ROBOTS), 12.0) is None:
+        return {"reply": reply, "pass": False, "error": "not both playing"}
+    time.sleep(play_s)
+    s.fleet.stop_motion_all()
+    report = s.done()
+    return {"reply": reply, "report": report, "true_skew_s": s.true_skew(report)}
+
+
+# ------------------------------------------------------------------ cases
+
+
+def case_start_x10(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    runs = []
+    with stack(out, st, "start_x10", correct_clock=False) as s:
+        for _ in range(10):
+            r = _play_then_stop(s)
+            rep = r.get("report") or {}
+            runs.append({"reply": r["reply"][:80], "results": rep.get("results"),
+                         "skew_s": rep.get("skew_s"), "skew": rep.get("skew"),
+                         "true_skew_s": r.get("true_skew_s")})  # fmt: skip
+            time.sleep(1.0)
+    ok = [x for x in runs if x["results"] == {"224": "confirmed", "222": "confirmed"}]
+    true = [x["true_skew_s"] for x in runs if x["true_skew_s"] is not None]
+    return {"runs": runs, "true_skew_max_s": max(true) if true else None,
+            "pass": len(ok) == 10 and len(true) == 10 and max(true) <= 0.020}  # fmt: skip
+
+
+def case_clock_refuse(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "clock_refuse", correct_clock=False, offsets={"224": 0.2}) as s:
+        t0 = time.monotonic()
+        reply = s.fleet.play_song("bad")
+        time.sleep(4.0)
+        moved = any(s.streamed_after(r, t0) for r in ROBOTS)
+    return {"reply": reply, "moved": moved, "pass": "Clock check failed" in reply and not moved}
+
+
+def _netem(delay: str, jitter: str) -> Callable[[], None]:
+    """Delay both robots' event endpoint traffic (Wi-Fi), not the PC2-local ZMQ; the undo."""
+    _sh("tc", "qdisc", "add", "dev", "lo", "root", "handle", "1:", "prio", "bands", "4")
+    _sh("tc", "qdisc", "add", "dev", "lo", "parent", "1:4", "handle", "40:", "netem",
+        "delay", delay, jitter)  # fmt: skip
+    for r in ROBOTS:
+        for side in ("dport", "sport"):
+            _sh("tc", "filter", "add", "dev", "lo", "parent", "1:", "protocol", "ip", "prio",
+                "1", "u32", "match", "ip", side, str(BASE[r] + 2), "0xffff", "flowid", "1:4")  # fmt: skip
+    return lambda: _sh("tc", "qdisc", "del", "dev", "lo", "root")
+
+
+def case_clock_refuse_heavy_delay(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """20 +- 10 ms each way: the clock estimate goes over 50 ms, so the start is refused."""
+    with stack(out, st, "clock_refuse_heavy_delay", correct_clock=True,
+               offsets={"224": 0.2, "222": -0.1}) as s:  # fmt: skip
+        undo = _netem("20ms", "10ms")
+        try:
+            t0 = time.monotonic()
+            reply = s.fleet.play_song("bad")
+            time.sleep(4.0)
+            moved = any(s.streamed_after(r, t0) for r in ROBOTS)
+        finally:
+            undo()
+    return {"reply": reply[:200], "moved": moved,
+            "pass": "Clock check failed" in reply and not moved}  # fmt: skip
+
+
+def case_clock_corrected_netem(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """5 +- 3 ms each way (a usual Wi-Fi), clocks off by +200 / -100 ms, corrected."""
+    with stack(out, st, "clock_corrected_netem", correct_clock=True,
+               offsets={"224": 0.2, "222": -0.1}) as s:  # fmt: skip
+        undo = _netem("5ms", "3ms")
+        try:
+            r = _play_then_stop(s)
+        finally:
+            undo()
+    rep = r.get("report") or {}
+    true = r.get("true_skew_s")
+    return {"reply": r["reply"][:200], "clock": rep.get("clock"), "skew_s": rep.get("skew_s"),
+            "skew": rep.get("skew"), "true_skew_s": true, "results": rep.get("results"),
+            "pass": true is not None and true <= 0.050 and rep.get("skew") != "fail"
+            and rep.get("results") == {"224": "confirmed", "222": "confirmed"}}  # fmt: skip
+
+
+def case_local_stop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "local_stop", correct_clock=False) as s:
+        reply = s.fleet.play_song("bad")
+        _both_play(s)
+        time.sleep(1.0)
+        requests.post(f"http://127.0.0.1:{BASE['222'] + 3}/stop", timeout=2)
+        latency = s.wait(lambda: s.stopping("224"), 3.0)
+        report = s.done()
+    return {"reply": reply[:80], "propagation_s": latency, "results": report.get("results"),
+            "why": report.get("why"),
+            "pass": latency is not None and latency <= 1.0
+            and report.get("results") == {"224": "confirmed", "222": "confirmed"}}  # fmt: skip
+
+
+def case_prepare_fail(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "prepare_fail", correct_clock=False) as s:
+        (s.out / "222" / "kit" / "motion" / "bad_hit_222.npz").unlink()
+        t0 = time.monotonic()
+        reply = s.fleet.play_song("bad")
+        time.sleep(5.0)
+        moved = any(s.streamed_after(r, t0) for r in ROBOTS)
+        idle = all((s.status(r) or {}).get("state") == "idle" for r in ROBOTS)
+    return {"reply": reply[:200], "moved": moved,
+            "pass": "Nothing started" in reply and not moved and idle}  # fmt: skip
+
+
+def case_commit_fail(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "commit_fail", correct_clock=False,
+               switches={"222": {"drop_commit": True}}) as s:  # fmt: skip
+        t0 = time.monotonic()
+        reply = s.fleet.play_song("bad")
+        time.sleep(6.0)
+        moved = any(s.streamed_after(r, t0) for r in ROBOTS)
+    return {"reply": reply[:200], "moved": moved, "pass": "Commit failed" in reply and not moved}
+
+
+def case_coordinator_kill(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "coordinator_kill", correct_clock=False) as s:
+        s.fleet.stop()  # the run comes from a child coordinator instead
+        code = (
+            "import sys, time\n"
+            "from pathlib import Path\n"
+            "from dimos.robot.unitree.g1.event_sync import EventFleet\n"
+            f"f = EventFleet(urls={s.urls!r}, pairs_file=Path({str(s.pairs)!r}), show_robot=None,"
+            ")\n"
+            "f.start(); print(f.play_song('bad'), flush=True); time.sleep(600)\n"
+        )
+        child = subprocess.Popen([sys.executable, "-c", code], cwd=REPO,
+                                 env={**os.environ, "PYTHONPATH": str(REPO)},
+                                 stdout=(s.out / "coordinator.out").open("wb"),
+                                 stderr=subprocess.STDOUT)  # fmt: skip
+        try:
+            both = s.wait(lambda: all(s.playing(r) for r in ROBOTS), 15.0)
+            time.sleep(1.0)
+            t0 = time.monotonic()
+            child.kill()
+            stops = s.stop_times(ROBOTS, t0, 4.0)
+            s.wait(lambda: all((s.status(r) or {}).get("state") == "idle" for r in ROBOTS), 15.0)
+            lasts = {r: (s.status(r) or {}).get("last") for r in ROBOTS}
+        finally:
+            child.kill()
+            child.wait()
+    ok = both is not None and all(v is not None and v <= 2.0 for v in stops.values())
+    confirmed = all(isinstance(v, dict) and v.get("confirmed") for v in lasts.values())
+    return {"stop_after_kill_s": stops, "lasts": lasts, "t0": t0, "pass": ok and confirmed}
+
+
+def case_wifi_cut_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "wifi_cut_222", correct_clock=False) as s:
+        s.fleet.play_song("bad")
+        _both_play(s)
+        time.sleep(1.0)
+        port = str(BASE["222"] + 2)
+        rules = [["INPUT", "-p", "tcp", "--dport", port], ["INPUT", "-p", "tcp", "--sport", port]]
+        t0 = time.monotonic()
+        for rule in rules:
+            _sh("iptables", "-I", *rule, "-j", "DROP")
+        stop224 = s.stop_times(("224",), t0, 3.0)["224"]
+        time.sleep(max(0.0, 1.5 - (time.monotonic() - t0)))
+        for rule in rules:
+            _sh("iptables", "-D", *rule, "-j", "DROP")
+        report = s.done(30.0)
+        last222 = (s.status("222") or {}).get("last") or {}
+    return {"stop_224_s": stop224, "results": report.get("results"), "why": report.get("why"),
+            "end_222": last222.get("end_reason"),
+            "pass": stop224 is not None and stop224 <= 1.5
+            and last222.get("end_reason") not in (None, "completed")}  # fmt: skip
+
+
+def case_executor_kill_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "executor_kill_222", correct_clock=False) as s:
+        s.fleet.play_song("bad")
+        _both_play(s)
+        time.sleep(1.0)
+        t0 = time.monotonic()
+        s.kill("executor_222")
+        stop224 = s.stop_times(("224",), t0, 3.0)["224"]
+        report = s.done(30.0)
+    return {"stop_224_s": stop224, "results": report.get("results"),
+            "pass": stop224 is not None and stop224 <= 1.5
+            and (report.get("results") or {}).get("222") == "unknown"
+            and (report.get("results") or {}).get("224") == "confirmed"}  # fmt: skip
+
+
+def case_deploy_kill_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    with stack(out, st, "deploy_kill_222", correct_clock=False) as s:
+        s.fleet.play_song("bad")
+        _both_play(s)
+        time.sleep(1.0)
+        t0 = time.monotonic()
+        s.kill("standin_222")
+        stops = s.stop_times(ROBOTS, t0, 10.0)
+        report = s.done(40.0)
+        again = s.fleet.play_song("bad")
+    res = report.get("results") or {}
+    stop224 = stops["224"]
+    return {"stop_s": stops, "results": res, "end_reasons": report.get("end_reasons"),
+            "next_start": again[:200],
+            # Review R19: the other robot must stop too (the user's rule), within 1.5 s.
+            "pass": stop224 is not None and stop224 <= 1.5
+            and res.get("222") in ("failed", "unknown") and res.get("224") == "confirmed"
+            and "Nothing started" in again}  # fmt: skip
+
+
+CASES = {
+    "start_x10": case_start_x10,
+    "clock_refuse": case_clock_refuse,
+    "clock_corrected_netem": case_clock_corrected_netem,
+    "clock_refuse_heavy_delay": case_clock_refuse_heavy_delay,
+    "local_stop": case_local_stop,
+    "prepare_fail": case_prepare_fail,
+    "commit_fail": case_commit_fail,
+    "coordinator_kill": case_coordinator_kill,
+    "wifi_cut_222": case_wifi_cut_222,
+    "executor_kill_222": case_executor_kill_222,
+    "deploy_kill_222": case_deploy_kill_222,
+}
+
+
+def main() -> None:
+    a = argparse.ArgumentParser()
+    a.add_argument("--standin-224", type=Path, required=True)
+    a.add_argument("--standin-222", type=Path, required=True)
+    a.add_argument("--out", type=Path, required=True)
+    a.add_argument("--cases", default="")
+    args = a.parse_args()
+    code = Path(dimos.__file__).resolve().parent.parent
+    if code != REPO:  # review R16
+        raise SystemExit(f"importing dimos from {code}, not this checkout {REPO}")
+    st = {"224": args.standin_224, "222": args.standin_222}
+    args.out.mkdir(parents=True, exist_ok=True)
+    path = args.out / "results.json"
+    results: dict[str, Any] = json.loads(path.read_text()) if args.cases and path.exists() else {}
+    for name, case in CASES.items():
+        if args.cases and name not in args.cases.split(","):
+            continue
+        try:
+            results[name] = case(args.out, st)
+        except Exception as error:
+            results[name] = {"pass": False, "error": f"{type(error).__name__}: {error}"}
+        print(f"{name}: {'PASS' if results[name].get('pass') else 'FAIL'}", flush=True)
+        path.write_text(json.dumps(results, indent=2, default=str) + "\n")
+
+
+if __name__ == "__main__":
+    main()

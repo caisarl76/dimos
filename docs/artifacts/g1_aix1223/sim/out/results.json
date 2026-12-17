@@ -1,0 +1,210 @@
+{
+  "start_x10": {
+    "runs": [
+      {
+        "reply": "Synchronized run 13aa70f6 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 0.0004223409341648221,
+        "skew": "target",
+        "true_skew_s": 0.0004222393035888672
+      },
+      {
+        "reply": "Synchronized run 43c25f28 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 5.086301825940609e-06,
+        "skew": "target",
+        "true_skew_s": 5.0067901611328125e-06
+      },
+      {
+        "reply": "Synchronized run 3a455a36 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 1.4893244951963425e-05,
+        "skew": "target",
+        "true_skew_s": 1.4781951904296875e-05
+      },
+      {
+        "reply": "Synchronized run ff5e191d of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 6.316858343780041e-05,
+        "skew": "target",
+        "true_skew_s": 6.318092346191406e-05
+      },
+      {
+        "reply": "Synchronized run 0aabe2ca of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 6.349990144371986e-06,
+        "skew": "target",
+        "true_skew_s": 6.198883056640625e-06
+      },
+      {
+        "reply": "Synchronized run f32c5857 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 0.0005069896578788757,
+        "skew": "target",
+        "true_skew_s": 0.0005071163177490234
+      },
+      {
+        "reply": "Synchronized run d35d0011 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 3.6461278796195984e-06,
+        "skew": "target",
+        "true_skew_s": 3.814697265625e-06
+      },
+      {
+        "reply": "Synchronized run fbb83931 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 0.0004444814985617995,
+        "skew": "target",
+        "true_skew_s": 0.0004444122314453125
+      },
+      {
+        "reply": "Synchronized run 5deb4476 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 2.287677489221096e-06,
+        "skew": "target",
+        "true_skew_s": 2.1457672119140625e-06
+      },
+      {
+        "reply": "Synchronized run 2ebea503 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "results": {
+          "224": "confirmed",
+          "222": "confirmed"
+        },
+        "skew_s": 0.0008030153112486005,
+        "skew": "target",
+        "true_skew_s": 0.0008029937744140625
+      }
+    ],
+    "true_skew_max_s": 0.0008029937744140625,
+    "pass": true
+  },
+  "clock_refuse": {
+    "reply": "Clock check failed: clock (synced clocks assumed): estimate 200.7 ms -> refuse (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)). Nothing started.",
+    "moved": false,
+    "pass": true
+  },
+  "clock_corrected_netem": {
+    "reply": "Synchronized run 8b178257 of 'bad' starts in 5.9 s (music from 224); clock (corrected): estimate 15.8 ms -> target (222 -96.3\u00b16.7 ms (30/30 samples), 224 +205.4\u00b19.1 ms (30/30 samples)).",
+    "clock": "clock (corrected): estimate 15.8 ms -> target (222 -96.3\u00b16.7 ms (30/30 samples), 224 +205.4\u00b19.1 ms (30/30 samples))",
+    "skew_s": 0.004783719312399626,
+    "skew": "allowed",
+    "true_skew_s": 0.003147602081298828,
+    "results": {
+      "224": "confirmed",
+      "222": "confirmed"
+    },
+    "pass": true
+  },
+  "clock_refuse_heavy_delay": {
+    "reply": "Clock check failed: clock (corrected): estimate 63.2 ms -> refuse (222 -84.4\u00b132.0 ms (30/30 samples), 224 +217.2\u00b131.2 ms (30/30 samples)). Nothing started.",
+    "moved": false,
+    "pass": true
+  },
+  "local_stop": {
+    "reply": "Synchronized run 604669d6 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+    "propagation_s": 0.06537989701610059,
+    "results": {
+      "224": "confirmed",
+      "222": "confirmed"
+    },
+    "why": "robot 222: stopped_local",
+    "pass": true
+  },
+  "prepare_fail": {
+    "reply": "222: not prepared (Unknown motion 'bad_hit_222'; available: none. Nothing started.). Nothing started.",
+    "moved": false,
+    "pass": true
+  },
+  "commit_fail": {
+    "reply": "Commit failed on robot 222; the run was cancelled. Nothing started.",
+    "moved": false,
+    "pass": true
+  },
+  "coordinator_kill": {
+    "stop_after_kill_s": {
+      "224": 0.9497805360006168,
+      "222": 0.9495214509079233
+    },
+    "lasts": {
+      "224": {
+        "run_id": "688a82c3aade43c89cb31a25b7a9f647",
+        "name": "bad_hit",
+        "text": "bad_hit stopped at 1.96 s; control returned to SONIC's planner (max tick gap 21 ms)",
+        "end_reason": "fleet_lost",
+        "confirmed": true,
+        "start_error_s": 0.0007429273100569844
+      },
+      "222": {
+        "run_id": "688a82c3aade43c89cb31a25b7a9f647",
+        "name": "bad_hit_222",
+        "text": "bad_hit_222 stopped at 1.96 s; control returned to SONIC's planner (max tick gap 22 ms)",
+        "end_reason": "fleet_lost",
+        "confirmed": true,
+        "start_error_s": 0.0007250843336805701
+      }
+    },
+    "t0": 674299.675630502,
+    "pass": true
+  },
+  "wifi_cut_222": {
+    "stop_224_s": 0.7841330709634349,
+    "results": {
+      "224": "confirmed",
+      "222": "confirmed"
+    },
+    "why": "robot 222: link_lost",
+    "end_222": "fleet_lost",
+    "pass": true
+  },
+  "executor_kill_222": {
+    "stop_224_s": 0.7745063760085031,
+    "results": {
+      "222": "unknown",
+      "224": "confirmed"
+    },
+    "pass": true
+  },
+  "deploy_kill_222": {
+    "stop_s": {
+      "224": 0.6023506940109655,
+      "222": 0.49765584093984216
+    },
+    "results": {
+      "224": "confirmed",
+      "222": "failed"
+    },
+    "end_reasons": {
+      "224": "stopped_by_request",
+      "222": "feedback_lost"
+    },
+    "next_start": "Robot 222 is not ready: needs a new engage: the last motion ended with an error. Nothing started.",
+    "pass": true
+  }
+}
