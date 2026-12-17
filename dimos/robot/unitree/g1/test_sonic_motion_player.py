@@ -579,7 +579,10 @@ def test_second_play_while_running_is_refused_or_rebound(player, mocker):
     start_tool = mocker.spy(player, "start_tool")
     assert player.play_motion("wave", music=False).startswith("play_motion started")
     run = player._run
-    assert "already running" in player.play_motion("lean", music=False)
+    token = {"acquire_token": "t2"}  # as the MCP server calls it: the live stream takes the hold
+    assert "already running" in player.play_motion("lean", False, _mcp_context=token)
+    assert player._run is run and start_tool.call_count == 2
+    assert "already running" in player.play_motion("lean", music=False)  # a plain RPC has none
     assert player._run is run and start_tool.call_count == 2
     player.stop_motion()
     assert "wave stopped" in _result(player)
