@@ -20,10 +20,14 @@ planner_reference_active: 0 after a pose-mode command and 1 after a planner comm
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+import functools
+import hashlib
 from itertools import pairwise
+import json
 import math
 from pathlib import Path
 import re
+import shutil
 import socket
 import struct
 import threading
@@ -34,10 +38,12 @@ from unittest import mock
 
 import msgpack  # type: ignore[import-untyped]
 import numpy as np
+from pydantic import ValidationError
 import pytest
 import zmq
 
 from dimos.robot.unitree.g1 import sonic_motion_player
+from dimos.robot.unitree.g1.imported_gestures import HAND_DEFAULT
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
 from dimos.robot.unitree.g1.sonic_motion_core import (
     RATE,
@@ -3600,3 +3606,184 @@ def test_a_failed_check_also_ends_a_repeat_that_came_during_the_check(long_walke
     time.sleep(0.2)
     assert not _walking(long_walker.deploy, ended)
     assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)
+
+
+# Packets of HEAD (before the hand_pose option) for _pose_args() and tick 0: built from HEAD's
+# sonic_motion_player.py with the unchanged encoders.
+_HEAD_POSE = (16956, "f5fc6e62d27bbfc74692ea1e51006ea0652b0b7c5be1570dea20e970ba2fee8b")
+_HEAD_IDLE = (1379, "cf619bbcf4f070a40b7ad47b54080a08773ab2db506f712ee366804f457d3e40")
+
+
+def _pose_args() -> tuple[np.ndarray, np.ndarray]:
+    return np.linspace(0.0, 0.5, 61 * 29).reshape(61, 29), np.tile([1.0, 0.0, 0.0, 0.0], (61, 1))
+
+
+def _digest(packet: bytes) -> tuple[int, str]:
+    return len(packet), hashlib.sha256(packet).hexdigest()
+
+
+def _decode(packet: bytes) -> dict[str, tuple[float, ...]]:
+    """Fields of a wire packet: topic, 1280-byte JSON header, then the fields' values in order."""
+    start = packet.index(b"{")
+    header = json.loads(packet[start : start + 1280].rstrip(b"\0"))
+    off, out = start + 1280, {}
+    for f in header["fields"]:
+        n, fmt = math.prod(f["shape"]), {"f32": "f", "i64": "q", "i32": "i"}[f["dtype"]]
+        out[f["name"]] = struct.unpack_from(f"<{n}{fmt}", packet, off)
+        off += n * struct.calcsize(fmt)
+    assert off == len(packet)
+    return out
+
+
+def _f32(values: tuple[float, ...]) -> tuple[float, ...]:
+    return struct.unpack("<7f", struct.pack("<7f", *values))
+
+
+@contextmanager
+def _bare(kit: Path, **kw: Any) -> Iterator[SonicMotionPlayer]:
+    module = SonicMotionPlayer(kit_dir=kit, **kw)
+    try:
+        yield module
+    finally:
+        module.stop()
+
+
+def test_hand_pose_open_bytes_are_those_of_head(kit: Path) -> None:
+    with _bare(kit) as module:
+        assert module.config.hand_pose == "open"
+        assert _digest(module._pose_window(*_pose_args())) == _HEAD_POSE
+        assert _digest(module._idle) == _HEAD_IDLE
+
+
+def test_hand_pose_fist_sends_the_fist_in_every_message(kit: Path) -> None:
+    with _bare(kit) as opened_module, _bare(kit, hand_pose="fist") as module:
+        for fist, opened in (
+            (module._pose_window(*_pose_args()), opened_module._pose_window(*_pose_args())),
+            (module._idle, opened_module._idle),
+        ):
+            f, o = _decode(fist), _decode(opened)
+            assert f["left_hand_joints"] == _f32(HAND_DEFAULT["left"])
+            assert f["right_hand_joints"] == _f32(HAND_DEFAULT["right"])
+            assert o["left_hand_joints"] == _f32(tuple((-R_OPEN).tolist()))
+            assert o["right_hand_joints"] == _f32(tuple(R_OPEN.tolist()))
+            rest = {k for k in f if not k.endswith("_hand_joints")}
+            assert rest == {k for k in o if not k.endswith("_hand_joints")} and len(rest) >= 4
+            assert all(f[k] == o[k] for k in rest)
+            assert (
+                len(fist) == len(opened) and fist[:-56] == opened[:-56]
+            )  # only the 14 hand floats
+            assert fist[-56:] != opened[-56:]
+
+
+def test_hand_pose_fist_walks_turns_and_stands_with_the_fist(kit: Path, tool_transport) -> None:
+    fist = np.concatenate([HAND_DEFAULT["left"], HAND_DEFAULT["right"]]).astype("<f4").tobytes()
+    for module in _walker(kit, (0.5, 0.4), hand_pose="fist"):
+        began = time.monotonic()
+        assert _go(module, "forward").startswith("Walking forward")
+        time.sleep(0.6)  # it walks, the burst ends, it stands holding its heading
+        assert _go(module, "left").startswith("Walking left")
+        time.sleep(0.5)
+        sent = [m for _, m in _planners(module.deploy, began)]
+        assert {_planner(m)[0] for m in sent} == {0, 1}
+        assert len({_planner(m)[2] for m in sent}) > 1  # the turn's led facing is among them
+        assert all(m.endswith(fist) for m in sent)
+
+
+def test_hand_pose_fist_emergency_window_sends_the_fist(
+    kit: Path, deploy: FakeDeploy, tool_transport: Any, mocker: Any
+) -> None:
+    state = {"poses": 0}
+
+    def fail(message: bytes) -> bool:  # the pose window of tick MID_PLAY is not sent: emergency
+        if message.startswith(b"pose"):
+            state["poses"] += 1
+            return state["poses"] == MID_PLAY
+        return False
+
+    with _player(kit, deploy, hand_pose="fist") as module:
+        module.updates = mocker.spy(module, "tool_update")
+        module.stops = mocker.spy(module, "stop_tool")
+        with module._lock:
+            module._pub = _FlakyPub(module._pub, fail)
+        module.play_motion("wave", music=False)
+        assert _result(module).startswith("wave failed: pose send failed;")
+        log = _ending_log(deploy)
+        _assert_safe_ending(log)
+        packets = [p for _, p in log if _kind(p) in ("pose", "planner")]
+    poses = [p for p in packets if _kind(p) == "pose"]
+    assert len(poses) > MID_PLAY + 5 and any(_kind(p) == "planner" for p in packets)
+    for p in packets:  # play, emergency return, settle, idle: the same hand vectors
+        d = _decode(p)
+        assert d["left_hand_joints"] == _f32(HAND_DEFAULT["left"])
+        assert d["right_hand_joints"] == _f32(HAND_DEFAULT["right"])
+    last = _decode(log[-1][1])  # the final idle packet
+    assert _kind(log[-1][1]) == "planner"
+    assert last["left_hand_joints"] == _f32(HAND_DEFAULT["left"])
+    assert last["right_hand_joints"] == _f32(HAND_DEFAULT["right"])
+
+
+def test_hand_pose_unknown_value_is_refused(kit: Path) -> None:
+    with pytest.raises(ValidationError):
+        SonicMotionPlayer(kit_dir=kit, hand_pose="claw")  # type: ignore[arg-type]
+
+
+def test_hands_and_idle_are_computed_from_the_config_not_set_in_init(kit: Path) -> None:
+    for name in ("_hands", "_idle"):  # nothing for an early tick to miss while __init__ runs
+        assert isinstance(SonicMotionPlayer.__dict__[name], functools.cached_property)
+    with _bare(kit, hand_pose="fist") as module:
+        assert module._hands == (list(HAND_DEFAULT["left"]), list(HAND_DEFAULT["right"]))
+    with _bare(kit) as module:
+        assert module._hands == ((-R_OPEN).tolist(), R_OPEN.tolist())
+
+
+def _with_dex3_copy(kit: Path) -> None:
+    shutil.copy(kit / "motion" / "wave.npz", kit / "motion" / "wave_dex3.npz")
+
+
+@pytest.mark.parametrize(
+    ("config", "wrong"),
+    [
+        ({}, "hand_pose"),  # the open hand, speed 1.0
+        ({"hand_pose": "fist", "speed": 0.5}, "speed"),
+        ({"speed": 0.5}, "hand_pose"),
+    ],
+    ids=["open hand", "fist at speed 0.5", "open hand at speed 0.5"],
+)
+def test_a_dex3_motion_is_refused_without_the_fist_at_speed_1(
+    kit: Path,
+    deploy: FakeDeploy,
+    tool_transport: Any,
+    mocker: Any,
+    config: dict[str, Any],
+    wrong: str,
+) -> None:
+    _with_dex3_copy(kit)
+    with _player(kit, deploy, **config) as module:
+        start_tool = mocker.spy(module, "start_tool")
+        sent = len(deploy.snapshot())
+        text = module.play_motion("wave_dex3", music=True)  # the music files are not looked at
+        assert text.endswith("nothing started.") and "closed fists at speed 1.0" in text, text
+        assert "--sonicmotionplayer.hand-pose=fist" in text
+        assert start_tool.call_count == 0 and module._run is None
+        assert not (kit / "music.log").exists()  # no music helper
+        time.sleep(0.2)
+        assert [p for _, p in deploy.snapshot()[sent:] if _kind(p) in ("pose", "command")] == []
+
+
+def test_a_dex3_motion_plays_with_the_fist_at_speed_1(
+    kit: Path, deploy: FakeDeploy, tool_transport: Any
+) -> None:
+    _with_dex3_copy(kit)
+    with _player(kit, deploy, hand_pose="fist") as module:
+        text = module.play_motion("wave_dex3", music=False)
+        assert "nothing started" not in text.lower(), text
+        module.stop_motion()
+
+
+def test_a_motion_without_the_suffix_plays_with_every_hand_pose_and_speed(
+    kit: Path, deploy: FakeDeploy, tool_transport: Any
+) -> None:
+    with _player(kit, deploy, speed=0.5) as module:
+        text = module.play_motion("wave", music=False)
+        assert "nothing started" not in text.lower(), text
+        module.stop_motion()

@@ -129,6 +129,8 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 
 224에서는 복사본이 `~/jihun/dimos-dance`이고 춤 키트가 `~/jihun/dance-kit`이다(배포: `PC2_DANCE_DIR=jihun/dimos-dance docker/g1-demo/pc2-dance.sh deploy pc2_1`). 키트에는 `motion/{bad_hit,catch_long,wave_x3}.npz`가 있고, `music`과 `music_helper`는 `~/dance/kit`을 가리키는 링크다. `~/dance/kit`과 행사용 deploy는 건드리지 않는다. `wave_x3`(인사 3회, `tool_make_wave_x3.py`)는 시험용 순한 동작이며 음악이 없다.
 
+`_dex3` 동작(닫은 주먹, 속도 1.0에서만 검사함)은 `--sonicmotionplayer.hand-pose=fist`와 속도 1.0이 필요하다. 기본 손을 단 로봇에서도 마찬가지다. 아니면 Play는 거부되고 아무것도 시작되지 않는다.
+
 규칙: SONIC 제어를 켜고 끄는 것은 사람만 한다(PC2 터미널에서 `engage`, `disengage`). 페이지에는 engage, disengage, 일시정지, 정지 버튼이 없다.
 
 누가 무엇에 닿는가: 페이지(포트 7790)는 PC2의 모든 인터페이스에서 듣는다. 네트워크에서 페이지에 닿는 사람은 누구나 Play를 누를 수 있다. MCP(포트 9990: play, pause, return, stop)는 PC2의 loopback에서만 듣는다. 그래서 PC2의 셸만 MCP를 쓸 수 있고, 페이지는 PC2 안에서 Play를 MCP로 넘긴다. engage와 disengage는 MCP 도구가 아니다. 운영자가 PC2에서 DimOS RPC 버스로 실행한다.

@@ -166,6 +166,9 @@ On 224 the copy is `~/jihun/dimos-dance` and the dance kit is `~/jihun/dance-kit
 `~/dance/kit` and the event deploy are not changed. `wave_x3` (3 waves, `tool_make_wave_x3.py`) is
 the gentle test motion and has no music.
 
+`_dex3` motions (checked with closed fists at speed 1.0 only) need `--sonicmotionplayer.hand-pose=fist`
+and speed 1.0, also on the robot with default hands. Otherwise Play is refused and nothing starts.
+
 Rule: only a person starts or stops SONIC control (`engage`, `disengage`, at the PC2 terminal). The
 page has no engage, disengage, pause or stop control.
 
