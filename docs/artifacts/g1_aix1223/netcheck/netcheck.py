@@ -25,7 +25,8 @@ starts, stops and changes nothing on the PC2s.
 
 --shell replaces the ssh command (an offline self-check uses "sh -c"). Every PC2 step has a
 time limit (review R25): a PC2 that does not answer is marked unmeasured and the others go on.
-A ping that cannot run is an error, not 100 % loss (review R26). Ping loss is a guide to the
+A ping that cannot run is an error, not 100 % loss (review R26). Ping output goes to files, so
+a long run never fills a pipe and holds a ping up (review R27). Ping loss is a guide to the
 Wi-Fi only; how the 1 s HTTP lease behaves needs its own check.
 """
 
@@ -39,12 +40,14 @@ import re
 import shlex
 import statistics
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any
 
 _RTT = re.compile(r"icmp_seq=(\d+) .*time=([\d.]+) ms")
 _LOST = re.compile(r"no answer yet for icmp_seq=(\d+)")
+_TOOK = re.compile(r"packets transmitted, .* time (\d+)ms")
 STATUS_CMD = (
     "timedatectl show -p NTP -p NTPSynchronized -p TimeUSec 2>&1; "
     "echo '--- chrony'; (command -v chronyc >/dev/null && chronyc -n tracking 2>&1) "
@@ -70,12 +73,14 @@ def ping_stats(
     if exit_code not in (0, 1) or not seen:
         return {"error": f"ping exit {exit_code}, {seen} ping lines: {stderr.strip()[:200]}"}
     got = sorted(rtt.values())
+    took = next((int(m[1]) / 1000 for m in map(_TOOK.search, lines) if m), None)
     longest = run = 0
     for seq in range(1, count + 1):
         run = 0 if seq in rtt else run + 1
         longest = max(longest, run)
     out: dict[str, Any] = {
         "exit_code": exit_code,
+        "ping_took_s": took,  # ping's own count of its run; ~ count x interval unless held up
         "sent": count,
         "received": len(got),
         "loss": 1 - len(got) / count if count else None,
@@ -160,6 +165,9 @@ def main() -> None:
     a.add_argument("--clock-samples", type=int, default=50)
     a.add_argument("--shell", default=SSH, help="how to run a command on the PC2")
     a.add_argument("--out", type=Path, required=True)
+    a.add_argument(
+        "--note", action="append", default=[], help="what is going on (robot states, condition)"
+    )
     args = a.parse_args()
     hosts = dict(h.split("=", 1) for h in args.host)
     count = max(1, int(args.seconds / args.interval))
@@ -167,18 +175,28 @@ def main() -> None:
     # ends after `count` sends plus at most ~10 s for late answers; past that it is killed.
     deadline = args.seconds + 20
     t_start = time.monotonic()
+    logs = {name: (tempfile.TemporaryFile("w+"), tempfile.TemporaryFile("w+")) for name in hosts}
     pings = {
         name: subprocess.Popen(
             ["ping", "-n", "-O", "-i", str(args.interval), "-c", str(count),
              target.rsplit("@", 1)[-1]],
             stdin=subprocess.DEVNULL,  # a child never reads this terminal
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            stdout=logs[name][0],
+            stderr=logs[name][1],
         )
         for name, target in hosts.items()
     }  # fmt: skip
-    result: dict[str, Any] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "robots": {}}
+    result: dict[str, Any] = {
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "notes": args.note,
+        "requested_s": args.seconds,
+        "interval_s": args.interval,
+        "workstation_net": {  # read-only, this machine only
+            cmd: subprocess.run(cmd.split(), capture_output=True, text=True, timeout=5).stdout
+            for cmd in ("ip -br addr", "ip route")
+        },
+        "robots": {},
+    }
     try:
         for name, target in hosts.items():  # the clock checks run while the pings run
             shell = shlex.split(args.shell.format(target=target))
@@ -200,19 +218,25 @@ def main() -> None:
             result["robots"][name] = entry
         for name, proc in pings.items():
             try:
-                out, err = proc.communicate(
-                    timeout=max(1.0, deadline - (time.monotonic() - t_start))
-                )
-                result["robots"][name]["ping"] = ping_stats(
-                    out.splitlines(), count, args.interval, proc.returncode, err
-                )
+                proc.wait(timeout=max(1.0, deadline - (time.monotonic() - t_start)))
             except subprocess.TimeoutExpired:
                 result["robots"][name]["ping"] = {"error": "ping did not end in time"}
+                continue
+            for f in logs[name]:
+                f.seek(0)
+            out, err = (f.read() for f in logs[name])
+            result["robots"][name]["ping"] = ping_stats(
+                out.splitlines(), count, args.interval, proc.returncode, err
+            )
     finally:  # nothing this tool started stays running
         for proc in pings.values():
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+        for files in logs.values():
+            for f in files:
+                f.close()
+    result["took_s"] = time.monotonic() - t_start
     offsets = {n: e["clock"].get("offset_ms") for n, e in result["robots"].items()}
     known = [v for v in offsets.values() if v is not None]
     if len(known) >= 2:

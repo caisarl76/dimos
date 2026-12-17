@@ -3,7 +3,10 @@
 # namespace (lo only, 3 ms delay, 10 % loss); nothing leaves the workstation.
 #   bash selfcheck.sh OUT.json
 # Fake "ssh" by target name: ok = answers; stuck = never answers; half = 5 answers, then
-# silent; nohost = a name ping cannot resolve (an error, not loss).
+# silent; nohost = a name ping cannot resolve (an error, not loss). Then two 120 s runs with
+# two hosts (0.2 s and 0.05 s ping interval) at the same time: each ping must take its own
+# 120 s, not wait for the other (review R27; at 0.05 s a ping writes more than a pipe holds).
+# About 2.5 min in all.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "${NETCHECK_INNER:-}" ]; then
@@ -47,5 +50,23 @@ assert ping_stats(seq, 4, 0.2, 0)["loss"] == 0.5
 assert ping_stats(seq[1:3], 2, 0.2, 1)["loss"] == 1.0  # exit 1 with lost lines: real loss
 assert "error" in ping_stats([], 5, 0.2, 2, "unknown host")  # could not run: not loss
 assert "error" in ping_stats(["garbage"], 5, 0.2, 0)  # no ping lines: not loss
+print("short run PASS")
+PY
+for i in 0.2 0.05; do
+  python3 "$here/netcheck.py" --seconds 120 --interval "$i" --clock-samples 20 --shell "sh -c" \
+    --host a=x@127.0.0.1 --host b=x@127.0.0.2 --note "selfcheck interval $i" \
+    --out "$out.120s-$i.json" </dev/null >/dev/null &
+done
+wait
+python3 - "$out" <<'PY'
+import json, sys
+for i in ("0.2", "0.05"):
+    r = json.load(open(f"{sys.argv[1]}.120s-{i}.json"))
+    assert r["notes"] == [f"selfcheck interval {i}"] and r["requested_s"] == 120, r
+    assert "ip -br addr" in r["workstation_net"] and r["took_s"] < 145, r["took_s"]
+    for name in ("a", "b"):
+        took = r["robots"][name]["ping"]["ping_took_s"]
+        assert took is not None and abs(took - 120) < 3, (i, name, took)
+    print(f"120 s at {i} s: ping took", [r["robots"][n]["ping"]["ping_took_s"] for n in "ab"], "s")
 print("selfcheck PASS")
 PY
