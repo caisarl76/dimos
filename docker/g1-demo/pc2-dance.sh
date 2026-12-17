@@ -125,10 +125,17 @@ case ${1:-} in
     ;;
   tmux)
     S=g1-show
-    if tmux has-session -t "=$S" 2>/dev/null; then
-      if [[ $(tmux show-options -qv -t "=$S:" @ready) != 1 ]]; then
+    # Its own tmux server without the user's tmux settings: nothing there ends the session on a lost
+    # ssh link or sends keys to all panes, and the bindings below touch no other session.
+    t() { tmux -L "$S" -f /dev/null "$@"; }
+    if [[ -n ${TMUX:-} ]]; then
+      echo "run it in a plain terminal, not inside tmux: only then one person has the keys" >&2
+      exit 1
+    fi
+    if t has-session -t "=$S" 2>/dev/null; then
+      if [[ $(t show-options -qv -t "=$S:" @ready) != 1 ]]; then
         echo "tmux session $S is not ready: another call is setting it up (try again in 5 s), or a" >&2
-        echo "set-up failed. If NOTHING was started in it: tmux kill-session -t $S" >&2
+        echo "set-up failed. If NOTHING was started in it: tmux -L $S kill-session -t $S" >&2
         exit 1
       fi
       echo "tmux session $S exists: back to it (nothing typed, options not used)"
@@ -136,42 +143,44 @@ case ${1:-} in
       me=docker/g1-demo/pc2-dance.sh
       titles=("1 SONIC deploy: wait for Init Done (stop: O, robot held)"
         "2 blueprint: after Init Done; wait for Dance page serving"
-        "3 engage: after Dance page serving; wait for confirmed"
-        "4 event console: after confirmed; wait for READY")
+        "3 engage: after Dance page serving; go on only with 'confirmed: the deploy reports ...'"
+        "4 event console: after 3 is confirmed; wait for READY")
       options=""
       (($# > 1)) && printf -v options ' %q' "${@:2}"  # as typed: no newline, nothing expanded
       commands=("$STOCK_DEPLOY"
         "$me run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
         "$me engage"
         "$me event$options")
-      ids=("$(tmux new-session -d -s "$S" -n show -c "$PWD" -x 220 -y 50 -P -F '#{pane_id}')")
+      ids=("$(t new-session -d -s "$S" -n show -c "$PWD" -x 220 -y 50 -P -F '#{pane_id}')")
       for _ in 1 2 3; do
-        ids+=("$(tmux split-window -t "$S:show" -c "$PWD" -P -F '#{pane_id}')")
-        tmux select-layout -t "$S:show" tiled >/dev/null
+        ids+=("$(t split-window -t "$S:show" -c "$PWD" -P -F '#{pane_id}')")
+        t select-layout -t "$S:show" tiled >/dev/null
       done
-      # The user's tmux settings must not end the session on a lost ssh link, nor send keys to all
-      # panes. The mouse only chooses the pane the keys go to: with tmux's own mouse bindings the
-      # wheel or a drag opens the scroll mode, where the stop keys do not reach the console, and
-      # the right button has a menu that kills the pane (the deploy).
-      tmux set-option -s exit-unattached off
-      tmux set-option -t "$S" destroy-unattached off
-      tmux set-option -w -t "$S:show" synchronize-panes off
-      tmux bind-key -T "$S" MouseDown1Pane select-pane -t =
-      tmux set-option -t "$S" key-table "$S"
-      tmux set-option -t "$S" mouse on
-      tmux set-option -w -t "$S:show" pane-border-status top
-      tmux set-option -w -t "$S:show" pane-border-format \
+      # The mouse only chooses the pane the keys go to. With tmux's own mouse bindings the wheel or a
+      # drag opens the scroll mode, where the stop keys do not reach the console, the right button
+      # has a menu that kills the pane (the deploy), and a drag in the scroll mode ends it unseen,
+      # so that the q meant for it closes the console.
+      t unbind-key -a -T root
+      t bind-key -T root MouseDown1Pane select-pane -t =
+      for table in copy-mode copy-mode-vi; do
+        for event in MouseDrag1Pane MouseDragEnd1Pane DoubleClick1Pane TripleClick1Pane; do
+          t unbind-key -T "$table" "$event"
+        done
+      done
+      t set-option -t "$S" mouse on
+      t set-option -w -t "$S:show" pane-border-status top
+      t set-option -w -t "$S:show" pane-border-format \
         '#{?pane_in_mode,#[reverse] SCROLLING - KEYS DO NOT WORK - PRESS q ,#{?pane_active,#[reverse] KEYS GO HERE ,}} #{@title} '
       sleep 2  # the shells' start-up: the text would show twice, not be lost
       for i in 0 1 2 3; do
-        tmux set-option -p -t "${ids[i]}" @title "${titles[i]}"
-        tmux send-keys -t "${ids[i]}" -l "${commands[i]}"
+        t set-option -p -t "${ids[i]}" @title "${titles[i]}"
+        t send-keys -t "${ids[i]}" -l "${commands[i]} "  # the space: tmux reads a last ; itself
       done
-      tmux select-pane -t "${ids[0]}"
-      tmux set-option -t "$S" @ready 1
+      t select-pane -t "${ids[0]}"
+      t set-option -t "$S" @ready 1
     fi
     # -d: one operator. The client of a lost ssh link, or a second person, is put out.
-    if [[ -n ${TMUX:-} ]]; then tmux switch-client -t "=$S"; else tmux attach -d -t "=$S"; fi
+    t attach -d -t "=$S"
     ;;
   play)
     [[ -n ${2:-} ]] || { echo "usage: $0 play <name> [--no-music]" >&2; exit 2; }

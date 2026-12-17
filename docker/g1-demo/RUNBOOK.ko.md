@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 723a18b3157372f642293d0a9977ae7f789216ccaba8eb9695a9ff5dedd6a43b
+source_hash: 5b271360847e7b6c34bc104f8aa42505e04b214f672c65aabbf307077fbce7fb
 lang: ko
 ---
 
@@ -229,7 +229,7 @@ act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
 ```
 
-터미널 4개를 한 번에(224): tmux 창 하나에 칸 4개가 열리고, 칸마다 명령이 입력만 되어 있다(실행되지 않음). 다음 순서로 Enter를 누르고 매번 기다린다: 1 SONIC deploy, `Init Done`을 기다린다. 2 blueprint, `Dance page serving`을 기다린다. 3 engage, `confirmed: the deploy reports planner control`을 기다린다. 4 행사 콘솔, `READY: keys are live`를 기다린다. 옵션은 행사 콘솔로 전달된다. `KEYS GO HERE`가 있는 칸이 키를 받는다. 마우스 클릭이나 Ctrl-b와 방향키로 다른 칸을 고른다. 마우스는 그 밖의 일을 하지 않는다. 지난 줄을 보려면 Ctrl-b `[`를 누른다. 그동안 제목에 키가 동작하지 않는다고 나오고, `q`로 끝낸다.
+터미널 4개를 한 번에(224): tmux 창 하나에 칸 4개가 열리고, 칸마다 명령이 입력만 되어 있다(실행되지 않음). 다른 tmux 안이 아니라 일반 터미널에서 실행한다(tmux 안에서는 거부한다). 다음 순서로 Enter를 누르고 매번 기다린다: 1 SONIC deploy, `Init Done`을 기다린다. 2 blueprint, `Dance page serving`을 기다린다. 3 engage, `confirmed: the deploy reports planner control`을 기다린다. 4 행사 콘솔, `READY: keys are live`를 기다린다. 옵션은 행사 콘솔로 전달된다. `KEYS GO HERE`가 있는 칸이 키를 받는다. 마우스 클릭이나 Ctrl-b와 방향키로 다른 칸을 고른다. 마우스는 그 밖의 일을 하지 않는다. 지난 줄을 보려면 Ctrl-b `[`를 누른다. 그동안 제목에 키가 동작하지 않는다고 나오고, `q`로 끝낸다.
 
 ```
 ~/jihun/dimos-show/docker/g1-demo/pc2-dance.sh tmux --walk-max-s 2

@@ -277,7 +277,7 @@ The event in one console (224): the dances and the greeter acts, with the settin
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
 ```
 
-All four terminals at once (224): one tmux window with four panes, each with its command typed but not run. Press Enter in this order, and wait each time: 1 SONIC deploy, wait for `Init Done`; 2 blueprint, wait for `Dance page serving`; 3 engage, wait for `confirmed: the deploy reports planner control`; 4 event console, wait for `READY: keys are live`. Options go to the event console. The pane with `KEYS GO HERE` gets the keys; a mouse click or Ctrl-b and an arrow key chooses another one. The mouse does nothing else. To read older lines press Ctrl-b `[`; the title then says that keys do not work, and `q` ends it.
+All four terminals at once (224): one tmux window with four panes, each with its command typed but not run. Start it in a plain terminal, not inside another tmux (it refuses that). Press Enter in this order, and wait each time: 1 SONIC deploy, wait for `Init Done`; 2 blueprint, wait for `Dance page serving`; 3 engage, wait for `confirmed: the deploy reports planner control`; 4 event console, wait for `READY: keys are live`. Options go to the event console. The pane with `KEYS GO HERE` gets the keys; a mouse click or Ctrl-b and an arrow key chooses another one. The mouse does nothing else. To read older lines press Ctrl-b `[`; the title then says that keys do not work, and `q` ends it.
 
 ```
 ~/jihun/dimos-show/docker/g1-demo/pc2-dance.sh tmux --walk-max-s 2
