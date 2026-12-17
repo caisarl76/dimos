@@ -63,6 +63,7 @@ from dimos.hosted.heartbeat import RootHeartbeatGate, subscribe_root_heartbeat
 from dimos.hosted.machine import code_revision
 from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
+from dimos.robot.unitree.g1.sonic_event_endpoint import serve_event
 from dimos.robot.unitree.g1.sonic_feedback import TOPIC, _planner_active
 from dimos.robot.unitree.g1.sonic_motion_core import (
     _HANDBACK_COMMAND_TICKS,
@@ -183,6 +184,12 @@ class SonicMotionExecutorConfig(ModuleConfig):
     heartbeat_drop_flag: Path | None = None
     # The local control endpoint's port on 127.0.0.1 (design 6.8); None: no endpoint.
     local_control_port: int | None = None
+    # The 12/23 event's sync endpoint (event sync design 4.8): one Wi-Fi address, one client
+    # (the event workstation), the sync calls only. None: no endpoint.
+    event_bind: str | None = None
+    event_port: int = 7793
+    event_allowed_ip: str | None = None
+    show_state_file: Path | None = None  # the show loop's state, reported in the event status
     # Sync runs (design 6.5-6.7): the fleet's keepalive lease, and the music start trim.
     fleet_contact_expiry_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     music_trim_s: float = 0.0
@@ -472,6 +479,7 @@ class SonicMotionExecutor(Module):
         self._heartbeat = RootHeartbeatGate(c.root_heartbeat_expiry_seconds, c.heartbeat_drop_flag)
         self._unsubscribe_heartbeat: Any = None
         self._close_local_control: Any = None
+        self._close_event: Any = None
         # Sync runs: the slot (pure state), the run prepared for it, its prepare reply, and the
         # hold time the transmit loop aligns one tick to (all under _lock but the reply).
         self._slot = SyncSlot(c.fleet_contact_expiry_s)
@@ -504,6 +512,13 @@ class SonicMotionExecutor(Module):
                 self._close_local_control = serve_local_control(
                     self, self.config.local_control_port
                 )
+            c = self.config
+            if c.event_bind is not None:
+                if c.event_allowed_ip is None:
+                    raise ValueError("the event endpoint needs event_allowed_ip (the workstation)")
+                self._close_event = serve_event(
+                    self, c.event_bind, c.event_port, c.event_allowed_ip, c.show_state_file
+                )
         except Exception:
             self._release_start()
             raise
@@ -534,9 +549,11 @@ class SonicMotionExecutor(Module):
     def _release_start(self) -> None:
         """A start that failed before the link's threads: close the endpoint, drop the
         heartbeat subscription. (Nothing was sent: the threads never ran.)"""
-        close_local, self._close_local_control = self._close_local_control, None
-        if close_local is not None:
-            close_local()
+        closers = (self._close_event, self._close_local_control)
+        self._close_event = self._close_local_control = None
+        for close in closers:
+            if close is not None:
+                close()
         unsubscribe, self._unsubscribe_heartbeat = self._unsubscribe_heartbeat, None
         if unsubscribe is not None:
             unsubscribe()
@@ -586,9 +603,11 @@ class SonicMotionExecutor(Module):
         self._rx_halt.set()
         self._tx_halt.set()
         self._close(entry, released, run)
-        close_local, self._close_local_control = self._close_local_control, None
-        if close_local is not None:
-            close_local()
+        closers = (self._close_event, self._close_local_control)
+        self._close_event = self._close_local_control = None
+        for close in closers:
+            if close is not None:
+                close()
         unsubscribe, self._unsubscribe_heartbeat = self._unsubscribe_heartbeat, None
         if unsubscribe is not None:
             unsubscribe()
@@ -1005,7 +1024,7 @@ class SonicMotionExecutor(Module):
                     raise ValueError(made.replace("Nothing started", "Nothing prepared"))
                 with self._lock:
                     verdict = self._slot.prepare(
-                        run_id, time.time(), time.monotonic(), start_wall_s, c.hold_s, busy=False
+                        run_id, self._wall(), time.monotonic(), start_wall_s, c.hold_s, busy=False
                     )
                     if verdict.ok:
                         made.play_id, made.sync, made.private_dir = run_id, True, private
@@ -1779,6 +1798,7 @@ class SonicMotionExecutor(Module):
                 "text": text,
                 "end_reason": _end_reason(run),
                 "confirmed": run.confirmed,
+                "start_error_s": run.start_error_s,  # the event's skew report (design 4.4)
             }
         except Exception:
             logger.exception("Motion end reason failed", motion=run.name)
@@ -1913,8 +1933,12 @@ class SonicMotionExecutor(Module):
     @rpc
     def clock_probe(self) -> dict[str, float]:
         """This PC2's wall and monotonic clocks, read first (the fleet's clock check, 6.6)."""
-        wall, mono = time.time(), time.monotonic()
-        return {"wall_s": wall + float(self._switch("clock_offset_s") or 0.0), "mono_s": mono}
+        return {"wall_s": self._wall(), "mono_s": time.monotonic()}
+
+    def _wall(self) -> float:
+        """This PC2's wall clock; in a sim, shifted by the clock_offset_s test switch everywhere
+        the sync code reads it (the probe and the prepare), as a robot whose clock is off."""
+        return time.time() + float(self._switch("clock_offset_s") or 0.0)
 
     def _track_lag(self, run: _Run, now: float) -> None:
         """Hold _lock (transmit thread, after a pose window went out). While the session plays,
