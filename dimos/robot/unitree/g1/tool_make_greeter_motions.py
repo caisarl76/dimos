@@ -43,7 +43,7 @@ from dimos.robot.unitree.g1.sonic_arm_skill import _clip_rows
 DATA = Path(__file__).parent / "test_data" / "motion_player"
 CLIPS = {
     "greet_invite": "invite_natural",
-    "greet_take": "take_right_natural",
+    "greet_take": "take_left_natural",  # the robot shows its left side (user, 2026-12-17)
     "greet_entrance": "entrance_right_natural",
     "greet_wave": "wave_natural",
     "ovation": "ovation_natural",

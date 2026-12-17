@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import argparse
 from collections.abc import Callable
 import sys
 import threading
@@ -20,7 +21,15 @@ from typing import Any
 
 import pytest
 
-from dimos.robot.unitree.g1.sonic_show import CLEAN, STARTED, Show, ShowConsole, parse_act, speaker
+from dimos.robot.unitree.g1.sonic_show import (
+    CLEAN,
+    STARTED,
+    Show,
+    ShowConsole,
+    _walk_max,
+    parse_act,
+    speaker,
+)
 
 ACTS = [("bad_hit", "12_bad"), ("catch_long", "13_catch")]
 
@@ -327,55 +336,193 @@ def test_a_wait_key_is_handled_after_a_start_in_flight_has_its_answer() -> None:
     assert order == ["answer", "key"]  # so the key's stop_motion finds the motion
 
 
-def test_walk_keys_call_walk_only_while_the_loop_waits_and_a_held_key_is_rate_limited() -> None:
+def _walk_console(
+    reply: str = "Walking {} at 0.3 m/s for up to 0.8 s; repeat to keep moving.", **kwargs: Any
+) -> tuple[ShowConsole, Show, list[dict[str, Any]], list[str]]:
+    """A console on a fake MCP session: (console, show, the walk calls posted, the lines said)."""
     posted: list[dict[str, Any]] = []
     said: list[str] = []
 
     class _Reply:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
         def raise_for_status(self) -> None:
             pass
 
         def json(self) -> dict[str, object]:
-            return {"result": {"content": [{"type": "text", "text": "Walking"}]}}
+            return {"result": {"content": [{"type": "text", "text": self.text}]}}
 
     class _Session:
         def post(self, url: str, json: dict[str, dict[str, Any]], timeout: float) -> _Reply:
             posted.append(json["params"])
-            return _Reply()
-
-    def sent() -> list[str]:
-        return [call["arguments"]["direction"] for call in posted]
+            direction = json["params"]["arguments"].get("direction")
+            stop = direction == "stop"
+            return _Reply("Walk stopped; the robot stands." if stop else reply.format(direction))
 
     show = Show(ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), lambda line: None)
-    console = ShowConsole("http://unused/mcp", show, session=_Session(), out=said.append)
+    console = ShowConsole("http://unused/mcp", show, session=_Session(), out=said.append, **kwargs)
+    return console, show, posted, said
+
+
+def _directions(posted: list[dict[str, Any]]) -> list[str]:
+    return [call["arguments"]["direction"] for call in posted if call["name"] == "walk"]
+
+
+def test_a_walk_key_is_a_switch_the_console_repeats_the_call_until_the_key_is_pressed_again() -> (
+    None
+):
+    console, show, posted, said = _walk_console()
     show.go.set()
     assert console.press("8") is None and not posted  # the loop runs: no walking
     assert "press w first" in said[-1]
     show.go.clear()
+    time.sleep(1.1)  # a new press, not the same key still held
     before = time.monotonic()
-    for key in "888":  # a held key
-        if (thread := console.press(key)) is not None:
-            thread.join(5)
-    assert sent() == ["forward"] and posted[0]["name"] == "walk"
-    stamp = posted[0]["arguments"]["sent_at"]
-    assert before <= stamp <= time.monotonic()  # the key press, on this host's monotonic clock
-    for key, direction in (("4", "left"), ("6", "right"), ("2", "backward"), (" ", "stop")):
-        thread = console.press(key)
-        assert thread is not None
-        thread.join(5)
-        assert sent()[-1] == direction
+    assert console.press("8") is not None
+    _until(lambda: len(posted) >= 3)  # one press: the console keeps the walk going
+    assert set(_directions(posted)) == {"forward"} and posted[0]["name"] == "walk"
     stamps = [call["arguments"]["sent_at"] for call in posted]
-    assert stamps == sorted(stamps)
-    assert len([line for line in said if "walk" in line and "Walking" in line]) == 1  # printed once
-    show.go.clear()
-    console.press("s")  # the last walk call was a stop: nothing more is sent
-    assert show.go.is_set() and len(posted) == 5
-    show.go.clear()
+    assert before <= stamps[0] and stamps == sorted(stamps)  # this host's monotonic clock
+    pressed = {call["arguments"]["since"] for call in posted}
+    assert len(pressed) == 1 and before <= pressed.pop() <= stamps[0]  # one press, named in each
+    assert stamps[1] - stamps[0] >= 0.15  # about WALK_REPEAT_S apart, not a busy loop
+    time.sleep(1.1)  # longer than a held key's repeat gap: a second press
     thread = console.press("8")
     assert thread is not None
     thread.join(5)
-    console.press("s")  # going on after a walk first makes the robot stand
-    _until(lambda: sent()[-1] == "stop")
+    assert _directions(posted)[-1] == "stop" and not console.walking
+    count = len(posted)
+    time.sleep(0.5)
+    assert len(posted) == count  # nothing more is sent after the stop
+    assert len([line for line in said if "Walking" in line]) == 1  # the repeats print once
+
+
+def test_a_held_walk_key_or_fast_presses_end_with_the_robot_standing() -> None:
+    console, show, posted, _ = _walk_console()
+    for _ in range(12):  # a held key repeats about every 0.03 s
+        console.press("8")
+        time.sleep(0.03)
+    assert not console.walking  # the first repeat stopped it and no later one started it
+    _until(lambda: _directions(posted)[-1] == "stop")
+    assert _directions(posted).count("stop") == 1  # one stop call, not one per repeat
+    time.sleep(1.1)
+    console.press("8")  # a new press after the quiet time walks again
+    _until(lambda: _directions(posted)[-1] == "forward")
+    console.press("4")  # another key too soon after it: the doubt stops the walk
+    _until(lambda: _directions(posted)[-1] == "stop")
+    assert not console.walking and "left" not in _directions(posted)
+    for _ in range(5):  # a held stop key
+        console.press("5")
+    time.sleep(0.2)
+    assert _directions(posted).count("stop") == 2 and not console.walking
+
+
+def test_another_walk_key_changes_the_direction_and_5_stops() -> None:
+    console, show, posted, _ = _walk_console()
+    console.press("8")
+    _until(lambda: "forward" in _directions(posted))
+    time.sleep(1.1)
+    console.press("4")
+    _until(lambda: "left" in _directions(posted))
+    count = len(posted)
+    _until(lambda: len(posted) >= count + 2)
+    assert set(_directions(posted[count:])) == {"left"}  # the forward repeats ended
+    assert "stop" not in _directions(posted)  # a change of direction, with no stand between
+    console.press("5").join(5)  # type: ignore[union-attr]
+    assert _directions(posted)[-1] == "stop" and not console.walking
+
+
+def test_a_walk_stops_by_itself_after_the_time_limit_and_when_a_call_is_refused() -> None:
+    console, show, posted, said = _walk_console(walk_max_s=0.5)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert not thread.is_alive() and not console.walking
+    assert _directions(posted)[-1] == "stop" and "0.5 s limit" in said[-1]
+    assert 2 <= _directions(posted).count("forward") <= 4
+
+    console, show, posted, said = _walk_console(
+        reply="Walking is disabled (the blueprint runs without walk-enabled); nothing sent."
+    )
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and not console.walking
+    assert "not accepted" in said[-1]
+
+    # A burst shorter than the repeat gap: the robot would start and stop, so the walk ends with
+    # the reason. One burst alone (the first hardware step, --walk-max-s 0.1) is still allowed.
+    short = "Walking {} at 0.3 m/s for up to 0.1 s; repeat to keep moving."
+    console, show, posted, said = _walk_console(reply=short)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and "walk-burst-s=0.1" in said[-1]
+    console, show, posted, said = _walk_console(reply=short, walk_max_s=0.1)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and "0.1 s limit" in said[-1]
+
+    # A key pressed just after a walk ended by itself was meant to stop it: it starts nothing.
+    console, show, posted, said = _walk_console(walk_max_s=0.3)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    count = len(posted)
+    assert console.press("8") is None and not console.walking and len(posted) == count
+
+    class _Down:
+        def post(self, url: str, json: dict[str, Any], timeout: float) -> None:
+            posted.append(json["params"])
+            raise ConnectionError("down")
+
+    console, show, posted, said = _walk_console()
+    console.session = _Down()  # the MCP server is gone
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    assert _directions(posted) == ["forward", "stop"] and not console.walking
+
+
+@pytest.mark.parametrize("key", ["w", "p", "x"])
+def test_any_other_key_makes_a_walking_robot_stand(key: str) -> None:
+    console, show, posted, _ = _walk_console()
+    console.press("8")
+    _until(lambda: "forward" in _directions(posted))
+    console.press(key)
+    _until(lambda: "stop" in _directions(posted))
+    assert not console.walking
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "0", "-1", "31"])
+def test_the_walk_time_limit_must_be_a_real_bound(text: str) -> None:
+    with pytest.raises(argparse.ArgumentTypeError):
+        _walk_max(text)
+    assert _walk_max("5") == 5.0
+
+
+def test_s_and_e_make_the_robot_stand_first_and_a_closing_console_ends_the_walk() -> None:
+    for key in "se":
+        console, show, posted, _ = _walk_console()
+        console.press("8")
+        _until(lambda p=posted: "forward" in _directions(p))  # type: ignore[misc]
+        console.press(key)
+        _until(lambda p=posted: _directions(p)[-1] == "stop")  # type: ignore[misc]
+        assert not console.walking
+        count = len(posted)
+        console.press(key)  # no walk is on: nothing more is sent
+        assert len(posted) == count
+        show.quit.set()
+
+    console, show, posted, said = _walk_console()
+    thread = console.press("8")
+    assert thread is not None
+    _until(lambda: "forward" in _directions(posted))
+    show.quit.set()  # the console closes
+    thread.join(5)
+    assert _directions(posted)[-1] == "stop" and "console closes" in said[-1]
 
 
 def test_a_wait_key_while_the_start_is_tried_again_starts_nothing() -> None:

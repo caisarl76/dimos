@@ -45,7 +45,11 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     MotionSession,
     load_motion,
 )
-from dimos.robot.unitree.g1.sonic_motion_player import R_OPEN, SonicMotionPlayer
+from dimos.robot.unitree.g1.sonic_motion_player import (
+    R_OPEN,
+    SonicMotionPlayer,
+    SonicMotionPlayerConfig,
+)
 from dimos.robot.unitree.g1.sonic_reference import (
     encode_command,
     encode_planner_idle,
@@ -97,6 +101,7 @@ class FakeDeploy:
         self.burst = 0  # the next `burst` messages report [1], then `active` again
         self.ones_left: int | None = None  # go silent after this many more [1] messages
         self.yaws: tuple[float, float] | None = None  # measured and reference heading, rad
+        self.joints: list[float] | None = None  # measured joints (body_q), motor order
         self._ctx = zmq.Context()
         self._sub = self._ctx.socket(zmq.SUB)
         self._sub.setsockopt(zmq.LINGER, 0)
@@ -130,6 +135,8 @@ class FakeDeploy:
                 ("base_quat_measured", "reference_heading_quat"), self.yaws, strict=True
             ):
                 payload[name] = [math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]
+        if self.joints is not None:
+            payload["body_q"] = self.joints
         body = b"\xc1" if self.mode == "garbage" else msgpack.packb(payload)
         if self.body is not None:
             body = self.body
@@ -3101,14 +3108,16 @@ def test_walk_enabled_without_heading_feedback_sends_the_kits_idle_and_refuses_t
 
 def test_walk_forward_is_a_slow_walk_for_one_burst_then_idle_that_holds_the_heading(walker):
     began = time.monotonic()
-    assert _go(walker, "forward").startswith("Walking forward for up to 0.3 s")
+    assert _go(walker, "forward").startswith("Walking forward at 0.3 m/s for up to 0.3 s")
+    assert _go(walker, "left").startswith("Walking left at 0.2 rad/s for up to 0.3 s")
+    _go(walker, "forward")
     time.sleep(0.8)
     sent = [(t - began, _planner(m)) for t, m in _planners(walker.deploy, began)]
     walking = [(t, p) for t, p in sent if p[0] == 1]
     assert walking, "no slow-walk message arrived"
     assert all(t < 0.3 + GAP_BOUND_S for t, _ in walking)  # never past the burst
     for _, (_, movement, facing, speed) in walking:
-        assert speed == pytest.approx(0.10)
+        assert speed == pytest.approx(0.30)  # walk_speed's default, not the tracker's 0.20
         assert movement == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
         assert facing == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
     mode, movement, facing, speed = sent[-1][1]  # then it stands, facing where it faces
@@ -3309,7 +3318,7 @@ def test_walk_is_refused_before_engage_and_for_an_unknown_direction(kit, tool_tr
     ("mode", "movement", "facing", "speed"),
     [
         (2, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # a faster gait
-        (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.3),  # too fast
+        (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.31),  # too fast
         (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.05),  # too slow for the planner's walk
         (1, (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # movement is not a unit vector
         (1, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), 0.1),  # movement is not horizontal
@@ -3326,3 +3335,132 @@ def test_the_planner_encoder_admits_only_idle_and_the_commissioned_slow_walk(
     hands = [0.0] * 7
     with pytest.raises(ValueError):
         encode_planner_motion(mode, movement, facing, speed, hands, hands)
+
+
+def test_the_walk_speed_is_the_configured_one_and_its_bounds_are_checked(kit, tool_transport):
+    for module in _walker(kit, (0.0, 0.0), walk_speed=0.15):
+        began = time.monotonic()
+        assert _go(module, "backward").startswith("Walking backward")
+        time.sleep(0.5)
+        walking = [p for _, m in _planners(module.deploy, began) if (p := _planner(m))[0] == 1]
+        assert walking and all(speed == pytest.approx(0.15) for _, _, _, speed in walking)
+        assert all(
+            movement == pytest.approx((-1.0, 0.0, 0.0), abs=1e-5) for _, movement, _, _ in walking
+        )
+    for speed in (0.05, 0.31):
+        with pytest.raises(ValueError):
+            SonicMotionPlayerConfig(walk_speed=speed)
+    hands = [0.0] * 7
+    encode_planner_motion(1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.3, hands, hands)
+
+
+# ---------------------------------------------------------------- the way into the start pose
+
+
+def _hold_poses(deploy: FakeDeploy) -> list[np.ndarray]:
+    """Row 0 (motor order) of the pose windows sent before the motion's first moving window."""
+    rows = []
+    for _, p in deploy.snapshot():
+        if _kind(p) == "pose":
+            rows.append(_joint_pos(p)[0][np.argsort(ISAAC_FROM_MOTOR)])
+    return rows
+
+
+def test_the_hold_blends_from_the_deploys_measured_joints_to_the_start_pose(
+    kit, tool_transport, mocker
+):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    measured = start + np.linspace(-0.3, 0.3, 29)
+    deploy = FakeDeploy()
+    deploy.joints = measured.tolist()
+    try:
+        with _player(kit, deploy, hold_s=2.0) as module:
+            wait_until(lambda: module._body[1] is not None)
+            assert module.play_motion("wave", music=False).startswith("play_motion started")
+            assert module._run.session.enter == pytest.approx((1.3, 0.3))
+            _wait_phase(module, "play")
+            rows = np.array(_hold_poses(deploy)[:100])
+            module.stop_motion()
+            wait_until(lambda: module._run is None)
+        assert np.allclose(rows[0], measured, atol=1e-6)  # no step at the first pose window
+        assert np.allclose(rows[20], measured, atol=1e-6)
+        assert np.allclose(rows[90], start, atol=1e-6)  # at the start pose before the motion
+        assert np.abs(np.diff(rows, axis=0)).max() * 50 <= 1.5 * 0.3 / 1.3 + 1e-4
+    finally:
+        deploy.close()
+
+
+@pytest.mark.parametrize(
+    ("joints", "kw"),
+    [
+        (None, {}),  # the deploy sends no body_q
+        ([0.0] * 28, {}),  # not 29 values
+        ([math.nan] * 29, {}),
+        ("measured", {"enter_blend": False}),  # switched off
+    ],
+)
+def test_without_measured_joints_or_with_the_blend_off_the_hold_is_the_start_pose(
+    kit, tool_transport, joints, kw
+):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    deploy = FakeDeploy()
+    deploy.joints = (start + 0.3).tolist() if joints == "measured" else joints
+    try:
+        with _player(kit, deploy, hold_s=2.0, **kw) as module:
+            wait_until(lambda: module._fresh())
+            time.sleep(0.1)
+            assert module.play_motion("wave", music=False).startswith("play_motion started")
+            assert module._run.session.enter is None
+            _wait_phase(module, "play")
+            rows = np.array(_hold_poses(deploy)[:100])
+            module.stop_motion()
+            wait_until(lambda: module._run is None)
+        assert np.allclose(rows, start, atol=1e-6)  # as before the blend existed
+    finally:
+        deploy.close()
+
+
+def test_a_start_far_from_the_measured_pose_is_refused_and_nothing_is_sent(kit, tool_transport):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    deploy = FakeDeploy()
+    deploy.joints = (start + 1.2).tolist()
+    try:
+        with _player(kit, deploy, hold_s=2.0) as module:
+            wait_until(lambda: module._body[1] is not None)
+            reply = module.play_motion("wave", music=False)
+            assert reply.startswith("Cannot play wave: a measured joint is 1.20 rad")
+            assert reply.endswith("Nothing started.") and module._run is None
+            time.sleep(0.2)
+            assert not [p for _, p in deploy.snapshot() if _kind(p) == "pose"]
+    finally:
+        deploy.close()
+
+
+def test_a_repeated_walk_is_refused_once_the_player_ended_it_until_a_new_press(long_walker):
+    """The show console repeats the walk call of one key press (`since`). An engage, a stop or a
+    safety check ends the walk: the repeats that follow must not start it again."""
+    deploy = long_walker.deploy
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed).startswith("Walking forward")
+    wait_until(lambda: bool(_walking(deploy, pressed)))
+    assert long_walker.walk("forward", time.monotonic(), pressed).startswith("Walking forward")
+    assert long_walker.engage() == "Already engaged."  # ends the walk
+    ended = time.monotonic()
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed)
+    time.sleep(0.3)
+    assert all(t < GAP_BOUND_S for t in _walking(deploy, ended))
+    again = time.monotonic()  # a new press
+    assert long_walker.walk("forward", again, again).startswith("Walking forward")
+    # The deploy out of planner control for a moment: the receive thread ends the walk.
+    with deploy.lock:
+        deploy.active = 0
+    wait_until(lambda: long_walker._walk is None)
+    with deploy.lock:
+        deploy.active = 1
+    wait_until(long_walker._planner_reported)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), again)
+    # A switch pressed too long ago, or one that claims a press after the call.
+    now = time.monotonic()
+    assert "press the walk key again" in long_walker.walk("forward", now, now - 31.0)
+    assert "press the walk key again" in long_walker.walk("forward", now, now + 1.0)
+    long_walker.walk("stop")

@@ -166,6 +166,7 @@ _WALK_ACCEPT_S = 0.2  # walk waits at most this long for a play or operator call
 # A walk call older than this when it arrives is refused. So is one stamped ahead of this
 # process's clock: on one host time.monotonic() is one clock, so that is no key console.
 _WALK_FRESH_S = 0.3
+_WALK_SWITCH_S = 30.0  # a repeated walk (walk's `since`) is refused this long after its switch
 # A walking message's facing is at most this far (rad) from the measured heading, checked apart
 # from the tracker (its own lead is 0.2 rad). A held standing heading further off than this is
 # taken again from the measured heading instead of turning the robot to it.
@@ -198,11 +199,18 @@ class SonicMotionPlayerConfig(ModuleConfig):
     # The return after freeze_motion: longer than return_s, as a freeze can stop in any pose
     # (one foot included). A tuning knob for the hardware test.
     freeze_return_s: float = 4.0
+    # The hold before a motion blends from the robot's measured joints to the motion's start
+    # pose (sonic_motion_core, ENTER_*): SONIC's planner stands the robot in another pose than
+    # the kit's start pose, and commanding that pose at once makes the robot jump. Off: the
+    # start pose is commanded from the first tick, as the kit's player does.
+    enter_blend: bool = True
     # Operator walking between motions (the walk skill). Off: the module never sends a walking
-    # message and its planner idle bytes are the kit's. The speed and yaw-rate bounds are the
-    # envelope sonic_navigation commissioned (SLOW_WALK 0.10-0.20 m/s, 0.20 rad/s).
+    # message and its planner idle bytes are the kit's. The yaw-rate bound is the
+    # envelope sonic_navigation commissioned (0.20 rad/s). The speed goes to 0.30 m/s (the user's
+    # choice for the show, 2026-12-17; SONIC's SLOW_WALK itself spans 0.1-0.8 m/s): above the
+    # 0.20 m/s sonic_navigation commissioned, and first run on robot 224.
     walk_enabled: bool = False
-    walk_speed: float = Field(default=0.10, ge=0.10, le=0.20)  # m/s, forward and backward
+    walk_speed: float = Field(default=0.30, ge=0.10, le=0.30)  # m/s, forward and backward
     walk_yaw_rate: float = Field(default=0.20, ge=0.05, le=0.20)  # rad/s, turn in place
     # One walk call moves the robot this long at most; the keys repeat the call to keep moving.
     walk_burst_s: float = Field(default=0.8, ge=0.1, le=1.0)
@@ -228,6 +236,18 @@ def _ones(count: int, active: bool) -> int:
 
 def _planner_seen(count: int) -> bool:
     return count >= PLANNER_SEEN_N
+
+
+def _measured_joints(payload: dict[str, Any]) -> NDArray[np.float64] | None:
+    """One state message's measured joint positions (body_q: 29 values, motor order), or None
+    when they are missing or bad."""
+    q = payload.get("body_q")
+    if not isinstance(q, list) or len(q) != 29:
+        return None
+    if not all(type(v) in (int, float) for v in q):
+        return None
+    joints = np.asarray(q, np.float64)
+    return joints if np.isfinite(joints).all() else None
 
 
 def _heading_feedback(payload: dict[str, Any], active: bool, now: float) -> SonicFeedback | None:
@@ -436,6 +456,10 @@ class SonicMotionPlayer(Module):
         self._walk_lock = threading.Lock()
         self._walk: tuple[float, float, float] | None = None
         self._walk_cancel = -math.inf
+        # When a walk was last ended by anything but its burst running out or a newer request (a
+        # stop, an engage, the deploy out of planner control, a per-tick check). A walk call of a
+        # switch pressed before that (`since`) is refused: the operator presses the key again.
+        self._walk_over = -math.inf
         self._walk_t = -math.inf
         self._tracker: PlannerIntentTracker | None = None
         self._walked = False
@@ -444,6 +468,9 @@ class SonicMotionPlayer(Module):
         self._yaws_last: tuple[float, float] | None = None  # the last usable heading, this frame
         self._walk_new = False
         self._heading: tuple[float, SonicFeedback | None] = (-math.inf, None)
+        # The receive thread's last measured joints (motor order), one assignment: the pose a
+        # motion's hold starts its blend from.
+        self._body: tuple[float, NDArray[np.float64] | None] = (-math.inf, None)
         self._planner_command = encode_command(start=True, stop=False, planner=True)
         self._ctx: zmq.Context[Any] | None = None
         self._pub: zmq.Socket[bytes] | None = None
@@ -804,14 +831,28 @@ class SonicMotionPlayer(Module):
                 player = MotionPlayer(
                     motion, speed=c.speed, ramp_s=c.ramp_s, return_s=c.return_s, look=c.look
                 )
+                body_t, body = self._body
+                fresh = body is not None and time.monotonic() - body_t < FRESH_S
                 session = MotionSession(
                     player,
                     hold_s=c.hold_s,
                     settle_s=c.settle_s,
                     freeze_return_s=c.freeze_return_s,
+                    enter_joints=body if fresh and c.enter_blend else None,
                 )
             except ValueError as exc:
                 return f"Cannot play {name}: {exc}. Nothing started."
+            if session.enter is not None:
+                logger.info(
+                    "Start pose: blend from the measured joints",
+                    motion=name,
+                    blend_s=session.enter[0],
+                    largest_step_rad=round(session.enter[1], 3),
+                )
+            elif c.enter_blend:
+                logger.warning(
+                    "Start pose: commanded at once, no blend", motion=name, why=session.no_enter
+                )
             wait = motion.max_stop_wait_s(c.speed, c.ramp_s)
             ending = safe_ending_s(wait, c)
             if ending >= STOP_TIMEOUT_S:
@@ -942,7 +983,7 @@ class SonicMotionPlayer(Module):
     # ------------------------------------------------------------------ operator walking
 
     @skill(uses=[CAP_MOVEMENT])
-    def walk(self, direction: str, sent_at: float = 0.0) -> str:
+    def walk(self, direction: str, sent_at: float = 0.0, since: float = 0.0) -> str:
         """Operator teleop between motions: walk slowly or turn in place for a short burst, then stand.
 
         Works only when the module was started with walk_enabled, SONIC control is engaged and no
@@ -953,6 +994,9 @@ class SonicMotionPlayer(Module):
             direction: "forward", "backward", "left" (turn left), "right" (turn right) or "stop".
             sent_at: the caller's time.monotonic() at the key press, on this host. Required to
                 move: a call that arrives late, or after a later stop or walk, is refused.
+            since: for a caller that repeats the call to keep a walk on: its time.monotonic()
+                when the operator switched this walk on. The call is refused when the walk was
+                ended after that by a stop, an engage or a safety check, and after 30 s.
         """
         now = time.monotonic()
         if direction == "stop":
@@ -1008,6 +1052,11 @@ class SonicMotionPlayer(Module):
             with self._walk_lock:
                 if sent_at <= self._walk_cancel:
                     return "A later stop or walk came first; nothing sent."
+                if since and not (self._walk_over < since <= sent_at <= since + _WALK_SWITCH_S):
+                    return (
+                        "This walk was ended (a stop, an engage, a safety check or the "
+                        f"{_WALK_SWITCH_S:g} s limit); press the walk key again. Nothing sent."
+                    )
                 self._walk_cancel = sent_at
                 self._walk_t = time.monotonic()
                 self._walk = (
@@ -1017,13 +1066,18 @@ class SonicMotionPlayer(Module):
                 )
         finally:
             self._lifecycle.release()
-        return f"Walking {direction} for up to {c.walk_burst_s:g} s; repeat to keep moving."
+        rate = f"{c.walk_speed:g} m/s" if signs[0] else f"{c.walk_yaw_rate:g} rad/s"
+        return (
+            f"Walking {direction} at {rate} for up to {c.walk_burst_s:g} s; repeat to keep moving."
+        )
 
     def _walk_end(self, stamp: float | None = None) -> None:
         """End the walk request in force; walk calls stamped up to `stamp` (default: now) are
         over. Any thread; takes only the leaf lock."""
         with self._walk_lock:
-            self._walk_cancel = max(self._walk_cancel, time.monotonic() if stamp is None else stamp)
+            now = time.monotonic()
+            self._walk_cancel = max(self._walk_cancel, now if stamp is None else stamp)
+            self._walk_over = now
             self._walk = None
 
     def _walk_wait(self) -> float:
@@ -1127,8 +1181,16 @@ class SonicMotionPlayer(Module):
             if self._tracker is None:
                 self._tracker = PlannerIntentTracker(NavigationLimits())
             try:
+                # The tracker (sonic_navigation's, limit 0.20 m/s) gives the mode, the direction
+                # and the facing; these do not depend on how fast. The speed sent is the
+                # request's own (walk_speed, bounded by the config and by the encoder).
+                top = self._tracker.limits.max_walk_speed
                 intent = self._tracker.update(
-                    Twist(Vector3(vx, 0.0, 0.0), Vector3(0.0, 0.0, wz)), feedback
+                    Twist(
+                        Vector3(math.copysign(min(abs(vx), top), vx), 0.0, 0.0),
+                        Vector3(0.0, 0.0, wz),
+                    ),
+                    feedback,
                 )
             except ValueError as exc:
                 why = f"refused: {exc}"
@@ -1141,13 +1203,15 @@ class SonicMotionPlayer(Module):
             with self._walk_lock:
                 if self._walk is request:  # Not a newer request.
                     self._walk = None
+                if why:  # Not the burst running out: a repeating caller must not start it again.
+                    self._walk_over = now
             if why:
                 logger.warning("Walk ended", why=why)
             return self._standing()
         self._walk_t = now
         self._walked = True
         self._hold = None  # Taken when the robot next stands.
-        speed = intent.speed if intent.mode == 1 else -1.0  # Idle: unset, as the kit's.
+        speed = abs(vx) if intent.mode == 1 else -1.0  # Idle: unset, as the kit's.
         return encode_planner_motion(
             intent.mode, intent.movement, intent.facing, speed, L_OPEN.tolist(), R_OPEN.tolist()
         )
@@ -1222,6 +1286,7 @@ class SonicMotionPlayer(Module):
             except Exception:
                 continue  # Undecodable, no flag or a bad one: the deploy is alive, nothing more.
             self._flag = (now, int(active), _ones(self._flag[2], active))
+            self._body = (now, _measured_joints(payload))
             if self.config.walk_enabled:
                 # The deploy out of planner control: its planner starts a new frame. Latched
                 # here, as the transmit thread sees only the last message.

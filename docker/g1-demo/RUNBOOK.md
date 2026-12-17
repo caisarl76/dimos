@@ -232,6 +232,10 @@ On 224 the show has its own folders, beside the dance's: the checkout `~/jihun/d
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100
 ```
 
+Keep `bad_hit` first: only its line (`12_dance_bad`) starts with "안녕하세요"; the lines of the second and third dance do not (user, 2026-12-17).
+
+Start of a motion: SONIC's planner stands the robot in another pose than the kit's start pose. The player reads the robot's joints from the deploy's `g1_debug` (`body_q`) and, during the 2 s hold before the motion, moves the commanded pose from the measured one to the start pose (smooth, 1.3 s, ended 0.3 s before the motion). The log line `Start pose: blend from the measured joints` gives the largest joint step. With no `body_q` or `--sonicmotionplayer.enter-blend=false`, the start pose is commanded at once as before (log: `Start pose: commanded at once, no blend`). When a measured joint is more than 1.0 rad from the start pose, the play is refused (`Cannot play ...: a measured joint is ... rad from the start pose`): the robot does not stand as the planner holds it, or the feedback is not as expected. Check first with `cd ~/jihun/dimos-show && .venv/bin/python ~/jihun/show-kit/check_start_pose.py` (read only: it prints the measured joints beside the start pose).
+
 One act takes about 57 s with `bad_hit` or `catch_long` and about 62 s with `kiss_shake` (37.2 s, the longest dance): hence `--act-s 65`. In 300 s the show plays five acts.
 
 `wave_hello_mirror` (both hands wave to the audience) and `closing_talk` are arm motions in the kit, built with the greeter motions (below). `ovation` (both hands rise beside the head) is a spare for `--after`.
@@ -243,7 +247,7 @@ One act takes about 57 s with `bad_hit` or `catch_long` and about 62 s with `kis
 | `e` | end of the show: the running dance plays to its end, then the `--closing` motion plays while its line is heard. Then the console prints `THE SHOW IS OVER` and waits. While the loop waits, `e` plays the closing at once. While the show ends, `s` and a second `e` do nothing; `w`, `p` or `i` cancels the ending. SONIC still stands the robot: only the operator stops SONIC (`O` in the deploy terminal) |
 | `p` | `pause_motion`, as in the key console; the loop then waits for `s` |
 | `i` | `stop_motion`, as in the key console; the loop then waits for `s` |
-| `8` `2` `4` `6` | walk forward, walk backward, turn left, turn right. Only while the loop waits, and only if the blueprint runs with `--sonicmotionplayer.walk-enabled=true`. One press moves the robot for less than a second (0.10 m/s, 0.20 rad/s); hold the key to keep moving |
+| `8` `2` `4` `6` | walk forward, walk backward, turn left, turn right. Only while the loop waits, and only if the blueprint runs with `--sonicmotionplayer.walk-enabled=true`. A key is a switch: one short press starts the walk (0.30 m/s, 0.20 rad/s), the same key again (or any key that is not a walk key) stops it, another walk key changes the direction. Do not hold a key: a held key, or keys pressed fast, stop the walk, and a new walk starts only 1 s after the last walk key. A walk stops by itself after `--walk-max-s` (5 s); press the key again to go on |
 | `5` or SPACE | stand (stop walking) at once |
 | `q` or Ctrl-C | closes the console only; a running dance goes on to its end |
 
@@ -256,17 +260,18 @@ The loop also waits (it prints `WAITING (<why>); s goes on`) when a dance does n
 | `--after MOTION` | a motion without music after each act that ended clean. Not after `w`, `p`, `i` or `e` [none] |
 | `--closing MOTION[:LINE]` | the motion and line of the `e` key [none: `e` only ends the show] |
 | `--closing-delay-s N` | the closing line starts this long after its motion is accepted [1.5] |
+| `--walk-max-s N` | a walk switched on with `8` `2` `4` `6` stops by itself after this long; over 0, at most 30 [5] |
 | `--lines-dir DIR` | the folder of the 16 kHz mono wavs [`~/lines`] |
 | `--voice-command CMD` | the robot's player [`~/miniconda3/envs/unitree/bin/python ~/g1_audio.py`] |
 | `--voice-volume N` | 0..100 [100] |
 | `--port N` | MCP port on 127.0.0.1 [9990] |
 
-Walking (`walk-enabled`): start the blueprint with `--sonicmotionplayer.walk-enabled=true`. A walk is refused while a dance runs, before `engage`, after a dance that did not end clean, and when the deploy's feedback has no heading. A dance (and `disengage`) is refused while the robot walks and for 2 s after it; `s` first makes the robot stand. Until the first walk key after an engage or a dance, the blueprint sends the same bytes as without `walk-enabled`. After a walk the robot holds the heading it has when it stops, until the next dance or engage. The first walk is refused if the robot's heading is more than 0.3 rad from the planner's reference heading (`--sonicmotionplayer.walk-heading-tol`). If the console or the blueprint dies while walking, the robot stands within 1 s. Not yet run on a robot: follow the hardware test order in `docs/superpowers/specs/2026-12-16-g1-224-show-design.md` (first step: `--sonicmotionplayer.walk-burst-s=0.1`, one tap).
+Walking (`walk-enabled`): start the blueprint with `--sonicmotionplayer.walk-enabled=true`. The same blueprint runs the show, the greeter acts and the walk: there is no need to start it again for walking (until the first walk key it sends the same bytes as without the option). Do not set `walk-burst-s` for the walk keys: with a burst shorter than 0.4 s the robot starts and stops and does not walk (seen on 224 with 0.1 s); the console then ends the walk and says so. The reply to a walk key shows the speed (`Walking forward at 0.3 m/s for up to 0.8 s`). A walk is refused while a dance runs, before `engage`, after a dance that did not end clean, and when the deploy's feedback has no heading. A dance (and `disengage`) is refused while the robot walks and for 2 s after it; `s` first makes the robot stand. Until the first walk key after an engage or a dance, the blueprint sends the same bytes as without `walk-enabled`. After a walk the robot holds the heading it has when it stops, until the next dance or engage. The first walk is refused if the robot's heading is more than 0.3 rad from the planner's reference heading (`--sonicmotionplayer.walk-heading-tol`). While a walk is on, the console repeats the walk call every 0.2 s and each call is in force for 0.8 s: if the console or the blueprint dies while walking, the robot stands within 1 s. When the blueprint ends a walk itself (an engage, the deploy out of planner control, a safety check), the console's repeats are refused and it prints why: press the key again. The console runs on PC2, so a frozen ssh link does not stop it: the walk then ends at `--walk-max-s`. The speed is `--sonicmotionplayer.walk-speed` (0.10 to 0.30 m/s, default 0.30: the user's choice for the show; `sonic_navigation` commissioned 0.10 to 0.20 on robot 222). The robot needs about a step to stand after a stop: keep 1 m clear ahead of it. Follow the hardware test order in `docs/superpowers/specs/2026-12-16-g1-224-show-design.md` (first step: `--sonicmotionplayer.walk-burst-s=0.1 --sonicmotionplayer.walk-speed=0.10` on the blueprint and `--walk-max-s 0.1` on the console: one press is one 0.1 s burst).
 
 Greeter acts (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
 
 ```
-docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 3 greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance greet_wave:11_wave --lines-dir ~/jihun/show-lines
+docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 3 greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance greet_wave:16_wave_aix --lines-dir ~/jihun/show-lines
 ```
 
 | Option | Meaning [default] |
@@ -332,7 +337,7 @@ The page and `play` only say that the dance started. The result of each dance is
 
 | Reply | Meaning |
 |---|---|
-| `play_motion started; ...` | the dance holds its start pose 2 s, then plays |
+| `play_motion started; ...` | in 2 s the robot moves from the pose it stands in to the dance's start pose (a blend from the measured joints, see below), then the dance plays |
 | `SONIC control is not engaged ...` | run `engage` first |
 | `... the operator must engage again. Nothing started.` | the last dance did not end clean and confirmed, or the deploy restarted: run `engage` |
 | `No fresh feedback from the SONIC deploy (...)` | (Play) the stock deploy is not running or not publishing. `engage` does not need feedback: the deploy is silent until its first start command |

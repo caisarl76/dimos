@@ -119,8 +119,9 @@ def encode_planner_motion(
 ) -> bytes:
     """Encode a planner message with hand joints: stand (mode 0) or slow walk (mode 1).
 
-    Only these two modes are admitted, and a walk only at 0.10-0.20 m/s (the envelope
-    sonic_navigation commissioned). Mode 0 must have zero movement. Height stays unset.
+    Only these two modes are admitted, and a walk only at 0.10-0.30 m/s (SONIC's SLOW_WALK
+    spans 0.1-0.8 m/s; sonic_navigation commissioned 0.10-0.20, the show's operator walk uses
+    0.30). Mode 0 must have zero movement. Height stays unset.
     """
     if type(mode) is not int or mode not in (0, 1):
         raise ValueError("only planner modes 0 (idle) and 1 (slow walk) are admitted")
@@ -133,8 +134,8 @@ def encode_planner_motion(
         raise ValueError("idle requires zero movement and no speed")
     if mode == 1 and (movement[2] != 0 or abs(math.hypot(movement[0], movement[1]) - 1) > 1e-3):
         raise ValueError("walking movement must be a horizontal unit vector")
-    if mode == 1 and not 0.1 - 1e-6 <= speed <= 0.2 + 1e-6:
-        raise ValueError("walking speed must be within 0.10-0.20 m/s")
+    if mode == 1 and not 0.1 - 1e-6 <= speed <= 0.3 + 1e-6:
+        raise ValueError("walking speed must be within 0.10-0.30 m/s")
     fields = [
         {"name": "mode", "dtype": "i32", "shape": [1]},
         {"name": "movement", "dtype": "f32", "shape": [3]},

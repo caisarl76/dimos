@@ -165,3 +165,14 @@ head -n 150 $A/raw/cap/wave3_00_cap6.csv > $A/raw/cap/wave3_00_cap6_cut.csv   # 
 python -m dimos.robot.unitree.g1.tool_ardy_clip $A/raw/cap/wave3_00_cap6_cut.csv 0.9 $A/clips/wave3_00_cap6_x0.9.csv
 python $A/mirror.py $A/clips/wave3_00_cap6_x0.9.csv $C/wave_hello_mirror_natural.csv
 ```
+
+### Left-side take (2026-12-17)
+
+`take_left_natural` (kit motion `greet_take`) is `take_right_natural` mirrored: the two arms change
+places, with roll and yaw negated. At the event the visitors' table is on the robot's left (user,
+2026-12-17). The arm-only clips have no waist columns, so nothing else changes. The greeter
+(`greeter.py`) still uses `take_right_natural`.
+
+```
+python /mnt/data/jihun/aix-1223-ardy/mirror.py $C/take_right_natural.csv $C/take_left_natural.csv --swap
+```
