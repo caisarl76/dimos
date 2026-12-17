@@ -158,19 +158,20 @@ case ${1:-} in
       done
       # The mouse only chooses the pane the keys go to. With tmux's own mouse bindings the wheel or a
       # drag opens the scroll mode, where the stop keys do not reach the console, the right button
-      # has a menu that kills the pane (the deploy), and a drag in the scroll mode ends it unseen,
-      # so that the q meant for it closes the console.
+      # has a menu that kills the pane (the deploy). In the scroll mode a drag ends it unseen, so that
+      # the q meant for it closes the console, and the wheel over another pane takes the keys there.
       t unbind-key -a -T root
       t bind-key -T root MouseDown1Pane select-pane -t =
       for table in copy-mode copy-mode-vi; do
-        for event in MouseDrag1Pane MouseDragEnd1Pane DoubleClick1Pane TripleClick1Pane; do
+        for event in MouseDrag1Pane MouseDragEnd1Pane DoubleClick1Pane TripleClick1Pane \
+          WheelUpPane WheelDownPane; do
           t unbind-key -T "$table" "$event"
         done
       done
       t set-option -t "$S" mouse on
       t set-option -w -t "$S:show" pane-border-status top
       t set-option -w -t "$S:show" pane-border-format \
-        '#{?pane_in_mode,#[reverse] SCROLLING - KEYS DO NOT WORK - PRESS q ,#{?pane_active,#[reverse] KEYS GO HERE ,}} #{@title} '
+        '#{?pane_active,#[reverse]#{?pane_in_mode, SCROLLING - KEYS DO NOT WORK - PRESS q , KEYS GO HERE },#{?pane_in_mode, scrolling ,}} #{@title} '
       sleep 2  # the shells' start-up: the text would show twice, not be lost
       for i in 0 1 2 3; do
         t set-option -p -t "${ids[i]}" @title "${titles[i]}"
