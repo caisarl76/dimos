@@ -218,6 +218,67 @@ Options for `run` (after the blueprint name; defaults in brackets):
 | `--sonicdancepage.port=N` | the page [7790] |
 | `--mcpserver.port=N` | MCP, used by the page and the commands below [9990] |
 
+### Show loop (PC2 terminal)
+
+`pc2-dance.sh show <motion>[:<line>]...` is the show console. Use it in place of `keys` (step 4) and the page (step 5): it has the stop keys too. Each act is its voice line (`<lines-dir>/<line>.wav`, played to its end by `g1_audio.py`), then its dance with music, then (with `--after`) one motion without music: the robot answers the applause. The acts repeat in order from the first one. Nothing starts until `s` is pressed. The console never engages, disengages or opens port 5556: start the deploy, the blueprint and `engage` first, as above.
+
+```
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh show bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 --lines-dir ~/jihun/show-lines
+```
+
+On 224 the show has its own folders, beside the dance's: the checkout `~/jihun/dimos-show` (deploy: `PC2_DANCE_DIR=jihun/dimos-show docker/g1-demo/pc2-dance.sh deploy pc2_1`), the kit `~/jihun/show-kit` (`motion/`: the three dances, `wave_x3` and the arm motions below; `music` and `music_helper` are links into `~/dance/kit`) and the lines `~/jihun/show-lines`. The blueprint for the show (terminal 2):
+
+```
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100
+```
+
+One act takes about 57 s with `bad_hit` or `catch_long` and about 62 s with `kiss_shake` (37.2 s, the longest dance): hence `--act-s 65`. In 300 s the show plays five acts.
+
+`wave_hello_mirror` (both hands wave to the audience) and `closing_talk` are arm motions in the kit, built with the greeter motions (below). `ovation` (both hands rise beside the head) is a spare for `--after`.
+
+| Key | What happens |
+|---|---|
+| `s` | start, or go on with the next act |
+| `w` | wait: the running dance plays to its end, then nothing new starts (no `--after` motion either). The robot stands in SONIC's planner |
+| `e` | end of the show: the running dance plays to its end, then the `--closing` motion plays while its line is heard. Then the console prints `THE SHOW IS OVER` and waits. While the loop waits, `e` plays the closing at once. While the show ends, `s` and a second `e` do nothing; `w`, `p` or `i` cancels the ending. SONIC still stands the robot: only the operator stops SONIC (`O` in the deploy terminal) |
+| `p` | `pause_motion`, as in the key console; the loop then waits for `s` |
+| `i` | `stop_motion`, as in the key console; the loop then waits for `s` |
+| `8` `2` `4` `6` | walk forward, walk backward, turn left, turn right. Only while the loop waits, and only if the blueprint runs with `--sonicmotionplayer.walk-enabled=true`. One press moves the robot for less than a second (0.10 m/s, 0.20 rad/s); hold the key to keep moving |
+| `5` or SPACE | stand (stop walking) at once |
+| `q` or Ctrl-C | closes the console only; a running dance goes on to its end |
+
+The loop also waits (it prints `WAITING (<why>); s goes on`) when a dance does not start, when a dance does not play to its end with `control returned to SONIC's planner` in its result (a failure, and also a stop with `i`), when no stop notice comes in 120 s, when the MCP stream is down, and when the show time is over. After `p`, press `i` before `s`. After `i`, wait for the `WAITING (... stopped at ...)` line, then press `s`. `w` then `s` during a dance: the show goes on with the next act, without the `--after` motion. If the reason says the operator must engage again, run `pc2-dance.sh engage`, then press `s`. A voice line that fails is printed and the dance still plays. `w` during a voice line: no dance starts, and the same act plays again after `s`.
+
+| Option | Meaning [default] |
+|---|---|
+| `--duration-s N` | show time from the first `s`, waits included [300]. A new `s` after the end starts a new show |
+| `--act-s N` | an act starts only if this much show time is left, so the show does not run over [50]. Set it to the longest line + dance + `--after` motion |
+| `--after MOTION` | a motion without music after each act that ended clean. Not after `w`, `p`, `i` or `e` [none] |
+| `--closing MOTION[:LINE]` | the motion and line of the `e` key [none: `e` only ends the show] |
+| `--closing-delay-s N` | the closing line starts this long after its motion is accepted [1.5] |
+| `--lines-dir DIR` | the folder of the 16 kHz mono wavs [`~/lines`] |
+| `--voice-command CMD` | the robot's player [`~/miniconda3/envs/unitree/bin/python ~/g1_audio.py`] |
+| `--voice-volume N` | 0..100 [100] |
+| `--port N` | MCP port on 127.0.0.1 [9990] |
+
+Walking (`walk-enabled`): start the blueprint with `--sonicmotionplayer.walk-enabled=true`. A walk is refused while a dance runs, before `engage`, after a dance that did not end clean, and when the deploy's feedback has no heading. A dance (and `disengage`) is refused while the robot walks and for 2 s after it; `s` first makes the robot stand. Until the first walk key after an engage or a dance, the blueprint sends the same bytes as without `walk-enabled`. After a walk the robot holds the heading it has when it stops, until the next dance or engage. The first walk is refused if the robot's heading is more than 0.3 rad from the planner's reference heading (`--sonicmotionplayer.walk-heading-tol`). If the console or the blueprint dies while walking, the robot stands within 1 s. Not yet run on a robot: follow the hardware test order in `docs/superpowers/specs/2026-12-16-g1-224-show-design.md` (first step: `--sonicmotionplayer.walk-burst-s=0.1`, one tap).
+
+Greeter acts (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
+
+```
+docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 3 greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance greet_wave:11_wave --lines-dir ~/jihun/show-lines
+```
+
+| Option | Meaning [default] |
+|---|---|
+| `--no-music` | play the motions without music |
+| `--line-with-dance` | start the line when the motion is accepted, not before it (use with `--no-music`) |
+| `--line-delay-s N` | with `--line-with-dance`: wait this long after the motion is accepted [0] |
+| `--shuffle` | a fresh random order each cycle, never the same act twice in a row |
+| `--gap-s N` | rest after each act [0] |
+
+Checked on a workstation against the fake deploy only (2026-12-16); not yet run on a robot.
+
 ### Stop (PC2 terminal)
 
 Recommended: the key console, `pc2-dance.sh keys` (`--port N` if MCP runs on another port). One

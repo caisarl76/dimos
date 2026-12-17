@@ -23,6 +23,10 @@ it is recorded in Events and times (the run's, or the module's shutdown) and the
 applies it at the top of its next tick. No call that can block outside this module (the tool
 stream) is made while `_lock` or `_lifecycle` is held, and no other thread waits for `_lock`
 without a bound while it holds `_lifecycle`.
+
+With `walk_enabled` (off by default) the operator can walk the robot between motions: the walk
+skill records a short request, and the transmit thread turns it into slow-walk planner messages
+while no motion runs. See "Operator walking" below for its limits.
 """
 
 from __future__ import annotations
@@ -40,6 +44,7 @@ from typing import IO, Any, ClassVar, Literal
 import msgpack  # type: ignore[import-untyped]
 import numpy as np
 from numpy.typing import NDArray
+from pydantic import Field
 import zmq
 
 from dimos.agents.annotation import skill
@@ -47,8 +52,15 @@ from dimos.agents.capabilities import CAP_MOVEMENT
 from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.msgs.geometry_msgs.Twist import Twist
+from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
-from dimos.robot.unitree.g1.sonic_feedback import TOPIC, _planner_active
+from dimos.robot.unitree.g1.sonic_feedback import (
+    TOPIC,
+    SonicFeedback,
+    _planner_active,
+    _quaternion,
+)
 from dimos.robot.unitree.g1.sonic_motion_core import (
     _HANDBACK_COMMAND_TICKS,
     RATE,
@@ -58,9 +70,17 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     _nlerp,
     load_motion,
 )
+from dimos.robot.unitree.g1.sonic_navigation import (
+    NavigationLimits,
+    PlannerIntent,
+    PlannerIntentTracker,
+    _angle,
+    _yaw,
+)
 from dimos.robot.unitree.g1.sonic_reference import (
     encode_command,
     encode_planner_idle,
+    encode_planner_motion,
     encode_pose_window,
 )
 from dimos.utils.logging_config import setup_logger
@@ -131,6 +151,27 @@ PLANNER_SEEN_N = 3
 _SHUTDOWN_MARGIN_S = 0.1
 _LINGER_MS = 100  # PUB LINGER; never longer than the time left
 _LEFT_POSE_MODE = "the deploy left pose mode by itself"
+# Operator walking. One walk call is in force for config.walk_burst_s at most; the deploy itself
+# goes to idle 1 s after its last planner message (zmq_manager.hpp, PLANNER_TIMEOUT), which covers
+# a transmit thread that died. forward/backward are (sign of vx, 0), left/right (0, sign of wz).
+# A walk call carries the caller's time.monotonic() at the key press (same host): its burst counts
+# from that time, and a call that arrives late, or after a later stop or walk, is refused.
+_WALKS: dict[str, tuple[int, int]] = {
+    "forward": (1, 0),
+    "backward": (-1, 0),
+    "left": (0, 1),
+    "right": (0, -1),
+}
+_WALK_ACCEPT_S = 0.2  # walk waits at most this long for a play or operator call in progress
+# A walk call older than this when it arrives is refused. So is one stamped ahead of this
+# process's clock: on one host time.monotonic() is one clock, so that is no key console.
+_WALK_FRESH_S = 0.3
+# A walking message's facing is at most this far (rad) from the measured heading, checked apart
+# from the tracker (its own lead is 0.2 rad). A held standing heading further off than this is
+# taken again from the measured heading instead of turning the robot to it.
+_WALK_FACING_MAX = 0.35
+_WALK_HOLD_MAX = 0.5
+_WALK_REF_JUMP = 0.02  # rad: the planner's reference heading moved (NavigationLimits' threshold)
 
 # Who makes a run's ticks: its session; the emergency return after an error; the module's handback.
 Mode = Literal["session", "emergency", "handback"]
@@ -157,6 +198,21 @@ class SonicMotionPlayerConfig(ModuleConfig):
     # The return after freeze_motion: longer than return_s, as a freeze can stop in any pose
     # (one foot included). A tuning knob for the hardware test.
     freeze_return_s: float = 4.0
+    # Operator walking between motions (the walk skill). Off: the module never sends a walking
+    # message and its planner idle bytes are the kit's. The speed and yaw-rate bounds are the
+    # envelope sonic_navigation commissioned (SLOW_WALK 0.10-0.20 m/s, 0.20 rad/s).
+    walk_enabled: bool = False
+    walk_speed: float = Field(default=0.10, ge=0.10, le=0.20)  # m/s, forward and backward
+    walk_yaw_rate: float = Field(default=0.20, ge=0.05, le=0.20)  # rad/s, turn in place
+    # One walk call moves the robot this long at most; the keys repeat the call to keep moving.
+    walk_burst_s: float = Field(default=0.8, ge=0.1, le=1.0)
+    # play_motion and disengage are refused until this long after the last walking message.
+    walk_settle_s: float = Field(default=2.0, ge=1.0, le=10.0)
+    # The first walk after an engage or a motion is refused if the robot's measured heading is
+    # further than this (rad) from the planner's reference heading: standing under the kit's idle
+    # it should be near zero, so more means the feedback is not what this module takes it for.
+    # A tuning knob for the hardware test.
+    walk_heading_tol: float = Field(default=0.3, gt=0.0, le=0.6)
 
 
 def _confirms(t_h: float | None, first: float | None, recv_t: float, confirm_s: float) -> bool:
@@ -172,6 +228,31 @@ def _ones(count: int, active: bool) -> int:
 
 def _planner_seen(count: int) -> bool:
     return count >= PLANNER_SEEN_N
+
+
+def _heading_feedback(payload: dict[str, Any], active: bool, now: float) -> SonicFeedback | None:
+    """One state message's heading facts for the walk tracker: the planner flag and the two
+    quaternions it reads. None when either quaternion is missing or bad (no walking then)."""
+    try:
+        measured = _quaternion(payload, "base_quat_measured")
+        reference = _quaternion(payload, "reference_heading_quat")
+    except Exception:
+        return None
+    return SonicFeedback(
+        index=0,
+        source_timestamp=None,
+        received_at=time.time(),
+        received_monotonic=now,
+        body_q=(),
+        body_dq=(),
+        left_hand_q=(),
+        left_hand_dq=(),
+        right_hand_q=(),
+        right_hand_dq=(),
+        base_quat_measured=measured,
+        reference_heading_quat=reference,
+        planner_reference_active=active,
+    )
 
 
 def _step_confirm(
@@ -338,6 +419,31 @@ class SonicMotionPlayer(Module):
         self._rx_t = -math.inf
         self._flag: tuple[float, int | None, int] = (-math.inf, None, 0)
         self._idle = encode_planner_idle(L_OPEN.tolist(), R_OPEN.tolist())
+        # Operator walking (config.walk_enabled). _walk is the request in force: (vx, wz, until).
+        # _walk_cancel is the newest stamp that is over: a walk call stamped at or before it is
+        # refused. Both change only under _walk_lock, a leaf lock held for a few statements and
+        # never while another lock is taken or anything blocks. _walk_t is when a request was last
+        # accepted or a walking message last made (the settle time counts from it).
+        # The transmit thread's, under _lock: _tracker (one per stretch of walking), _walked (a
+        # walking message was made since the planner's frame last started; until then the standing
+        # message is the kit's idle, byte for byte), _hold (the heading held while standing after
+        # a walk: its yaw in the planner's frame, and the reference yaw it was taken at), _resnap
+        # (take _hold again from the next fresh feedback) and _yaws_last (the last usable heading
+        # a tick saw in this frame: what _hold falls back to when the feedback is lost or bad).
+        # _walk_new asks the transmit thread to start all of that afresh: an engage, a motion, or
+        # the receive thread seeing the deploy out of planner control. _heading is the receive
+        # thread's last state message: its time and its heading facts (None: unusable).
+        self._walk_lock = threading.Lock()
+        self._walk: tuple[float, float, float] | None = None
+        self._walk_cancel = -math.inf
+        self._walk_t = -math.inf
+        self._tracker: PlannerIntentTracker | None = None
+        self._walked = False
+        self._hold: tuple[float, float] | None = None
+        self._resnap = False
+        self._yaws_last: tuple[float, float] | None = None  # the last usable heading, this frame
+        self._walk_new = False
+        self._heading: tuple[float, SonicFeedback | None] = (-math.inf, None)
         self._planner_command = encode_command(start=True, stop=False, planner=True)
         self._ctx: zmq.Context[Any] | None = None
         self._pub: zmq.Socket[bytes] | None = None
@@ -489,8 +595,12 @@ class SonicMotionPlayer(Module):
                 return "Shutting down; nothing sent."
             if self._run is not None:
                 return "A motion is running; nothing sent."
+            self._walk_end()  # An engage always ends a walk, also when nothing else is sent.
             if self._engaged and self._approved and self._in_planner():
                 return "Already engaged."
+            # The planner starts again and the robot may have been moved since: stand with the
+            # kit's idle, hold no old heading. Before the first command of the sequence.
+            self._walk_new = True
             # Engaged but the deploy does not report the planner (restarted, or the commands were
             # lost), or the last motion did not end clean and confirmed: send the sequence again.
             reasons = [] if self._in_planner() else ["the deploy did not report planner control"]
@@ -530,6 +640,8 @@ class SonicMotionPlayer(Module):
                 return "Not engaged; nothing sent."
             if self._run is not None:
                 return "A motion is running; stop it first. Nothing sent."
+            if (wait := self._walk_wait()) > 0:
+                return f"The robot is walking or just walked; wait {wait:.1f} s. Nothing sent."
             b = self._send_commands(encode_command(start=False, stop=True, planner=True))
             if b.sent == _COMMAND_REPEATS:
                 # Here, not only in the transmit thread's finish tick, which a cancelled batch
@@ -665,6 +777,11 @@ class SonicMotionPlayer(Module):
                     "The SONIC deploy does not report planner control right now (restarted, or "
                     "the engage was lost); the operator must engage again. Nothing started."
                 )
+            if (wait := self._walk_wait()) > 0:
+                return (
+                    f"The robot is walking or just walked; wait {wait:.1f} s for it to stand. "
+                    "Nothing started."
+                )
             c = self.config
             kit = Path(c.kit_dir).expanduser()
             names = self.list_motions()
@@ -721,6 +838,9 @@ class SonicMotionPlayer(Module):
                 else:
                     self._approved = False  # Set again only by a clean, confirmed ending.
                     self._why = "the last motion did not report a result"  # Until its verdict.
+                    # The planner starts a new frame after the motion: no old heading is held.
+                    self._walk_end()
+                    self._walk_new = True
                     self._run = run  # The transmit thread plays it from the next tick.
             finally:
                 self._lock.release()
@@ -819,6 +939,219 @@ class SonicMotionPlayer(Module):
             return "already ending; nothing paused."
         return said  # The session's own answer for the state at the call.
 
+    # ------------------------------------------------------------------ operator walking
+
+    @skill(uses=[CAP_MOVEMENT])
+    def walk(self, direction: str, sent_at: float = 0.0) -> str:
+        """Operator teleop between motions: walk slowly or turn in place for a short burst, then stand.
+
+        Works only when the module was started with walk_enabled, SONIC control is engaged and no
+        motion runs. One call moves the robot for less than a second from sent_at; repeat it to
+        keep moving. "stop" makes the robot stand at once.
+
+        Args:
+            direction: "forward", "backward", "left" (turn left), "right" (turn right) or "stop".
+            sent_at: the caller's time.monotonic() at the key press, on this host. Required to
+                move: a call that arrives late, or after a later stop or walk, is refused.
+        """
+        now = time.monotonic()
+        if direction == "stop":
+            # No gate and no lock that can be held long: a stop always applies at the next tick.
+            # Calls stamped before the stop key are over; with no usable stamp, all so far.
+            self._walk_end(sent_at if now - _WALK_FRESH_S <= sent_at <= now else now)
+            return "Walk stopped; the robot stands."
+        signs = _WALKS.get(direction)
+        if signs is None:
+            return (
+                f"Unknown direction {direction!r}: forward, backward, left, right or stop. "
+                "Nothing sent."
+            )
+        c = self.config
+        if not c.walk_enabled:
+            return "Walking is disabled (the blueprint runs without walk-enabled); nothing sent."
+        if not now - _WALK_FRESH_S <= sent_at <= now:
+            return (
+                f"The call is {now - sent_at:.2f} s old (limit {_WALK_FRESH_S:g} s; ahead of the "
+                "clock if negative) or has no sent_at; nothing sent."
+            )
+        if self._shutdown.is_set():
+            return "Shutting down; nothing sent."
+        if not self._lifecycle.acquire(timeout=_WALK_ACCEPT_S):
+            return "Busy with a play or an operator call; nothing sent."
+        try:
+            if self._shutdown.is_set():
+                return "Shutting down; nothing sent."
+            if self._run is not None:
+                return "A motion is running; nothing sent."
+            if not self._engaged:
+                return "SONIC control is not engaged (the operator engages it); nothing sent."
+            if not self._approved:
+                why = self._why or "the last motion did not end confirmed"
+                return f"{why[0].upper()}{why[1:]}; the operator must engage again. Nothing sent."
+            if not self._planner_reported():
+                return (
+                    f"The SONIC deploy does not report planner control ({self._link()}); "
+                    "nothing sent."
+                )
+            yaws = self._yaws(self._heading_now())
+            if yaws is None:
+                return (
+                    "The deploy's feedback has no usable heading (base_quat_measured, "
+                    "reference_heading_quat); nothing sent."
+                )
+            if (self._walk_new or not self._walked) and abs(yaws[0]) > c.walk_heading_tol:
+                return (
+                    f"The robot's heading is {abs(yaws[0]):.2f} rad from the planner's reference "
+                    f"heading (limit {c.walk_heading_tol:g}); the feedback is not as expected. "
+                    "Nothing sent."
+                )
+            with self._walk_lock:
+                if sent_at <= self._walk_cancel:
+                    return "A later stop or walk came first; nothing sent."
+                self._walk_cancel = sent_at
+                self._walk_t = time.monotonic()
+                self._walk = (
+                    signs[0] * c.walk_speed,
+                    signs[1] * c.walk_yaw_rate,
+                    sent_at + c.walk_burst_s,
+                )
+        finally:
+            self._lifecycle.release()
+        return f"Walking {direction} for up to {c.walk_burst_s:g} s; repeat to keep moving."
+
+    def _walk_end(self, stamp: float | None = None) -> None:
+        """End the walk request in force; walk calls stamped up to `stamp` (default: now) are
+        over. Any thread; takes only the leaf lock."""
+        with self._walk_lock:
+            self._walk_cancel = max(self._walk_cancel, time.monotonic() if stamp is None else stamp)
+            self._walk = None
+
+    def _walk_wait(self) -> float:
+        """Seconds until the robot counts as standing after a walk; 0 when it does. A request
+        still in force counts as walking."""
+        if self._walk is not None:
+            return self.config.walk_settle_s
+        return max(0.0, self._walk_t + self.config.walk_settle_s - time.monotonic())
+
+    def _heading_now(self) -> SonicFeedback | None:
+        """The last state message's heading facts, if it is fresh and usable."""
+        t, feedback = self._heading
+        return feedback if time.monotonic() - t < FRESH_S else None
+
+    @staticmethod
+    def _yaws(feedback: SonicFeedback | None) -> tuple[float, float] | None:
+        """(the robot's yaw in the planner's frame, wrapped; the planner's reference yaw), from
+        heading facts reported under planner control. None when they cannot be used."""
+        if feedback is None or feedback.planner_reference_active is not True:
+            return None
+        try:
+            measured = _yaw(feedback.base_quat_measured)
+            reference = _yaw(feedback.reference_heading_quat)
+        except ValueError:
+            return None
+        delta = measured - reference
+        return math.atan2(math.sin(delta), math.cos(delta)), reference
+
+    def _walk_sync(self) -> None:
+        """Start the walk state afresh when asked: an engage, a motion, or the deploy out of
+        planner control. Its planner then starts a new frame, and a heading held
+        from the old one would turn the robot. Hold _lock (transmit thread)."""
+        if self._walk_new:
+            self._walked = False
+            self._tracker = None
+            self._hold = None
+            self._yaws_last = None
+            self._resnap = False
+            # Last: walk() reads `_walk_new or not _walked` with no lock, and must never see
+            # the old frame as walked.
+            self._walk_new = False
+
+    def _standing(self) -> bytes:
+        """The planner message that stands. Hold _lock (transmit thread). The kit's idle bytes,
+        until the robot has walked since the planner's frame last started. From then on, idle
+        that holds the heading the robot had when it stopped: a turn moves the robot in the
+        planner's frame, so the kit's fixed facing would turn it back. The held heading is taken
+        again from the measured one, never turned to, when it is no longer near it: after a gap
+        in the feedback, when the planner's reference heading moved, or when the robot faces
+        more than _WALK_HOLD_MAX away."""
+        self._walk_sync()
+        if not self._walked:
+            return self._idle
+        self._tracker = None  # The next walk starts from the heading the robot then has.
+        yaws = self._yaws(self._heading_now())
+        if yaws is None:
+            self._resnap = True
+            if self._hold is None:  # Walking ended on lost or bad feedback: the last heading.
+                self._hold = self._yaws_last
+        elif (
+            self._hold is None
+            or self._resnap
+            or _angle(yaws[1], self._hold[1]) >= _WALK_REF_JUMP
+            or _angle(yaws[0], self._hold[0]) > _WALK_HOLD_MAX
+        ):
+            self._hold, self._resnap = yaws, False
+        if yaws is not None:
+            self._yaws_last = yaws
+        if self._hold is None:  # Not reached: a walking tick always leaves _yaws_last.
+            return self._idle
+        facing = (math.cos(self._hold[0]), math.sin(self._hold[0]), 0.0)
+        return encode_planner_motion(
+            0, (0.0, 0.0, 0.0), facing, -1.0, L_OPEN.tolist(), R_OPEN.tolist()
+        )
+
+    def _planner_message(self) -> bytes:
+        """The planner message of a tick with no motion: the walk request in force, else
+        standing. Hold _lock (transmit thread). Each tick checks the request again: its burst
+        time, the shutdown, the operator's approval, fresh planner feedback with a heading, and
+        that the facing it would send is near the measured heading."""
+        self._walk_sync()
+        request = self._walk
+        if request is None:
+            return self._standing()
+        vx, wz, until = request
+        now = time.monotonic()
+        feedback = self._heading_now()
+        yaws = self._yaws(feedback)
+        intent: PlannerIntent | None = None
+        why = ""
+        if now >= until:
+            pass  # The burst is over: the ordinary end.
+        elif self._shutdown.is_set():
+            why = "shutting down"
+        elif not self._approved:
+            why = "the operator must engage again"
+        elif feedback is None or yaws is None or not self._planner_reported():
+            why = f"no fresh planner feedback with a heading ({self._link()})"
+        else:
+            self._yaws_last = yaws
+            if self._tracker is None:
+                self._tracker = PlannerIntentTracker(NavigationLimits())
+            try:
+                intent = self._tracker.update(
+                    Twist(Vector3(vx, 0.0, 0.0), Vector3(0.0, 0.0, wz)), feedback
+                )
+            except ValueError as exc:
+                why = f"refused: {exc}"
+            if intent is not None:
+                off = _angle(math.atan2(intent.facing[1], intent.facing[0]), yaws[0])
+                if off > _WALK_FACING_MAX:
+                    intent = None
+                    why = f"the facing to send is {off:.2f} rad from the measured heading"
+        if intent is None:
+            with self._walk_lock:
+                if self._walk is request:  # Not a newer request.
+                    self._walk = None
+            if why:
+                logger.warning("Walk ended", why=why)
+            return self._standing()
+        self._walk_t = now
+        self._walked = True
+        self._hold = None  # Taken when the robot next stands.
+        speed = intent.speed if intent.mode == 1 else -1.0  # Idle: unset, as the kit's.
+        return encode_planner_motion(
+            intent.mode, intent.movement, intent.facing, speed, L_OPEN.tolist(), R_OPEN.tolist()
+        )
+
     # ------------------------------------------------------------------ threads
 
     def _request_stop(self, run: _Run) -> None:
@@ -884,10 +1217,18 @@ class SonicMotionPlayer(Module):
                 continue
             self._rx_t = now
             try:  # sonic_feedback's rule: one int or float (not bool) equal to 0 or 1.
-                active = _planner_active(msgpack.unpackb(packet[len(TOPIC) :], raw=False))
+                payload = msgpack.unpackb(packet[len(TOPIC) :], raw=False)
+                active = _planner_active(payload)
             except Exception:
                 continue  # Undecodable, no flag or a bad one: the deploy is alive, nothing more.
             self._flag = (now, int(active), _ones(self._flag[2], active))
+            if self.config.walk_enabled:
+                # The deploy out of planner control: its planner starts a new frame. Latched
+                # here, as the transmit thread sees only the last message.
+                if not active:
+                    self._walk_end()
+                    self._walk_new = True
+                self._heading = (now, _heading_feedback(payload, active, now))
             run = self._run
             if run is None:
                 continue
@@ -943,7 +1284,7 @@ class SonicMotionPlayer(Module):
             more, row0 = self._run_tick(run)
             msgs += more
         elif self._engaged:
-            msgs.append(("idle", self._idle))
+            msgs.append(("idle", self._planner_message()))
         if not msgs:
             return
         now = time.monotonic()
@@ -1086,7 +1427,7 @@ class SonicMotionPlayer(Module):
                         for s, p in t.commands
                     ]
                     if t.pose is None:
-                        return [*msgs, ("idle", self._idle)], None
+                        return [*msgs, ("idle", self._standing())], None
                     window = self._pose_window(*t.pose)
                     return [*msgs, ("pose", window)], (t.pose[0][0], t.pose[1][0])
                 if run.mode == "session":
@@ -1108,7 +1449,7 @@ class SonicMotionPlayer(Module):
             and run.session.phase == "handback"
         ):
             run.session.advance(self._tick)  # Only for its outcome; it sends no pose here.
-        msgs = [("idle", self._idle)]
+        msgs = [("idle", self._standing())]
         if (
             not run.ended.is_set()
             and run.commands_ok < _HANDBACK_COMMANDS

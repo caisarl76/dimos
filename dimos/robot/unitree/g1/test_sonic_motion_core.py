@@ -31,6 +31,11 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     Tick,
     load_motion,
 )
+from dimos.robot.unitree.g1.tool_make_greeter_motions import (
+    BLEND_DQ,
+    CLIPS,
+    build as build_greeter,
+)
 from dimos.robot.unitree.g1.tool_make_wave_x3 import build as build_wave_x3
 
 DATA = Path(__file__).parent / "test_data" / "motion_player"
@@ -877,3 +882,21 @@ def test_wave_x3_fixture_matches_its_generator_and_never_waits_to_stop():
     assert motion.level.all() and motion.max_stop_wait_s(1.0, 0.3) == 0.0
     assert np.allclose(motion.joints[0], motion.joints[-1])
     assert np.allclose(motion.joints[0], load_motion(DATA / "bad_hit.npz").joints[0], atol=1e-6)
+
+
+@pytest.mark.parametrize("name", list(CLIPS))
+def test_greeter_motions_move_only_the_arms_from_and_back_to_the_kit_start_pose(
+    name: str, tmp_path: Path
+) -> None:
+    q = build_greeter(name)
+    base = np.load(DATA / "bad_hit.npz")["q"][0].astype(np.float64)
+    assert np.array_equal(q[0], base) and np.array_equal(q[-1], base)
+    assert np.array_equal(q[:, :22], np.tile(base[:22], (len(q), 1)))  # root, legs and waist
+    speed = np.abs(np.diff(q[:, 7:], axis=0)).max(axis=1) * RATE
+    assert speed.max() < 7.5  # sonic_arm_skill's ceiling for a clip
+    # The approach and the way back (each at least 1 s) stay under the blend limit.
+    assert speed[:49].max() <= BLEND_DQ + 1e-9 and speed[-49:].max() <= BLEND_DQ + 1e-9
+    path = tmp_path / f"{name}.npz"
+    np.savez(path, q=q.astype(np.float32), fps=np.float64(RATE), feet_level=np.ones(len(q), bool))
+    motion = load_motion(path)
+    assert motion.level.all() and motion.max_stop_wait_s(1.0, 0.3) == 0.0
