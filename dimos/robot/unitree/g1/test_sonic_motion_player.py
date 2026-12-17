@@ -3441,16 +3441,16 @@ def test_a_repeated_walk_is_refused_once_the_player_ended_it_until_a_new_press(l
     safety check ends the walk: the repeats that follow must not start it again."""
     deploy = long_walker.deploy
     pressed = time.monotonic()
-    assert long_walker.walk("forward", pressed, pressed).startswith("Walking forward")
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
     wait_until(lambda: bool(_walking(deploy, pressed)))
-    assert long_walker.walk("forward", time.monotonic(), pressed).startswith("Walking forward")
+    assert long_walker.walk("forward", time.monotonic(), pressed, 5.0).startswith("Walking forward")
     assert long_walker.engage() == "Already engaged."  # ends the walk
     ended = time.monotonic()
-    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)
     time.sleep(0.3)
     assert all(t < GAP_BOUND_S for t in _walking(deploy, ended))
     again = time.monotonic()  # a new press
-    assert long_walker.walk("forward", again, again).startswith("Walking forward")
+    assert long_walker.walk("forward", again, again, 5.0).startswith("Walking forward")
     # The deploy out of planner control for a moment: the receive thread ends the walk.
     with deploy.lock:
         deploy.active = 0
@@ -3458,32 +3458,32 @@ def test_a_repeated_walk_is_refused_once_the_player_ended_it_until_a_new_press(l
     with deploy.lock:
         deploy.active = 1
     wait_until(long_walker._planner_reported)
-    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), again)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), again, 5.0)
     # A switch pressed too long ago, or one that claims a press after the call.
     now = time.monotonic()
-    assert "press the walk key again" in long_walker.walk("forward", now, now - 31.0)
-    assert "press the walk key again" in long_walker.walk("forward", now, now + 1.0)
+    assert "press the walk key again" in long_walker.walk("forward", now, now - 31.0, 5.0)
+    assert "press the walk key again" in long_walker.walk("forward", now, now + 1.0, 5.0)
     long_walker.walk("stop")
 
 
 def test_a_repeat_after_the_burst_ran_out_does_not_start_the_walk_again(walker):
     """A repeat can be late (a slow reply): the robot already stands, the operator presses again."""
     pressed = time.monotonic()
-    assert walker.walk("forward", pressed, pressed).startswith("Walking forward")
+    assert walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
     wait_until(lambda: walker._walk is None)  # the 0.3 s burst ran out
     late = time.monotonic()
-    assert "press the walk key again" in walker.walk("forward", late, pressed)
+    assert "press the walk key again" in walker.walk("forward", late, pressed, 5.0)
     time.sleep(0.2)
     assert not _walking(walker.deploy, late)
     again = time.monotonic()
-    assert walker.walk("forward", again, again).startswith("Walking forward")  # a new press
+    assert walker.walk("forward", again, again, 5.0).startswith("Walking forward")  # a new press
     # A repeat of the press before it, on the wire at the same time, changes nothing.
-    assert "press the walk key again" in walker.walk("backward", time.monotonic(), pressed)
+    assert "press the walk key again" in walker.walk("backward", time.monotonic(), pressed, 5.0)
     walker.walk("stop")
 
 
-@pytest.mark.parametrize("max_s", [math.nan, math.inf, -1.0, 31.0])
-def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_means_30_s(long_walker, max_s):
+@pytest.mark.parametrize("max_s", [math.nan, math.inf, 0.0, -1.0, 31.0])
+def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_is_refused(long_walker, max_s):
     pressed = time.monotonic()
     long_walker.walk("forward", pressed, pressed, 0.2)
     time.sleep(0.6)  # no stop call comes; the burst alone would last 1 s
@@ -3491,10 +3491,10 @@ def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_means_30_s(long_walk
     assert walking and max(walking) < 0.2 + GAP_BOUND_S
     assert "0.2 s limit" in long_walker.walk("forward", time.monotonic(), pressed, 0.2)
     now = time.monotonic()
-    assert "30 s limit" in long_walker.walk("forward", now, now - 30.5, max_s)
-    pressed = time.monotonic()  # a repeat with another limit, or none, does not move the first one
+    assert "needs max_s" in long_walker.walk("forward", now, now, max_s)
+    pressed = time.monotonic()  # a repeat with another limit does not move the first one
     assert long_walker.walk("forward", pressed, pressed, 0.4).startswith("Walking forward")
-    assert long_walker.walk("forward", time.monotonic(), pressed).startswith("Walking forward")
+    assert long_walker.walk("forward", time.monotonic(), pressed, 5.0).startswith("Walking forward")
     time.sleep(0.8)
     assert max(_walking(long_walker.deploy, pressed)) < 0.4 + GAP_BOUND_S
     long_walker.walk("stop")
@@ -3502,10 +3502,10 @@ def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_means_30_s(long_walk
 
 def test_a_walk_of_another_client_ends_the_press_before_it(long_walker):
     pressed = time.monotonic()
-    assert long_walker.walk("forward", pressed, pressed).startswith("Walking forward")
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
     time.sleep(0.02)
     assert _go(long_walker, "backward").startswith("Walking backward")  # it names no press
-    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)
     assert long_walker._walk[0] < 0  # still the other client's walk
     long_walker.walk("stop")
 
@@ -3561,3 +3561,39 @@ def test_a_refused_play_gives_its_movement_hold_back_and_a_started_one_keeps_it(
     player.stop_motion()
     wait_until(lambda: player._run is None)
     assert stop.call_args.args[0]._acquire_token == "t4"
+
+
+def test_a_repeat_in_another_direction_is_refused(long_walker):
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    time.sleep(0.02)
+    assert "press the walk key again" in long_walker.walk(
+        "backward", time.monotonic(), pressed, 5.0
+    )
+    assert long_walker._walk[0] > 0
+    long_walker.walk("stop")
+
+
+def test_a_failed_check_also_ends_a_repeat_that_came_during_the_check(long_walker, mocker):
+    """The tick sees the feedback lost; a repeat is accepted before the tick ends the request."""
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    wait_until(lambda: bool(_walking(long_walker.deploy, pressed)))
+    real, fired = long_walker._planner_reported, threading.Event()
+
+    def lost_once() -> bool:
+        if threading.current_thread() is threading.main_thread() or fired.is_set():
+            return bool(real())
+        fired.set()
+        with long_walker._walk_lock:  # the repeat, as walk() stores it
+            long_walker._walk = (0.3, 0.0, time.monotonic() + 1.0)
+        return False
+
+    mocker.patch.object(long_walker, "_planner_reported", side_effect=lost_once)
+    assert fired.wait(2)
+    time.sleep(0.1)
+    ended = time.monotonic()
+    assert long_walker._walk is None
+    time.sleep(0.2)
+    assert not _walking(long_walker.deploy, ended)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)

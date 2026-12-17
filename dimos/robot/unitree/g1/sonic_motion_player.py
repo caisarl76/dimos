@@ -462,10 +462,11 @@ class SonicMotionPlayer(Module):
         # stop, an engage, the deploy out of planner control, a per-tick check). A walk call of a
         # switch pressed before that (`since`) is refused: the operator presses the key again.
         self._walk_over = -math.inf
-        # The press (`since`; sent_at for a call without it) of the last accepted walk call, when
-        # that call's burst ends, and when the press's walk ends at the latest. A repeat after
-        # either, or of an older press, does not start the walk again.
+        # The press (`since`; sent_at for a call without it) of the last accepted walk call and its
+        # direction, when that call's burst ends, and when the press's walk ends at the latest. A
+        # repeat after either, of an older press or in another direction is refused.
         self._walk_since = 0.0
+        self._walk_direction = ""
         self._walk_until = -math.inf
         self._walk_stop_by = math.inf
         self._walk_t = -math.inf
@@ -1033,8 +1034,8 @@ class SonicMotionPlayer(Module):
                 when the operator switched this walk on. The call is refused when the walk was
                 ended after that by a stop, an engage or a safety check, when it comes after the
                 last call's burst has run out, and after max_s.
-            max_s: with since: the walk ends this long after it, whatever is sent (at most and
-                by default 30).
+            max_s: required with since: the walk ends this long after it, whatever is sent (at
+                most 30).
         """
         now = time.monotonic()
         if direction == "stop":
@@ -1094,12 +1095,16 @@ class SonicMotionPlayer(Module):
                 until = sent_at + c.walk_burst_s
                 stop_by = math.inf
                 if since:
-                    limit = max_s if 0 < max_s <= _WALK_SWITCH_S else _WALK_SWITCH_S
-                    stop_by = since + limit
+                    if not 0 < max_s <= _WALK_SWITCH_S:  # Also a NaN.
+                        return (
+                            f"A walk with since needs max_s, over 0 and at most {_WALK_SWITCH_S:g} "
+                            "s; nothing sent."
+                        )
+                    stop_by = since + max_s
                     over = False
                     if since == self._walk_since:  # A repeat: it never moves the limit back.
                         stop_by = min(stop_by, self._walk_stop_by)
-                        over = now >= self._walk_until
+                        over = now >= self._walk_until or direction != self._walk_direction
                     if (
                         over
                         or since < self._walk_since
@@ -1107,11 +1112,12 @@ class SonicMotionPlayer(Module):
                     ):
                         return (
                             "This walk was ended (a stop, an engage, a safety check, a late "
-                            f"repeat or the {limit:g} s limit); press the walk key again. "
+                            f"repeat or the {max_s:g} s limit); press the walk key again. "
                             "Nothing sent."
                         )
                     until = min(until, stop_by)
                 self._walk_since = since or sent_at
+                self._walk_direction = direction
                 self._walk_stop_by = stop_by
                 self._walk_until = until
                 self._walk_cancel = sent_at
@@ -1254,10 +1260,12 @@ class SonicMotionPlayer(Module):
                     why = f"the facing to send is {off:.2f} rad from the measured heading"
         if intent is None:
             with self._walk_lock:
-                if self._walk is request:  # Not a newer request.
+                # The burst ran out: a newer request stays. A failed check ends that one too, as it
+                # may be a repeat of the same press; repeats after it are refused (_walk_over).
+                if why:
+                    self._walk_over = time.monotonic()
+                if why or self._walk is request:
                     self._walk = None
-                if why:  # Not the burst running out: a repeating caller must not start it again.
-                    self._walk_over = now
             if why:
                 logger.warning("Walk ended", why=why)
             return self._standing()
