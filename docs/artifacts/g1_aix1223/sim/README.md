@@ -32,3 +32,37 @@ The first runs (before the fixes) are not kept: a 3 s lead was too short for the
 
 Not shown: real robots, real Wi-Fi (the netem cases use loopback with delay), music timing on the
 speaker, the show loop (plan Part B), applied (controller-side) start skew.
+
+# Two robots wave together in MuJoCo (2026-12-17)
+
+`run-wave.sh` runs `wave_cases.py`: two floor-standing MuJoCo G1s (`physics_peer.py`, from the #48
+D2-B work, plus `--cuda`), each behind its own robot's deploy input code (224 a9d20b2, 222 e182107)
+and its own motion Executor, started by `EventFleet` from the hardware test's approved table: 224
+`wave_x3`, 222 `wave_x3_dex3`, no music. 224's clock is 0.2 s ahead and corrected. Results in
+`out/wave-results.json`; `render_wave.py` makes a side-by-side video.
+
+| case | result |
+|---|---|
+| full | 4 of 4 runs: both completed and confirmed; start skew at most 0.9 ms; the simulated arms move 2 ms apart (18 ms, one control tick, in an earlier run) |
+| stop_222 (222's local stop after 4 s of play) | from the request: 222 stopping after 0.02 s, 224 after 0.07 s; both confirmed |
+| stop_all (workstation) | both stopping after 0.03 s; both confirmed |
+
+No fall (tilt at most 5.9 deg), no deploy stopped itself, both end in the planner. The run exits
+nonzero when a case fails. The checks were tried on changed logs: they refuse a still robot, a
+0.2 s pause, and measure a robot made 100 ms late as 100 ms later; a bad table leaves no process.
+
+**Start jump, reproduced:** the first pose reference is up to 0.74 rad from the joints the planner
+holds, and the right elbow reaches 10.1 rad/s in the first 0.02 s (the wave itself peaks at 5.0).
+This code has no start blend (PR #52 has it). The sim's planner holds its idle pose; the real
+planner's pose, and so the size of the jump, may differ.
+
+Not shown:
+
+- Hand contact. The fingers hang loose here. 222's motion passed the Dex3 dance check (#51) with a
+  closed fist only, and this player has no `hand_pose` option yet, so it would send the open hand.
+- Wi-Fi (one host clock, loopback), real motors and hardware timing.
+- The handover to the planner in real time: the sim computes the planner's pose inside the tick
+  there, a pause of 70-120 ms (`handover_gap_ms`); the deploy does it in its own thread.
+
+The policy runs on the GPU (about 4 ms a tick). On the CPU two robots took about 20 ms, the whole
+50 Hz budget; those first runs were invalid and are not kept.

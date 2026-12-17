@@ -1,0 +1,324 @@
+{
+  "full": {
+    "reply": "Synchronized run d960c491 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
+    "results": {
+      "222": "confirmed",
+      "224": "confirmed"
+    },
+    "why": "",
+    "start_skew_s": 1.1205673217773438e-05,
+    "report_skew": "target",
+    "clock": "clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
+    "body_skew_s": 0.0020000000000002793,
+    "body_skew_corr": 0.9223574448908743,
+    "waved": {
+      "224": {
+        "moving_joints": 8,
+        "range_ratio_min": 0.64,
+        "follow_corr": 0.803,
+        "held_ticks": 0,
+        "waved_ok": true
+      },
+      "222": {
+        "moving_joints": 9,
+        "range_ratio_min": 0.59,
+        "follow_corr": 0.78,
+        "held_ticks": 0,
+        "waved_ok": true
+      }
+    },
+    "end_reason": {
+      "224": "completed",
+      "222": "completed"
+    },
+    "deploy_stopped_itself": {
+      "224": false,
+      "222": false
+    },
+    "robots": {
+      "224": {
+        "moved": true,
+        "fell": false,
+        "max_tilt_deg": 5.92,
+        "min_pelvis_z_m": 0.76,
+        "back_in_planner": true,
+        "arm_body_contact_ticks": 314,
+        "arm_arm_contact_ticks": 0,
+        "tracking_p95_rad": {
+          "legs": 0.192,
+          "waist": 0.099,
+          "arms": 0.605
+        },
+        "start_step_rad": {
+          "legs": 0.524,
+          "waist": 0.154,
+          "arms": 0.736
+        },
+        "start_step_joint": "right_shoulder_yaw",
+        "start_peak_vel": {
+          "legs": 2.92,
+          "waist": 2.27,
+          "arms": 10.13
+        },
+        "standing_peak_vel": 0.0,
+        "wave_peak_arm_vel": 10.13,
+        "max_gap_ms": 22.0,
+        "max_time_drift_ms": 3.0,
+        "backlog_ticks": 0,
+        "realtime_ok": true,
+        "handover_gap_ms": 118.4
+      },
+      "222": {
+        "moved": true,
+        "fell": false,
+        "max_tilt_deg": 5.65,
+        "min_pelvis_z_m": 0.754,
+        "back_in_planner": true,
+        "arm_body_contact_ticks": 143,
+        "arm_arm_contact_ticks": 0,
+        "tracking_p95_rad": {
+          "legs": 0.169,
+          "waist": 0.095,
+          "arms": 0.643
+        },
+        "start_step_rad": {
+          "legs": 0.524,
+          "waist": 0.154,
+          "arms": 0.736
+        },
+        "start_step_joint": "right_shoulder_yaw",
+        "start_peak_vel": {
+          "legs": 2.92,
+          "waist": 2.27,
+          "arms": 10.13
+        },
+        "standing_peak_vel": 0.0,
+        "wave_peak_arm_vel": 10.13,
+        "max_gap_ms": 22.3,
+        "max_time_drift_ms": 5.2,
+        "backlog_ticks": 0,
+        "realtime_ok": true,
+        "handover_gap_ms": 94.1
+      }
+    },
+    "checks": {
+      "both confirmed": true,
+      "end reasons": true,
+      "start skew": true,
+      "body skew": true,
+      "waved": true,
+      "no deploy self-stop": true,
+      "no fall": true,
+      "back in the planner": true,
+      "real time": true,
+      "stop spread": true
+    },
+    "pass": true
+  },
+  "stop_222": {
+    "reply": "Synchronized run 76577a79 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
+    "results": {
+      "222": "confirmed",
+      "224": "confirmed"
+    },
+    "why": "robot 222: stopped_local",
+    "start_skew_s": 5.9604644775390625e-06,
+    "report_skew": "target",
+    "clock": "clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
+    "stop_after_s": {
+      "224": 0.07334033807273954,
+      "222": 0.01618122507352382
+    },
+    "other_stops_after_s": 0.07334033807273954,
+    "end_reason": {
+      "224": "stopped_by_request",
+      "222": "stopped_local"
+    },
+    "deploy_stopped_itself": {
+      "224": false,
+      "222": false
+    },
+    "robots": {
+      "224": {
+        "moved": true,
+        "fell": false,
+        "max_tilt_deg": 5.46,
+        "min_pelvis_z_m": 0.76,
+        "back_in_planner": true,
+        "arm_body_contact_ticks": 170,
+        "arm_arm_contact_ticks": 0,
+        "tracking_p95_rad": {
+          "legs": 0.193,
+          "waist": 0.092,
+          "arms": 0.577
+        },
+        "start_step_rad": {
+          "legs": 0.524,
+          "waist": 0.154,
+          "arms": 0.736
+        },
+        "start_step_joint": "right_shoulder_yaw",
+        "start_peak_vel": {
+          "legs": 2.92,
+          "waist": 2.27,
+          "arms": 10.13
+        },
+        "standing_peak_vel": 0.0,
+        "wave_peak_arm_vel": 10.13,
+        "max_gap_ms": 21.0,
+        "max_time_drift_ms": 1.9,
+        "backlog_ticks": 0,
+        "realtime_ok": true,
+        "handover_gap_ms": 118.6
+      },
+      "222": {
+        "moved": true,
+        "fell": false,
+        "max_tilt_deg": 5.47,
+        "min_pelvis_z_m": 0.759,
+        "back_in_planner": true,
+        "arm_body_contact_ticks": 125,
+        "arm_arm_contact_ticks": 0,
+        "tracking_p95_rad": {
+          "legs": 0.17,
+          "waist": 0.092,
+          "arms": 0.63
+        },
+        "start_step_rad": {
+          "legs": 0.524,
+          "waist": 0.154,
+          "arms": 0.736
+        },
+        "start_step_joint": "right_shoulder_yaw",
+        "start_peak_vel": {
+          "legs": 2.92,
+          "waist": 2.27,
+          "arms": 10.13
+        },
+        "standing_peak_vel": 0.0,
+        "wave_peak_arm_vel": 10.13,
+        "max_gap_ms": 21.5,
+        "max_time_drift_ms": 6.4,
+        "backlog_ticks": 0,
+        "realtime_ok": true,
+        "handover_gap_ms": 94.2
+      }
+    },
+    "checks": {
+      "both confirmed": true,
+      "end reasons": true,
+      "start skew": true,
+      "body skew": true,
+      "waved": true,
+      "no deploy self-stop": true,
+      "no fall": true,
+      "back in the planner": true,
+      "real time": true,
+      "stop spread": true
+    },
+    "pass": true
+  },
+  "stop_all": {
+    "reply": "Synchronized run 3caa1f7b of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
+    "results": {
+      "224": "confirmed",
+      "222": "confirmed"
+    },
+    "why": "stop all",
+    "start_skew_s": 0.00016617774963378906,
+    "report_skew": "target",
+    "clock": "clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
+    "stop_after_s": {
+      "224": 0.027035866980440915,
+      "222": 0.02695876406505704
+    },
+    "other_stops_after_s": 0.027035866980440915,
+    "end_reason": {
+      "224": "stopped_by_request",
+      "222": "stopped_by_request"
+    },
+    "deploy_stopped_itself": {
+      "224": false,
+      "222": false
+    },
+    "robots": {
+      "224": {
+        "moved": true,
+        "fell": false,
+        "max_tilt_deg": 5.39,
+        "min_pelvis_z_m": 0.76,
+        "back_in_planner": true,
+        "arm_body_contact_ticks": 183,
+        "arm_arm_contact_ticks": 0,
+        "tracking_p95_rad": {
+          "legs": 0.193,
+          "waist": 0.093,
+          "arms": 0.577
+        },
+        "start_step_rad": {
+          "legs": 0.524,
+          "waist": 0.154,
+          "arms": 0.736
+        },
+        "start_step_joint": "right_shoulder_yaw",
+        "start_peak_vel": {
+          "legs": 2.92,
+          "waist": 2.27,
+          "arms": 10.13
+        },
+        "standing_peak_vel": 0.0,
+        "wave_peak_arm_vel": 10.13,
+        "max_gap_ms": 21.7,
+        "max_time_drift_ms": 1.7,
+        "backlog_ticks": 0,
+        "realtime_ok": true,
+        "handover_gap_ms": 118.7
+      },
+      "222": {
+        "moved": true,
+        "fell": false,
+        "max_tilt_deg": 5.46,
+        "min_pelvis_z_m": 0.759,
+        "back_in_planner": true,
+        "arm_body_contact_ticks": 127,
+        "arm_arm_contact_ticks": 0,
+        "tracking_p95_rad": {
+          "legs": 0.17,
+          "waist": 0.092,
+          "arms": 0.63
+        },
+        "start_step_rad": {
+          "legs": 0.524,
+          "waist": 0.154,
+          "arms": 0.736
+        },
+        "start_step_joint": "right_shoulder_yaw",
+        "start_peak_vel": {
+          "legs": 2.92,
+          "waist": 2.27,
+          "arms": 10.13
+        },
+        "standing_peak_vel": 0.0,
+        "wave_peak_arm_vel": 10.13,
+        "max_gap_ms": 21.6,
+        "max_time_drift_ms": 7.6,
+        "backlog_ticks": 0,
+        "realtime_ok": true,
+        "handover_gap_ms": 87.1
+      }
+    },
+    "checks": {
+      "both confirmed": true,
+      "end reasons": true,
+      "start skew": true,
+      "body skew": true,
+      "waved": true,
+      "no deploy self-stop": true,
+      "no fall": true,
+      "back in the planner": true,
+      "real time": true,
+      "stop spread": true
+    },
+    "pass": true
+  }
+}
