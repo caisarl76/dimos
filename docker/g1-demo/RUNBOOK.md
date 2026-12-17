@@ -249,6 +249,7 @@ One act takes about 57 s with `bad_hit` or `catch_long` and about 62 s with `kis
 | `i` | `stop_motion`, as in the key console; the loop then waits for `s` |
 | `8` `2` `4` `6` | walk forward, walk backward, turn left, turn right. Only while the loop waits, and only if the blueprint runs with `--sonicmotionplayer.walk-enabled=true`. A key is a switch: one short press starts the walk (0.30 m/s, 0.20 rad/s), the same key again (or any key that is not a walk key) stops it, another walk key changes the direction. Do not hold a key: a held key, or keys pressed fast, stop the walk, and a new walk starts only 1 s after the last walk key. A walk stops by itself after `--walk-max-s` (5 s); press the key again to go on |
 | `5` or SPACE | stand (stop walking) at once |
+| `d` `g` | with `--greeter` (the `event` command): choose the dances (`d`) or the greeter acts (`g`). The running act plays to its end, without the `--after` motion, and nothing new starts; `s` then starts the chosen acts from the first one |
 | `q` or Ctrl-C | closes the console only; a running dance goes on to its end |
 
 The loop also waits (it prints `WAITING (<why>); s goes on`) when a dance does not start, when a dance does not play to its end with `control returned to SONIC's planner` in its result (a failure, and also a stop with `i`), when no stop notice comes in 120 s, when the MCP stream is down, and when the show time is over. After `p`, press `i` before `s`. After `i`, wait for the `WAITING (... stopped at ...)` line, then press `s`. `w` then `s` during a dance: the show goes on with the next act, without the `--after` motion. If the reason says the operator must engage again, run `pc2-dance.sh engage`, then press `s`. A voice line that fails is printed and the dance still plays. `w` during a voice line: no dance starts, and the same act plays again after `s`.
@@ -268,7 +269,13 @@ The loop also waits (it prints `WAITING (<why>); s goes on`) when a dance does n
 
 Walking (`walk-enabled`): start the blueprint with `--sonicmotionplayer.walk-enabled=true`. The same blueprint runs the show, the greeter acts and the walk: there is no need to start it again for walking (until the first walk key it sends the same bytes as without the option). Do not set `walk-burst-s` for the walk keys: with a burst shorter than 0.4 s the robot starts and stops and does not walk (seen on 224 with 0.1 s); the console then ends the walk and says so. The reply to a walk key shows the speed (`Walking forward at 0.3 m/s for up to 0.8 s`). A walk is refused while a dance runs, before `engage`, after a dance that did not end clean, and when the deploy's feedback has no heading. A dance (and `disengage`) is refused while the robot walks and for 2 s after it; `s` first makes the robot stand. Until the first walk key after an engage or a dance, the blueprint sends the same bytes as without `walk-enabled`. After a walk the robot holds the heading it has when it stops, until the next dance or engage. The first walk is refused if the robot's heading is more than 0.3 rad from the planner's reference heading (`--sonicmotionplayer.walk-heading-tol`). While a walk is on, the console repeats the walk call every 0.2 s and each call is in force for 0.8 s: if the console or the blueprint dies while walking, the robot stands within 1 s. When the blueprint ends a walk itself (an engage, the deploy out of planner control, a safety check), the console's repeats are refused and it prints why: press the key again. The console runs on PC2, so a frozen ssh link does not stop it: the walk then ends at `--walk-max-s`. The speed is `--sonicmotionplayer.walk-speed` (0.10 to 0.30 m/s, default 0.30: the user's choice for the show; `sonic_navigation` commissioned 0.10 to 0.20 on robot 222). The robot needs about a step to stand after a stop: keep 1 m clear ahead of it. Follow the hardware test order in `docs/superpowers/specs/2026-12-16-g1-224-show-design.md` (first step: `--sonicmotionplayer.walk-burst-s=0.1 --sonicmotionplayer.walk-speed=0.10` on the blueprint and `--walk-max-s 0.1` on the console: one press is one 0.1 s burst).
 
-Greeter acts (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
+The event in one console (224): the dances and the greeter acts, with the settings of the two commands on this page. `d` or `g` chooses, `s` starts. The greeter acts have no time limit: they go on until `w`, `d` or `e` (`e` there ends the loop without a closing). A new show always starts at the first act (`bad_hit`): after the show time, after `e`, and after `d` or `g`. `w` then `s` goes on with the next act. Options of `show` can follow, e.g. `--walk-max-s 3`; `SHOW_LINES_DIR` names another lines folder.
+
+```
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
+```
+
+Greeter acts alone (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
 
 ```
 docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 3 greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance greet_wave:16_wave_aix --lines-dir ~/jihun/show-lines
@@ -281,6 +288,8 @@ docker/g1-demo/pc2-dance.sh show --no-music --line-with-dance --shuffle --gap-s 
 | `--line-delay-s N` | with `--line-with-dance`: wait this long after the motion is accepted [0] |
 | `--shuffle` | a fresh random order each cycle, never the same act twice in a row |
 | `--gap-s N` | rest after each act [0] |
+| `--greeter ACT...` | a second set of acts for the `g` key, played as the greeter command above plays them, with no time limit. Give it after the dances |
+| `--greeter-gap-s N` | rest after a greeter act [3] |
 
 Checked on a workstation against the fake deploy only (2026-12-16); not yet run on a robot.
 

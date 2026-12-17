@@ -27,6 +27,8 @@ waits for the motion's stop notice. The loop starts nothing until `s` is pressed
        (--closing); the show is over. SONIC still stands the robot: only the operator stops it
        (s does nothing while the show ends; w, p or i cancels the ending)
     q  quit this console only (a running dance goes on to its end)
+    d g  with --greeter: choose the dances (d) or the greeter acts (g). The running act plays to
+       its end, nothing new starts; s then starts the chosen acts from the first one
     8 2 4 6  walk forward, walk backward, turn left, turn right: only while the loop waits, and
        only if the blueprint runs with --sonicmotionplayer.walk-enabled=true. A key is a switch:
        one short press starts the walk, the same key again (or 5) stops it, another walk key
@@ -45,12 +47,18 @@ fresh random order each cycle):
     python -m dimos.robot.unitree.g1.sonic_show --no-music --line-with-dance --shuffle \
         --gap-s 3 greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
         greet_wave:11_wave
+
+Both in one console (the keys d and g choose; the greeter acts have no time limit):
+
+    python -m dimos.robot.unitree.g1.sonic_show bad_hit:12_dance_bad catch_long:13_dance_catch \
+        --greeter greet_invite:06_invite greet_take:07_take
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 import itertools
 import math
 from pathlib import Path
@@ -126,8 +134,35 @@ def speaker(command: str, lines_dir: str, volume: int) -> Callable[[str], str | 
     return speak
 
 
+@dataclass
+class Program:
+    """A set of acts and the way the loop plays them."""
+
+    name: str
+    acts: list[Act]
+    music: bool = True  # the acts play with their music
+    # The line starts line_delay_s after the dance is accepted (the player first holds the start
+    # pose), not before it: for acts without music.
+    line_with_dance: bool = False
+    line_delay_s: float = 0.0
+    shuffle: bool = False  # a fresh random order each cycle, as the greeter
+    gap_s: float = 0.0  # rest after an act
+    # A motion without music after each act that ended clean (the answer to the applause). Not
+    # after an act the operator made the last one with w, p, i, e, d or g.
+    after: str | None = None
+    # The e key: after the running act, this motion plays without music while its line is heard,
+    # then the show is over.
+    closing: Act | None = None
+    duration_s: float = 300.0  # the show time from the first s; math.inf: no limit
+    act_s: float = 50.0  # an act starts only if this much show time is left
+
+    def order(self) -> Iterator[Act]:
+        return shuffled(self.acts, random.Random()) if self.shuffle else itertools.cycle(self.acts)
+
+
 class Show:
-    """The loop: one act at a time while `go` is set. `acts` repeat in order, forever."""
+    """The loop: one act at a time while `go` is set. The acts of the chosen program repeat,
+    forever. A new show (after the show time, after e, after d or g) starts at the first act."""
 
     def __init__(
         self,
@@ -147,29 +182,33 @@ class Show:
         after: str | None = None,
         closing: Act | None = None,
         closing_delay_s: float = 1.5,
+        greeter: Program | None = None,
     ) -> None:
-        self.acts = acts
+        # The programs by their key. d: the acts given here; g: the greeter acts, if any.
+        self.programs = {
+            "d": Program(
+                "the dances" if greeter else "the acts",
+                acts,
+                music,
+                line_with_dance,
+                line_delay_s,
+                shuffle,
+                gap_s,
+                after,
+                closing,
+                duration_s,
+                act_s,
+            )
+        }
+        if greeter is not None:
+            self.programs["g"] = greeter
+        self.program = self.programs["d"]
         self.start = start
         self.speak = speak
         self.stream = stream
         self.say = say
-        self.duration_s = duration_s
-        self.act_s = act_s  # an act starts only if this much show time is left
         self.timeout_s = timeout_s  # no stop notice this long after a start: stop waiting
-        self.gap_s = gap_s  # rest after an act
-        self.shuffle = shuffle  # a fresh random order each cycle, as the greeter
-        # The line starts line_delay_s after the dance is accepted (the player first holds the
-        # start pose), not before it: for acts without music.
-        self.line_with_dance = line_with_dance
-        self.line_delay_s = line_delay_s
-        self.music = music  # the acts play with their music
-        # A motion without music after each act that ended clean (the answer to the applause).
-        # Not after an act the operator made the last one with w, p, i or e.
-        self.after = after
-        # The e key: after the running act, this motion plays without music while its line is
-        # heard (the line starts closing_delay_s after the motion is accepted), then the show
-        # is over.
-        self.closing = closing
+        # The closing line starts this long after its motion is accepted.
         self.closing_delay_s = closing_delay_s
         self.go = threading.Event()
         self.end = threading.Event()  # e: the closing is pending or plays
@@ -178,8 +217,12 @@ class Show:
         # check (nothing starts) or after play_motion has answered (the key's stop finds the
         # motion). A key waits for a start in flight (play_motion answers in about 20 ms).
         self._order = threading.Lock()
-        self._cut = False  # w, p, i or e during the act: no --after motion
+        self._cut = False  # w, p, i, e, d or g during the act: no --after motion
         self._t0: float | None = None  # the show clock: from the first `s`, waits included
+        self._fresh = True  # the next act is the program's first: a new show
+        # Goes up with each choice (d, g), under _order. What the loop took before a choice
+        # (an act, its line, its --after motion, a closing) starts nothing after it.
+        self._gen = 0
 
     def resume(self) -> None:
         if self.end.is_set():
@@ -197,6 +240,26 @@ class Show:
             self.end.clear()
         self.say(
             f"WAITING ({why}); s goes on" + ("; the ending (e) is cancelled" if ending else "")
+        )
+
+    def select(self, key: str) -> None:
+        """d or g: choose the program. As w, the running act plays to its end and nothing new
+        starts; s then starts the chosen acts from the first one."""
+        if "g" not in self.programs:
+            self.say(f"key {key!r} does nothing: this console was started without --greeter")
+            return
+        program = self.programs[key]
+        with self._order:
+            self.go.clear()
+            self._cut = True
+            ending = self.end.is_set()
+            self.end.clear()
+            self.program = program
+            self._fresh = True
+            self._gen += 1
+        self.say(
+            f"WAITING ({key}: {program.name} chosen); s starts them from the first act"
+            + ("; the ending (e) is cancelled" if ending else "")
         )
 
     def finish(self) -> None:
@@ -225,17 +288,19 @@ class Show:
         line: str = "",
         delay_s: float = 0.0,
         gate: threading.Event | None = None,
+        gen: int | None = None,
     ) -> tuple[bool, bool]:
         """Start one motion and wait for its end: (it started, it played to its end and SONIC's
         planner has the robot). Otherwise the loop is on hold. `line` starts delay_s after the
         motion is accepted. `gate` (self.go; self.end for the closing): cleared by a wait key
-        before the start, nothing starts."""
+        before the start, nothing starts. `gen`: the choice (d, g) the motion belongs to; after
+        another choice, nothing starts."""
         gate = gate or self.go
         reply: str | None = None
         for _ in range(4):  # after a walk the player first lets the robot stand
             with self._order:
-                if self.quit.is_set() or not gate.is_set():
-                    break  # w, p, i (or e, for an act) before the start: nothing starts
+                if self.quit.is_set() or not gate.is_set() or gen not in (None, self._gen):
+                    break  # w, p, i, d, g (or e, for an act) before the start: nothing starts
                 self.stream.ended.clear()
                 self.stream.result = None
                 try:
@@ -246,6 +311,8 @@ class Show:
                 break
         if reply is None or (JUST_WALKED in reply and not gate.is_set()):
             return False, False  # held before anything started
+        if JUST_WALKED in reply and gen not in (None, self._gen):
+            return False, False  # another choice came while the robot was made to stand
         if not reply.startswith(STARTED):
             self.hold(f"{motion} not started: {reply}")
             return False, False
@@ -273,19 +340,26 @@ class Show:
         """The e key's ending: the closing motion with its line, then the show is over. `end`
         stays set meanwhile: s and a second e do nothing, and w, p or i (or a failure) cancels."""
         self._t0 = None
-        if self.closing is not None:
+        with self._order:
+            closing, gen = self.program.closing, self._gen
+        if closing is not None:
             if self.stream.up.wait(UP_WAIT_S):
-                self._play(self.closing[0], False, self.closing[1], self.closing_delay_s, self.end)
+                self._play(closing[0], False, closing[1], self.closing_delay_s, self.end, gen)
             else:
                 self.say("the MCP stream is down: no closing")
-        if self.end.is_set():  # not cancelled, and the closing ended clean
-            self.end.clear()
+        with self._order:
+            # Not cancelled, the closing ended clean, and no other choice since: an e after a
+            # d or g is a new ending, for the loop's next turn.
+            over = self.end.is_set() and gen == self._gen
+            if over:
+                self.end.clear()
+                self._fresh = True
+        if over:
             self.say("THE SHOW IS OVER (e). SONIC still stands the robot; s starts a new show")
 
     def run(self) -> None:
-        acts: Iterator[Act] = (
-            shuffled(self.acts, random.Random()) if self.shuffle else itertools.cycle(self.acts)
-        )
+        program = self.program
+        acts = program.order()
         act = next(acts)
         while not self.quit.is_set():
             if self.end.is_set():
@@ -293,13 +367,30 @@ class Show:
                 continue
             if not self.go.wait(_POLL_S):
                 continue
-            now = time.monotonic()
-            if self._t0 is None:
-                self._t0 = now
-            if now - self._t0 + self.act_s > self.duration_s:
-                self._t0 = None
-                self.hold(
-                    f"the show time of {self.duration_s:g} s is over; a new show starts with s"
+            # One step with the keys: a wait key or a choice comes either before it (nothing
+            # of this turn starts) or after it (it stops what this turn started).
+            with self._order:
+                if not self.go.is_set():
+                    continue
+                if self._fresh:  # a new show: the chosen program, from its first act
+                    self._fresh = False
+                    self._t0 = None
+                    program = self.program
+                    acts = program.order()
+                    act = next(acts)
+                gen = self._gen
+                now = time.monotonic()
+                if self._t0 is None:
+                    self._t0 = now
+                over = now - self._t0 + program.act_s > program.duration_s
+                if over:  # as hold(), and the next s starts a new show
+                    self._fresh = True
+                    self.go.clear()
+                    self._cut = True
+            if over:
+                self.say(
+                    f"WAITING (the show time of {program.duration_s:g} s is over; a new show "
+                    "starts with s); s goes on"
                 )
                 continue
             if not self.stream.up.wait(UP_WAIT_S):
@@ -307,21 +398,25 @@ class Show:
                 continue
             motion, line = act
             self._cut = False
-            if line and not self.line_with_dance:
+            if line and not program.line_with_dance and self.go.is_set() and gen == self._gen:
                 self._speak(line)
-            if not self.go.is_set():
+            if not self.go.is_set() or gen != self._gen:
                 continue  # w during the line: the same act plays again after s
             started, clean = self._play(
-                motion, self.music, line if self.line_with_dance else "", self.line_delay_s
+                motion,
+                program.music,
+                line if program.line_with_dance else "",
+                program.line_delay_s,
+                gen=gen,
             )
             if started:
                 act = next(acts)
             if not clean:
                 continue
-            if self.after and not self._cut and self.go.is_set():
-                if not self._play(self.after, False)[1]:
+            if program.after and not self._cut and self.go.is_set():
+                if not self._play(program.after, False, gen=gen)[1]:
                     continue
-            self.quit.wait(self.gap_s)
+            self.quit.wait(program.gap_s)
 
 
 class ShowConsole(Console):
@@ -346,6 +441,14 @@ class ShowConsole(Console):
                 "    i        stop_motion    returns to the start pose now; the loop waits",
                 "    e        end: the running act plays to its end, then the closing line and",
                 "             its motion; the show is over (SONIC still stands the robot)",
+                *(
+                    [
+                        "    d g      choose the dances (d) or the greeter acts (g): the running",
+                        "             act plays to its end; s starts the chosen acts from the first",
+                    ]
+                    if "g" in self.show.programs
+                    else []
+                ),
                 "    8 2 4 6  walk forward / backward, turn left / right, while the loop waits:",
                 "             one short press starts, the same key again stops, another key",
                 "             changes the direction (a held key stops the walk); it stops by",
@@ -358,7 +461,8 @@ class ShowConsole(Console):
         )
 
     def ready_line(self) -> str:
-        return "READY: keys are live: s w e p i q 8 2 4 6 5 SPACE"
+        choose = " d g" if "g" in self.show.programs else ""
+        return f"READY: keys are live: s w e{choose} p i q 8 2 4 6 5 SPACE"
 
     def walk(self, direction: str) -> threading.Thread | None:
         """One walk key: start, stop or change the walk. None when nothing is sent.
@@ -471,6 +575,9 @@ class ShowConsole(Console):
         if ch == "e":
             self.show.finish()
             return None
+        if ch in "dg":
+            self.show.select(ch)
+            return None
         if ch in KEYS:
             self.show.hold(ch)
         return super().press(ch)
@@ -516,6 +623,15 @@ def main() -> None:
         help="a walk switched on with 8 2 4 6 stops by itself after this long",
     )
     p.add_argument("--gap-s", type=float, default=0.0, help="rest after each act")
+    p.add_argument(
+        "--greeter",
+        nargs="+",
+        type=parse_act,
+        metavar="ACT",
+        help="a second set of acts, chosen with the g key (d: back to the acts above): no music,\n"
+        "the line with the gesture, a fresh random order each cycle, no time limit",
+    )
+    p.add_argument("--greeter-gap-s", type=float, default=3.0, help="rest after a greeter act")
     p.add_argument("--shuffle", action="store_true", help="a fresh random order each cycle")
     p.add_argument(
         "--line-with-dance",
@@ -547,6 +663,16 @@ def main() -> None:
         after=a.after,
         closing=a.closing,
         closing_delay_s=a.closing_delay_s,
+        greeter=a.greeter
+        and Program(
+            "the greeter acts",
+            a.greeter,
+            music=False,
+            line_with_dance=True,
+            shuffle=True,
+            gap_s=a.greeter_gap_s,
+            duration_s=math.inf,
+        ),
     )
     console = ShowConsole(url, show, walk_max_s=a.walk_max_s)
     show.say = console.say  # one print lock for the keys' replies and the loop's lines

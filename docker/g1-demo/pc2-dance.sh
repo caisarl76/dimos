@@ -21,6 +21,11 @@
 #                                                  8 2 4 6 walk and turn while the loop waits (run
 #                                                  with --sonicmotionplayer.walk-enabled=true),
 #                                                  5 or SPACE stand.
+#   PC2           pc2-dance.sh event [options]     the 12/23 event on 224 in one show console: the
+#                                                  three dances (key d) and the greeter acts (key g;
+#                                                  no time limit). d or g chooses, s starts from
+#                                                  the first act. Options as for show, e.g.
+#                                                  --walk-max-s 3
 #   PC2           pc2-dance.sh pause               the dance slows to a stop and holds that pose
 #   PC2           pc2-dance.sh return              pause, then return to the start pose, then planner
 #   PC2           pc2-dance.sh freeze              NOT YET VALIDATED ON HARDWARE: starts slowing down at
@@ -102,6 +107,15 @@ case ${1:-} in
   show)
     exec "$PYTHON" -m dimos.robot.unitree.g1.sonic_show "${@:2}"
     ;;
+  event)
+    # bad_hit first: only its line greets. The kit and the lines are the show's folders on 224.
+    exec "$PYTHON" -m dimos.robot.unitree.g1.sonic_show \
+      bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss \
+      --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 \
+      --lines-dir "${SHOW_LINES_DIR:-$HOME/jihun/show-lines}" \
+      --greeter greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
+      greet_wave:16_wave_aix "${@:2}"
+    ;;
   play)
     [[ -n ${2:-} ]] || { echo "usage: $0 play <name> [--no-music]" >&2; exit 2; }
     music=true
@@ -121,7 +135,7 @@ case ${1:-} in
     dimos stop
     ;;
   *)
-    sed -n '2,33p' "$0" >&2
+    sed -n '2,38p' "$0" >&2
     exit 2
     ;;
 esac

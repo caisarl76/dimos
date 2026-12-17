@@ -14,6 +14,7 @@
 
 import argparse
 from collections.abc import Callable
+import math
 import sys
 import threading
 import time
@@ -24,6 +25,7 @@ import pytest
 from dimos.robot.unitree.g1.sonic_show import (
     CLEAN,
     STARTED,
+    Program,
     Show,
     ShowConsole,
     _walk_max,
@@ -580,3 +582,165 @@ def test_speaker_plays_the_wav_and_reports_a_failure() -> None:
 def test_parse_act() -> None:
     assert parse_act("bad_hit:12_bad") == ("bad_hit", "12_bad")
     assert parse_act("wave_x3") == ("wave_x3", "")
+
+
+# ---------------------------------------------------------------- two programs: d and g
+
+GREETS = [("greet_invite", "06_invite"), ("greet_take", "07_take")]
+
+
+def _greeter(**kwargs: Any) -> Program:
+    """The greeter acts as main() makes them, without the shuffle (a fixed order to assert)."""
+    settings: dict[str, Any] = dict(music=False, line_with_dance=True, duration_s=math.inf)
+    return Program("the greeter acts", GREETS, **(settings | kwargs))
+
+
+def test_a_new_show_starts_at_the_first_act_after_the_show_time_and_after_e() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(duration_s=1.0, act_s=0.8)  # one act at 0 s; at 0.3 s the time is over
+    show.resume()
+    _until(lambda: any("show time" in line for line in robot.said))
+    assert robot.events == ["line 12_bad", "dance bad_hit"] and not show.go.is_set()
+    robot.events.clear()
+    show.resume()  # a new show: bad_hit again, not catch_long, the next in order
+    _until(lambda: len(robot.events) >= 2)
+    assert robot.events[:2] == ["line 12_bad", "dance bad_hit"]
+    show.finish()  # e: no closing was given, the show is over after this dance
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said))
+    robot.events.clear()
+    show.resume()
+    _until(lambda: len(robot.events) >= 2)
+    show.quit.set()
+    assert robot.events[:2] == ["line 12_bad", "dance bad_hit"]
+
+
+def test_a_choice_and_s_during_a_voice_line_start_the_chosen_acts_not_the_old_dance() -> None:
+    robot = _Robot(dance_s=0.2)
+    speaking, go_on = threading.Event(), threading.Event()
+
+    def speak(line: str) -> str | None:
+        robot.events.append(f"line {line}")
+        speaking.set()
+        go_on.wait(5)
+        return None
+
+    robot.speak = speak  # type: ignore[method-assign]
+    show = robot.show(greeter=_greeter())
+    show.resume()
+    assert speaking.wait(5)  # the line of bad_hit is heard
+    show.select("g")
+    show.resume()  # both keys before the line ends
+    go_on.set()
+    _until(lambda: len(robot.events) >= 2)
+    show.quit.set()
+    assert robot.events[:2] == ["line 12_bad", "motion greet_invite"]  # bad_hit never starts
+    assert "dance bad_hit" not in robot.events
+
+
+def test_d_then_e_while_a_closing_plays_is_a_new_ending_with_its_own_closing() -> None:
+    robot = _Robot(dance_s=0.4)
+    show = robot.show(closing=("closing_talk", "14_closing"), greeter=_greeter())
+    show.finish()  # e while waiting: the closing starts at once
+    _until(lambda: "motion closing_talk" in robot.events)
+    show.select("g")  # cancels the ending; the closing motion still plays to its end
+    show.finish()  # e in the greeter acts: no closing there
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said))
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events.count("motion closing_talk") == 1  # not played again for the greeter
+
+
+def test_g_lets_the_dance_end_then_s_plays_the_greeter_acts_and_d_goes_back() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="wave", greeter=_greeter())
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.select("g")
+    time.sleep(0.8)  # the dance ended at 0.3 s: no answer to the applause, nothing new
+    assert robot.events == ["line 12_bad", "dance bad_hit"] and not show.go.is_set()
+    assert any("dance bad_hit ended" in line for line in robot.said)
+    assert any("the greeter acts chosen" in line for line in robot.said)
+    robot.events.clear()
+    show.resume()
+    _until(lambda: len(robot.events) >= 4)
+    show.select("d")
+    # Without music, the line with its gesture (after the start), and no --after motion.
+    assert robot.events[0] == "motion greet_invite" and "line 06_invite" in robot.events[1:3]
+    assert "motion greet_take" in robot.events and "motion wave" not in robot.events
+    assert not any(e.startswith("dance") for e in robot.events)
+    _until(lambda: any("greet_take ended" in line for line in robot.said))
+    robot.events.clear()
+    show.resume()
+    _until(lambda: len(robot.events) >= 3)
+    show.quit.set()
+    assert robot.events[:3] == ["line 12_bad", "dance bad_hit", "motion wave"]  # the first dance
+
+
+def test_the_greeter_acts_have_no_time_limit_and_g_while_waiting_starts_nothing() -> None:
+    robot = _Robot(dance_s=0.05)
+    show = robot.show(duration_s=0.3, act_s=0.2, greeter=_greeter())
+    show.select("g")
+    time.sleep(0.4)
+    assert robot.events == []  # a choice is not a start
+    show.resume()
+    time.sleep(1.2)  # four times the dances' show time
+    assert len([e for e in robot.events if e.startswith("motion")]) >= 8
+    assert not any("show time" in line for line in robot.said)
+    show.select("d")  # the dances' show clock starts with their own first s, not before
+    time.sleep(0.4)
+    robot.events.clear()
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.quit.set()
+
+
+def test_e_in_the_greeter_acts_ends_the_loop_without_a_closing_and_g_cancels_an_ending() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(closing=("closing_talk", "14_closing"), greeter=_greeter())
+    show.select("g")
+    show.resume()
+    _until(lambda: "motion greet_invite" in robot.events)
+    show.finish()
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said))
+    assert "motion closing_talk" not in robot.events  # the closing belongs to the dances
+    assert not any(e == "motion greet_take" for e in robot.events)
+    robot.events.clear()
+    show.select("d")
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.finish()  # e during the dance, then g: the ending is cancelled, no closing plays
+    show.select("g")
+    time.sleep(0.8)
+    show.quit.set()
+    assert "motion closing_talk" not in robot.events and not show.end.is_set()
+    assert any("ending (e) is cancelled" in line for line in robot.said)
+
+
+def test_the_d_and_g_keys_choose_and_without_a_greeter_they_say_so() -> None:
+    said: list[str] = []
+    show = Show(ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), said.append)
+    console = ShowConsole("http://unused/mcp", show, out=said.append)
+    assert " d g" not in console.ready_line() and "d g" not in console.legend()
+    assert console.press("g") is None and show.program is show.programs["d"]
+    assert "without --greeter" in said[-1]
+    show.go.set()
+    show.end.set()
+    assert console.press("d") is None and "without --greeter" in said[-1]
+    assert show.go.is_set() and show.end.is_set()  # it changes nothing: no wait, no cancel
+    show.go.clear()
+    show.end.clear()
+
+    show = Show(
+        ACTS,
+        lambda m, music: STARTED,
+        lambda line: None,
+        _Stream(),
+        said.append,
+        greeter=_greeter(),
+    )
+    console = ShowConsole("http://unused/mcp", show, out=said.append)
+    assert "s w e d g p i q" in console.ready_line() and "d g" in console.legend()
+    show.go.set()
+    assert console.press("g") is None
+    assert show.program.name == "the greeter acts" and not show.go.is_set()
+    assert console.press("d") is None and show.program is show.programs["d"]
