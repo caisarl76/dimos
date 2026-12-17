@@ -47,8 +47,9 @@ from numpy.typing import NDArray
 from pydantic import Field
 import zmq
 
-from dimos.agents.annotation import skill
+from dimos.agents.annotation import current_skill_context, skill
 from dimos.agents.capabilities import CAP_MOVEMENT
+from dimos.agents.mcp.tool_stream import ToolStream
 from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
@@ -90,6 +91,7 @@ logger = setup_logger()
 R_OPEN = np.array([0.0, 0.724, 0.0, 0.4, 0.0, 0.4, 0.0], np.float32)
 L_OPEN = -R_OPEN  # Keeps the kit's -0.0 entries: the bytes match the kit's.
 TOOL = "play_motion"
+_PAUSED = "A motion is paused"  # the start of play_motion's reply then
 FRESH_S = 0.5  # Feedback older than this counts as lost; a flag older than this is stale.
 _COMMAND_REPEATS = 5
 _COMMAND_GAP_S = 0.1
@@ -460,6 +462,10 @@ class SonicMotionPlayer(Module):
         # stop, an engage, the deploy out of planner control, a per-tick check). A walk call of a
         # switch pressed before that (`since`) is refused: the operator presses the key again.
         self._walk_over = -math.inf
+        # The switch (`since`) of the last accepted walk call, and when that call's burst ends: a
+        # repeat that comes later does not start the walk again, as the robot already stands.
+        self._walk_since = 0.0
+        self._walk_until = -math.inf
         self._walk_t = -math.inf
         self._tracker: PlannerIntentTracker | None = None
         self._walked = False
@@ -771,13 +777,25 @@ class SonicMotionPlayer(Module):
             name: The motion's name, as in the dance kit's motion folder (for example "bad_hit").
             music: Play the motion's music on the robot speaker.
         """
+        reply = self._play_motion(name, music)
+        # The MCP server leaves a background skill's capability to the skill's tool stream. A
+        # refused call has no stream: it gives its hold back here, or walk stays refused until
+        # the next play. Its own name on the frame: clients must not take it for a motion's end.
+        # The replies below belong to a live stream, which now carries this call's token.
+        if not reply.startswith((f"{TOOL} started", f"{TOOL} is already running", _PAUSED)):
+            if (current_skill_context() or {}).get("acquire_token"):
+                ToolStream(f"{TOOL}_refused").stop()
+        return reply
+
+    def _play_motion(self, name: str, music: bool) -> str:
         if self._shutdown.is_set():
             return "The motion player is shutting down; nothing started."
         iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
         with self._lifecycle:
             if self._run is not None:
-                if self._run.session.phase in ("pausing", "paused"):
-                    return "A motion is paused; use stop_motion first. Nothing started."
+                if self._run.session.phase in ("pausing", "paused") and not self._run.reporting:
+                    self.start_tool(TOOL)  # The live stream takes over this call's hold.
+                    return f"{_PAUSED}; use stop_motion first. Nothing started."
                 if self._run.reporting:  # Its stream was detached: do not rebind to it.
                     return (
                         f"{self._run.name} is reporting its result; call play_motion again in a "
@@ -832,13 +850,19 @@ class SonicMotionPlayer(Module):
                     motion, speed=c.speed, ramp_s=c.ramp_s, return_s=c.return_s, look=c.look
                 )
                 body_t, body = self._body
-                fresh = body is not None and time.monotonic() - body_t < FRESH_S
+                # A deploy that never sent joints plays without the blend, as before it existed.
+                # One that did send them and stopped: the jump would come back unseen.
+                if c.enter_blend and body is not None and time.monotonic() - body_t >= FRESH_S:
+                    return (
+                        "The SONIC deploy stopped reporting the joint positions (body_q), so the "
+                        "way into the start pose is unknown. Nothing started."
+                    )
                 session = MotionSession(
                     player,
                     hold_s=c.hold_s,
                     settle_s=c.settle_s,
                     freeze_return_s=c.freeze_return_s,
-                    enter_joints=body if fresh and c.enter_blend else None,
+                    enter_joints=body if c.enter_blend else None,
                 )
             except ValueError as exc:
                 return f"Cannot play {name}: {exc}. Nothing started."
@@ -983,7 +1007,9 @@ class SonicMotionPlayer(Module):
     # ------------------------------------------------------------------ operator walking
 
     @skill(uses=[CAP_MOVEMENT])
-    def walk(self, direction: str, sent_at: float = 0.0, since: float = 0.0) -> str:
+    def walk(
+        self, direction: str, sent_at: float = 0.0, since: float = 0.0, max_s: float = 0.0
+    ) -> str:
         """Operator teleop between motions: walk slowly or turn in place for a short burst, then stand.
 
         Works only when the module was started with walk_enabled, SONIC control is engaged and no
@@ -996,7 +1022,10 @@ class SonicMotionPlayer(Module):
                 move: a call that arrives late, or after a later stop or walk, is refused.
             since: for a caller that repeats the call to keep a walk on: its time.monotonic()
                 when the operator switched this walk on. The call is refused when the walk was
-                ended after that by a stop, an engage or a safety check, and after 30 s.
+                ended after that by a stop, an engage or a safety check, when it comes after the
+                last call's burst has run out, and after max_s.
+            max_s: with since: the walk ends this long after it, whatever is sent (at most and
+                by default 30).
         """
         now = time.monotonic()
         if direction == "stop":
@@ -1052,18 +1081,27 @@ class SonicMotionPlayer(Module):
             with self._walk_lock:
                 if sent_at <= self._walk_cancel:
                     return "A later stop or walk came first; nothing sent."
-                if since and not (self._walk_over < since <= sent_at <= since + _WALK_SWITCH_S):
-                    return (
-                        "This walk was ended (a stop, an engage, a safety check or the "
-                        f"{_WALK_SWITCH_S:g} s limit); press the walk key again. Nothing sent."
-                    )
+                now = time.monotonic()
+                until = sent_at + c.walk_burst_s
+                if since:
+                    limit = max_s if 0 < max_s <= _WALK_SWITCH_S else _WALK_SWITCH_S
+                    over = since == self._walk_since and now >= self._walk_until
+                    if (
+                        over
+                        or since < self._walk_since
+                        or not self._walk_over < since <= sent_at < since + limit
+                    ):
+                        return (
+                            "This walk was ended (a stop, an engage, a safety check, a late "
+                            f"repeat or the {limit:g} s limit); press the walk key again. "
+                            "Nothing sent."
+                        )
+                    until = min(until, since + limit)
+                    self._walk_since = since
+                self._walk_until = until
                 self._walk_cancel = sent_at
-                self._walk_t = time.monotonic()
-                self._walk = (
-                    signs[0] * c.walk_speed,
-                    signs[1] * c.walk_yaw_rate,
-                    sent_at + c.walk_burst_s,
-                )
+                self._walk_t = now
+                self._walk = (signs[0] * c.walk_speed, signs[1] * c.walk_yaw_rate, until)
         finally:
             self._lifecycle.release()
         rate = f"{c.walk_speed:g} m/s" if signs[0] else f"{c.walk_yaw_rate:g} rad/s"
@@ -1286,7 +1324,8 @@ class SonicMotionPlayer(Module):
             except Exception:
                 continue  # Undecodable, no flag or a bad one: the deploy is alive, nothing more.
             self._flag = (now, int(active), _ones(self._flag[2], active))
-            self._body = (now, _measured_joints(payload))
+            if (joints := _measured_joints(payload)) is not None:
+                self._body = (now, joints)
             if self.config.walk_enabled:
                 # The deploy out of planner control: its planner starts a new frame. Latched
                 # here, as the transmit thread sees only the last message.

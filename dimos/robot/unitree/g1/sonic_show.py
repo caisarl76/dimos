@@ -289,20 +289,28 @@ class Show:
         delay_s: float = 0.0,
         gate: threading.Event | None = None,
         gen: int | None = None,
+        after: bool = False,
     ) -> tuple[bool, bool]:
         """Start one motion and wait for its end: (it started, it played to its end and SONIC's
         planner has the robot). Otherwise the loop is on hold. `line` starts delay_s after the
         motion is accepted. `gate` (self.go; self.end for the closing): cleared by a wait key
         before the start, nothing starts. `gen`: the choice (d, g) the motion belongs to; after
-        another choice, nothing starts."""
+        another choice, nothing starts. `after`: the --after motion, which a wait key during its
+        act takes away, also when s came after it."""
         gate = gate or self.go
         reply: str | None = None
         for _ in range(4):  # after a walk the player first lets the robot stand
             with self._order:
                 if self.quit.is_set() or not gate.is_set() or gen not in (None, self._gen):
                     break  # w, p, i, d, g (or e, for an act) before the start: nothing starts
+                if after and self._cut:
+                    break
                 self.stream.ended.clear()
                 self.stream.result = None
+                # After the clear: a loss from here on sets `ended` again (GestureStream).
+                if not self.stream.up.is_set():
+                    reply = "the MCP stream is down, the motion's end could not be heard"
+                    break
                 try:
                     reply = self.start(motion, music)
                 except Exception as exc:
@@ -383,10 +391,10 @@ class Show:
                 if self._t0 is None:
                     self._t0 = now
                 over = now - self._t0 + program.act_s > program.duration_s
+                self._cut = over
                 if over:  # as hold(), and the next s starts a new show
                     self._fresh = True
                     self.go.clear()
-                    self._cut = True
             if over:
                 self.say(
                     f"WAITING (the show time of {program.duration_s:g} s is over; a new show "
@@ -397,7 +405,6 @@ class Show:
                 self.hold("the MCP stream is down; is the blueprint running?")
                 continue
             motion, line = act
-            self._cut = False
             if line and not program.line_with_dance and self.go.is_set() and gen == self._gen:
                 self._speak(line)
             if not self.go.is_set() or gen != self._gen:
@@ -413,9 +420,8 @@ class Show:
                 act = next(acts)
             if not clean:
                 continue
-            if program.after and not self._cut and self.go.is_set():
-                if not self._play(program.after, False, gen=gen)[1]:
-                    continue
+            if program.after and not self._play(program.after, False, gen=gen, after=True)[1]:
+                continue
             self.quit.wait(program.gap_s)
 
 
@@ -426,7 +432,7 @@ class ShowConsole(Console):
         self.walk_max_s = walk_max_s
         # The walk switch: the direction that is on ("" when off) and a count that goes up with
         # every change, so a repeat thread knows when another key took over.
-        self._walk_lock = threading.Lock()
+        self._walk_lock = threading.RLock()
         self._walk_on = ""
         self._walk_gen = 0
         self._walk_key = -math.inf  # the time of the last walk key
@@ -471,23 +477,26 @@ class ShowConsole(Console):
         stops the walk and none starts one: a walk starts (or changes direction) only after
         WALK_KEY_QUIET_S without a walk key. Holding a key, or pressing keys fast, ends with the
         robot standing."""
-        now = time.monotonic()
-        quiet = now - self._walk_key >= WALK_KEY_QUIET_S
-        self._walk_key = now
-        on = self._walk_on
-        if direction == "stop" or direction == on or (on and not quiet):
-            # Nothing to stop and a stop was just sent: a held key, not one stop call per repeat.
-            return self.stand() if on or quiet else None
-        if not quiet:
-            return None
-        if self.show.go.is_set():
-            self.say("the walk keys work only while the loop waits: press w first")
-            return None
+        # One step with a walk that ends by itself (_walk_repeat): a key meant to stop it must
+        # not find it gone and start the next one.
         with self._walk_lock:
+            now = time.monotonic()
+            quiet = now - self._walk_key >= WALK_KEY_QUIET_S
+            self._walk_key = now
+            on = self._walk_on
+            if direction == "stop" or direction == on or (on and not quiet):
+                # Nothing to stop and a stop was just sent: a held key, not a stop per repeat.
+                return self.stand() if on or quiet else None
+            if not quiet:
+                return None
+            if self.show.go.is_set():
+                self.say("the walk keys work only while the loop waits: press w first")
+                return None
             self._walk_gen += 1
-            gen = self._walk_gen
             self._walk_on = direction
-        thread = threading.Thread(target=self._walk_repeat, args=(direction, gen, now), daemon=True)
+            thread = threading.Thread(
+                target=self._walk_repeat, args=(direction, self._walk_gen, now), daemon=True
+            )
         thread.start()
         return thread
 
@@ -553,6 +562,8 @@ class ShowConsole(Console):
     def _send_walk(self, direction: str, sent_at: float, since: float = 0.0) -> str:
         try:
             arguments = {"direction": direction, "sent_at": sent_at, "since": since}
+            if since:  # the player ends the walk there too, also when the stop call is lost
+                arguments["max_s"] = self.walk_max_s
             text = _reply_text(self.call("tools/call", {"name": WALK, "arguments": arguments}))
         except Exception as exc:
             text = f"NO REPLY ({type(exc).__name__}); the robot stands when the last call ends"

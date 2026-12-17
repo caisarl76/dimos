@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 3b9af37a154f438d095cb8c6547925e39f853d8392e276ed3d337f272e9bafa5
+source_hash: 592752d31b40a878cccc3abd30f6c30c1673b59f4779785b4795df4a30d82cbd
 lang: ko
 ---
 
@@ -181,12 +181,14 @@ cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh show bad_hit:12_dance_bad c
 224에서 공연은 춤과 별도의 폴더를 쓴다. 복사본은 `~/jihun/dimos-show`(배포: `PC2_DANCE_DIR=jihun/dimos-show docker/g1-demo/pc2-dance.sh deploy pc2_1`), 키트는 `~/jihun/show-kit`(`motion/`: 춤 3개, `wave_x3`, 아래의 팔 모션. `music`과 `music_helper`는 `~/dance/kit`을 가리키는 링크), 멘트는 `~/jihun/show-lines`다. 공연용 blueprint(터미널 2):
 
 ```
-cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100
+cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1
 ```
+
+`--sonicdancepage.host=127.0.0.1`은 춤 페이지를 PC2 안에서만 열리게 한다. 이 옵션이 없으면 행사장 네트워크의 누구나 페이지에서 춤을 시작할 수 있다. 콘솔이 대기 중이고 사람이 로봇 옆에 있을 때도 마찬가지다.
 
 `bad_hit`을 첫 번째로 둔다: 이 춤의 멘트(`12_dance_bad`)만 "안녕하세요"로 시작한다. 두 번째와 세 번째 춤의 멘트에는 없다(사용자, 2026-12-17).
 
-모션의 시작: SONIC의 planner가 로봇을 세우는 자세는 kit의 시작 자세와 다르다. player는 deploy의 `g1_debug`(`body_q`)에서 로봇의 관절 값을 읽고, 모션 전 2 s 유지 구간 동안 명령 자세를 측정한 자세에서 시작 자세로 옮긴다(부드럽게, 1.3 s, 모션 0.3 s 전에 끝남). 로그의 `Start pose: blend from the measured joints` 줄에 가장 큰 관절 차이가 나온다. `body_q`가 없거나 `--sonicmotionplayer.enter-blend=false`이면 예전처럼 시작 자세를 바로 명령한다(로그: `Start pose: commanded at once, no blend`). 측정한 관절 하나가 시작 자세에서 1.0 rad보다 멀면 재생을 거부한다(`Cannot play ...: a measured joint is ... rad from the start pose`): 로봇이 planner가 세운 자세로 서 있지 않거나 feedback이 예상과 다르다는 뜻이다. 먼저 `cd ~/jihun/dimos-show && .venv/bin/python ~/jihun/show-kit/check_start_pose.py`로 확인한다(읽기 전용: 측정한 관절 값과 시작 자세를 나란히 출력한다).
+모션의 시작: SONIC의 planner가 로봇을 세우는 자세는 kit의 시작 자세와 다르다. player는 deploy의 `g1_debug`(`body_q`)에서 로봇의 관절 값을 읽고, 모션 전 2 s 유지 구간 동안 명령 자세를 측정한 자세에서 시작 자세로 옮긴다(부드럽게, 1.3 s, 모션 0.3 s 전에 끝남). 로그의 `Start pose: blend from the measured joints` 줄에 가장 큰 관절 차이가 나온다. `body_q`를 한 번도 보내지 않는 deploy이거나 `--sonicmotionplayer.enter-blend=false`이면 예전처럼 시작 자세를 바로 명령한다(로그: `Start pose: commanded at once, no blend`). 측정한 관절 하나가 시작 자세에서 1.0 rad보다 멀거나 deploy가 `body_q`를 보내다가 멈추면 재생을 거부한다(`Cannot play ...: a measured joint is ... rad from the start pose`, `The SONIC deploy stopped reporting the joint positions`): 로봇이 planner가 세운 자세로 서 있지 않거나 feedback이 예상과 다르다는 뜻이다. 먼저 `cd ~/jihun/dimos-show && .venv/bin/python ~/jihun/show-kit/check_start_pose.py`로 확인한다(읽기 전용: 측정한 관절 값과 시작 자세를 나란히 출력한다).
 
 act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 가장 긴 춤)이면 약 62 s 걸린다. 그래서 `--act-s 65`다. 300 s 동안 공연은 act 5개를 한다.
 
@@ -219,7 +221,7 @@ act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 
 | `--voice-volume N` | 0~100 [100] |
 | `--port N` | 127.0.0.1의 MCP 포트 [9990] |
 
-보행(`walk-enabled`): blueprint를 `--sonicmotionplayer.walk-enabled=true`로 시작한다. 공연, 그리터 act, 보행을 같은 blueprint로 한다: 보행 때문에 다시 시작할 필요가 없다(첫 보행 키 전까지는 옵션 없이 실행할 때와 같은 바이트를 보낸다). 보행 키를 쓸 때는 `walk-burst-s`를 주지 않는다: burst가 0.4 s보다 짧으면 로봇이 출발과 정지를 반복해서 걷지 못한다(224에서 0.1 s로 확인). 이때 콘솔이 보행을 끝내고 이유를 출력한다. 보행 키의 응답에 속도가 나온다(`Walking forward at 0.3 m/s for up to 0.8 s`). 춤이 재생 중일 때, `engage` 전, 직전 춤이 깨끗하게 끝나지 않았을 때, deploy feedback에 heading이 없을 때는 보행을 거부한다. 로봇이 걷는 동안과 그 뒤 2 s 동안은 춤(과 `disengage`)을 거부한다. `s`는 먼저 로봇을 세운다. engage나 춤 뒤 첫 보행 키를 누르기 전까지 blueprint는 `walk-enabled` 없이 실행할 때와 같은 바이트를 보낸다. 보행 뒤에는 다음 춤이나 engage까지 로봇이 멈춘 순간의 heading을 유지한다. 로봇의 heading이 planner의 기준 heading에서 0.3 rad보다 멀면 첫 보행을 거부한다(`--sonicmotionplayer.walk-heading-tol`). 보행이 켜져 있는 동안 콘솔은 0.2 s마다 walk 호출을 다시 보내고, 호출 하나는 0.8 s 동안만 유효하다. 그래서 걷는 중에 콘솔이나 blueprint가 죽으면 로봇은 1 s 안에 선다. blueprint가 스스로 보행을 끝내면(engage, deploy가 planner 제어에서 벗어남, 안전 검사) 콘솔의 반복 호출은 거부되고 콘솔이 이유를 출력한다. 키를 다시 누른다. 콘솔은 PC2에서 돌기 때문에 ssh 연결이 멈춰도 콘솔은 멈추지 않는다. 그때는 `--walk-max-s`에서 보행이 끝난다. 속도는 `--sonicmotionplayer.walk-speed`이다(0.10~0.30 m/s, 기본 0.30: 공연을 위한 사용자 결정. `sonic_navigation`이 222에서 확인한 범위는 0.10~0.20이다). 정지 뒤 로봇이 서기까지 한 걸음 정도가 필요하다: 로봇 앞 1 m를 비워 둔다. `docs/superpowers/specs/2026-12-16-g1-224-show-design.md`의 하드웨어 시험 순서를 따른다(첫 단계: blueprint에 `--sonicmotionplayer.walk-burst-s=0.1 --sonicmotionplayer.walk-speed=0.10`, 콘솔에 `--walk-max-s 0.1`: 한 번 누르면 0.1 s 한 번만 움직인다).
+보행(`walk-enabled`): blueprint를 `--sonicmotionplayer.walk-enabled=true`로 시작한다. 공연, 그리터 act, 보행을 같은 blueprint로 한다: 보행 때문에 다시 시작할 필요가 없다(첫 보행 키 전까지는 옵션 없이 실행할 때와 같은 바이트를 보낸다). 보행 키를 쓸 때는 `walk-burst-s`를 주지 않는다: burst가 0.4 s보다 짧으면 로봇이 출발과 정지를 반복해서 걷지 못한다(224에서 0.1 s로 확인). 이때 콘솔이 보행을 끝내고 이유를 출력한다. 보행 키의 응답에 속도가 나온다(`Walking forward at 0.3 m/s for up to 0.8 s`). 춤이 재생 중일 때, `engage` 전, 직전 춤이 깨끗하게 끝나지 않았을 때, deploy feedback에 heading이 없을 때는 보행을 거부한다. 로봇이 걷는 동안과 그 뒤 2 s 동안은 춤(과 `disengage`)을 거부한다. `s`는 먼저 로봇을 세운다. engage나 춤 뒤 첫 보행 키를 누르기 전까지 blueprint는 `walk-enabled` 없이 실행할 때와 같은 바이트를 보낸다. 보행 뒤에는 다음 춤이나 engage까지 로봇이 멈춘 순간의 heading을 유지한다. 로봇의 heading이 planner의 기준 heading에서 0.3 rad보다 멀면 첫 보행을 거부한다(`--sonicmotionplayer.walk-heading-tol`). 보행이 켜져 있는 동안 콘솔은 0.2 s마다 walk 호출을 다시 보내고, 호출 하나는 0.8 s 동안만 유효하며 `--walk-max-s`를 넘지 않는다(정지 호출이 사라져도 player가 이 제한을 지킨다). 앞 호출이 끝난 뒤에 온 반복 호출은 거부되므로, 응답이 느리면 보행이 끝난다. 그래서 걷는 중에 콘솔이나 blueprint가 죽으면 로봇은 1 s 안에 선다. blueprint가 스스로 보행을 끝내면(engage, deploy가 planner 제어에서 벗어남, 안전 검사) 콘솔의 반복 호출은 거부되고 콘솔이 이유를 출력한다. 키를 다시 누른다. 콘솔은 PC2에서 돌기 때문에 ssh 연결이 멈춰도 콘솔은 멈추지 않는다. 그때는 `--walk-max-s`에서 보행이 끝난다. 속도는 `--sonicmotionplayer.walk-speed`이다(0.10~0.30 m/s, 기본 0.30: 공연을 위한 사용자 결정. `sonic_navigation`이 222에서 확인한 범위는 0.10~0.20이다). 속도는 명령하는 값이고 잰 값이 아니다. 한 번 걷는 거리 전체를 가는 방향으로(뒤로 걸을 때는 뒤쪽도) 비워 둔다: 0.30 m/s로 `--walk-max-s` 5 s면 1.5 m이고 정지 거리(아직 재지 않음)가 더해지므로 2.5 m 이상이다. 운영자는 키로 더 일찍 세울 수 있지만, ssh 연결이 멈추면 세울 수 없다. `docs/superpowers/specs/2026-12-16-g1-224-show-design.md`의 하드웨어 시험 순서를 따른다(첫 단계: blueprint에 `--sonicmotionplayer.walk-burst-s=0.1 --sonicmotionplayer.walk-speed=0.10`, 콘솔에 `--walk-max-s 0.1`: 한 번 누르면 0.1 s 한 번만 움직인다).
 
 행사를 콘솔 하나로(224): 춤과 그리터 act를 이 페이지의 두 명령과 같은 설정으로 실행한다. `d`나 `g`로 고르고 `s`로 시작한다. 그리터 act에는 시간 제한이 없다: `w`, `d`, `e`를 누를 때까지 계속한다(여기서 `e`는 마무리 없이 루프만 끝낸다). 새 공연은 항상 첫 act(`bad_hit`)부터 시작한다: 공연 시간이 끝난 뒤, `e` 뒤, `d`나 `g` 뒤. `w` 뒤의 `s`는 다음 act로 이어 간다. 뒤에 `show`의 옵션을 붙일 수 있다(예: `--walk-max-s 3`). `SHOW_LINES_DIR`로 다른 멘트 폴더를 지정한다.
 

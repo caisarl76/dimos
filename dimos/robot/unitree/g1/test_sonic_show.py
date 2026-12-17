@@ -744,3 +744,61 @@ def test_the_d_and_g_keys_choose_and_without_a_greeter_they_say_so() -> None:
     assert console.press("g") is None
     assert show.program.name == "the greeter acts" and not show.go.is_set()
     assert console.press("d") is None and show.program is show.programs["d"]
+
+
+def test_a_stream_lost_during_the_line_starts_no_dance() -> None:
+    robot = _Robot()
+
+    def speak(line: str) -> str | None:
+        robot.events.append(f"line {line}")
+        robot.stream.up.clear()  # as GestureStream on a loss
+        robot.stream.ended.set()
+        return None
+
+    robot.speak = speak  # type: ignore[method-assign]
+    show = robot.show()
+    show.resume()
+    _until(lambda: any("stream is down" in line for line in robot.said))
+    time.sleep(0.2)
+    show.quit.set()
+    assert robot.events == ["line 12_bad"] and not show.go.is_set()
+
+
+def test_w_then_s_during_a_dance_goes_on_without_the_after_motion() -> None:
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(after="wave")
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.hold("w")
+    show.resume()
+    _until(lambda: "dance catch_long" in robot.events)
+    assert "motion wave" not in robot.events
+    _until(lambda: "motion wave" in robot.events)  # the next act is a whole one again
+    show.quit.set()
+
+
+def test_a_stop_key_that_meets_the_end_of_the_walk_starts_no_new_walk() -> None:
+    console, show, posted, _ = _walk_console(walk_max_s=0.3)
+    thread = console.press("8")
+    assert thread is not None
+    with console._walk_lock:  # the key thread is in its step while the walk reaches its limit
+        time.sleep(0.6)
+        assert console.walking  # the walk's own end waits for the step
+        console._walk_key = -math.inf  # a long quiet time: the press counts as a deliberate one
+        stop = console.press("8")  # meant to stop the walk
+    assert stop is not None
+    stop.join(5)
+    thread.join(5)
+    time.sleep(0.3)
+    assert not console.walking and _directions(posted)[-1] == "stop"
+    last_walk = max(i for i, d in enumerate(_directions(posted)) if d == "forward")
+    assert "stop" not in _directions(posted)[:last_walk]
+
+
+def test_every_walk_call_of_a_press_names_the_time_limit() -> None:
+    console, show, posted, _ = _walk_console(walk_max_s=0.5)
+    thread = console.press("8")
+    assert thread is not None
+    thread.join(5)
+    calls = [c["arguments"] for c in posted if c["arguments"]["direction"] == "forward"]
+    assert calls and all(c["max_s"] == 0.5 for c in calls)

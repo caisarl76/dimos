@@ -24,10 +24,11 @@ both feet are level in every row and a pause or stop never waits. The approach t
 the way back are smooth blends whose joint speed stays under BLEND_DQ. Rows are 50 Hz: root xyz,
 quat wxyz, 29 joints in motor order.
 
-With --scene (gear_sonic's scene_43dof.xml) each motion is refused if an arm comes within 2 cm of
-the body or the other arm, row by row: the greeter's own path check.
+Each motion is refused if an arm comes within 2 cm of the body or the other arm, row by row: the
+greeter's own path check, on gear_sonic's scene_43dof.xml (pairs that are already that near in the
+start pose do not count).
 
-    python -m dimos.robot.unitree.g1.tool_make_greeter_motions OUT_DIR [--scene scene_43dof.xml]
+    python -m dimos.robot.unitree.g1.tool_make_greeter_motions OUT_DIR --scene scene_43dof.xml
 """
 
 import argparse

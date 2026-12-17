@@ -959,6 +959,7 @@ def test_a_hold_too_short_for_a_blend_is_the_start_pose_as_before() -> None:
     [
         (1.2, 2.0),  # not the pose of a robot that stands under the planner
         (math.nan, 2.0),
+        (1.2, 1.0),  # also when the hold is too short for any blend
         (0.8, 1.2),  # 0.5 s for 0.8 rad: a peak of 2.4 rad/s
     ],
 )

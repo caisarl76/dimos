@@ -3464,3 +3464,83 @@ def test_a_repeated_walk_is_refused_once_the_player_ended_it_until_a_new_press(l
     assert "press the walk key again" in long_walker.walk("forward", now, now - 31.0)
     assert "press the walk key again" in long_walker.walk("forward", now, now + 1.0)
     long_walker.walk("stop")
+
+
+def test_a_repeat_after_the_burst_ran_out_does_not_start_the_walk_again(walker):
+    """A repeat can be late (a slow reply): the robot already stands, the operator presses again."""
+    pressed = time.monotonic()
+    assert walker.walk("forward", pressed, pressed).startswith("Walking forward")
+    wait_until(lambda: walker._walk is None)  # the 0.3 s burst ran out
+    late = time.monotonic()
+    assert "press the walk key again" in walker.walk("forward", late, pressed)
+    time.sleep(0.2)
+    assert not _walking(walker.deploy, late)
+    again = time.monotonic()
+    assert walker.walk("forward", again, again).startswith("Walking forward")  # a new press
+    # A repeat of the press before it, on the wire at the same time, changes nothing.
+    assert "press the walk key again" in walker.walk("backward", time.monotonic(), pressed)
+    walker.walk("stop")
+
+
+@pytest.mark.parametrize("max_s", [math.nan, math.inf, -1.0, 31.0])
+def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_means_30_s(long_walker, max_s):
+    pressed = time.monotonic()
+    long_walker.walk("forward", pressed, pressed, 0.2)
+    time.sleep(0.6)  # no stop call comes; the burst alone would last 1 s
+    walking = _walking(long_walker.deploy, pressed)
+    assert walking and max(walking) < 0.2 + GAP_BOUND_S
+    assert "0.2 s limit" in long_walker.walk("forward", time.monotonic(), pressed, 0.2)
+    now = time.monotonic()
+    assert "30 s limit" in long_walker.walk("forward", now, now - 30.5, max_s)
+    long_walker.walk("stop")
+
+
+def test_a_dance_is_refused_when_the_deploy_stops_sending_its_joints(kit, tool_transport):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    deploy = FakeDeploy()
+    deploy.joints = (start + 0.3).tolist()
+    try:
+        with _player(kit, deploy, hold_s=2.0) as module:
+            wait_until(lambda: module._body[1] is not None)
+            deploy.joints = [math.nan] * 29  # one bad message is not the end of them
+            time.sleep(0.1)
+            assert module._body[1] is not None
+            time.sleep(0.6)
+            assert "stopped reporting the joint positions" in module.play_motion("wave", False)
+            assert module._run is None
+            deploy.joints = (start + 0.3).tolist()
+            wait_until(lambda: time.monotonic() - module._body[0] < 0.1)
+            assert module.play_motion("wave", False).startswith("play_motion started")
+            assert module._run.session.enter is not None
+            module.stop_motion()
+            wait_until(lambda: module._run is None)
+    finally:
+        deploy.close()
+
+
+def test_a_refused_play_gives_its_movement_hold_back_and_a_started_one_keeps_it(
+    player, tool_transport, mocker
+):
+    """The MCP server frees a background skill's capability only on a stop frame with the call's
+    token; a refused play once kept it, and every walk call after it was refused."""
+    stop = mocker.patch.object(sonic_motion_player.ToolStream, "stop", autospec=True)
+
+    def play(name: str, token: str) -> str:
+        return str(player.play_motion(name, False, _mcp_context={"acquire_token": token}))
+
+    assert "Unknown motion" in play("nosuch", "t1")
+    assert [(c.args[0].tool_name, c.args[0]._acquire_token) for c in stop.call_args_list] == [
+        ("play_motion_refused", "t1")
+    ]
+    assert play("wave", "t2").startswith("play_motion started")
+    assert play("wave", "t3").startswith("play_motion is already running")
+    assert stop.call_count == 1  # the live stream owns the hold now, with the newest token
+    assert player._tools["play_motion"]._acquire_token == "t3"
+    _wait_phase(player, "play")
+    player.pause_motion()
+    _wait_phase(player, "paused")
+    assert play("wave", "t4").startswith("A motion is paused")
+    assert stop.call_count == 1 and player._tools["play_motion"]._acquire_token == "t4"
+    player.stop_motion()
+    wait_until(lambda: player._run is None)
+    assert stop.call_args.args[0]._acquire_token == "t4"

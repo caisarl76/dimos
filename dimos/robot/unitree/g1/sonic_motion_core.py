@@ -355,10 +355,11 @@ class MotionSession:
             after = _HOLD_COMMAND_TICKS[-1]
             ticks = self._hold_ticks - after - round(ENTER_REST_S * RATE)
             far = float(np.abs(np.asarray(enter_joints, np.float64) - player._m.joints[0]).max())
-            if ticks < ENTER_MIN_S * RATE:
+            short = ticks < ENTER_MIN_S * RATE
+            if short and far <= ENTER_MAX_RAD:
                 self.no_enter = f"hold_s {hold_s:g} leaves less than {ENTER_MIN_S:g} s for it"
             else:
-                peak = 1.5 * far * RATE / ticks
+                peak = math.inf if short else 1.5 * far * RATE / ticks
                 if not (far <= ENTER_MAX_RAD and peak <= ENTER_MAX_DQ):  # Also a NaN.
                     raise ValueError(
                         f"a measured joint is {far:.2f} rad from the start pose (limit "
