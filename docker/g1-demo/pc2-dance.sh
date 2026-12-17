@@ -142,8 +142,8 @@ case ${1:-} in
     else
       me=docker/g1-demo/pc2-dance.sh
       titles=("1 SONIC deploy: wait for Init Done (stop: O, robot held)"
-        "2 blueprint: after Init Done; wait for Dance page serving"
-        "3 engage: after Dance page serving; go on only with 'confirmed: the deploy reports ...'"
+        "2 blueprint: after Init Done; wait for Dance page serving AND Blueprint started"
+        "3 engage: after Blueprint started; go on only with 'confirmed: the deploy reports ...'"
         "4 event console: after 3 is confirmed; wait for READY")
       options=""
       (($# > 1)) && printf -v options ' %q' "${@:2}"  # as typed: no newline, nothing expanded
