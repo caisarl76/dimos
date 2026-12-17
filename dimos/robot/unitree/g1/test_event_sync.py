@@ -34,7 +34,7 @@ from dimos.robot.unitree.g1.test_sonic_motion_player import _free_port
 
 A224, A222, MUSIC = "a" * 64, "b" * 64, "c" * 64
 COND = {"frames": 1500, "duration_s": 29.98, "speed": 1.0, "hold_s": 2.0, "ramp_s": 0.3,
-        "return_s": 2.0, "settle_s": 1.0, "look": 60, "revision": "r"}  # fmt: skip
+        "return_s": 2.0, "settle_s": 1.0, "look": 60, "enter_blend": True, "revision": "r"}  # fmt: skip
 
 
 class FakeRobot:

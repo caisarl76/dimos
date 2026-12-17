@@ -20,6 +20,8 @@ after a planner command. --log writes one line per received message:
     <wall time s> <kind> <key fields>
 --drop-after N: from the first pose window on, never report [1] again, and close the SUB after
 the N-th planner command that follows a pose window (a deploy that stops reading).
+--heading: g1_debug also carries base_quat_measured and reference_heading_quat (both identity),
+as the robot's deploy does, so the walk skill can be tried.
 
     python -m dimos.robot.unitree.g1.demo_sonic_fake_deploy --log /tmp/fake.log
     python -m dimos.robot.unitree.g1.demo_sonic_fake_deploy --summarize /tmp/fake.log
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import signal
+import struct
 import sys
 import time
 from typing import IO
@@ -58,10 +61,21 @@ def _fields(kind: str, packet: bytes) -> str:
         frame = int(np.frombuffer(packet[_FRAME_OFF : _FRAME_OFF + 8], "<i8")[0])
         j0 = np.frombuffer(packet[_POSE_HEAD : _POSE_HEAD + 29 * 4], "<f4")
         return f"frame={frame} j0_sum={float(j0.sum()):.4f}"
+    if kind == "planner":
+        mode, mx, my, _, fx, fy, _, speed, _ = struct.unpack_from("<i3f3f2f", packet, 7 + 1280)
+        return (
+            f"mode={mode} movement=({mx:.3f},{my:.3f}) facing=({fx:.3f},{fy:.3f}) speed={speed:g}"
+        )
     return f"len={len(packet)}"
 
 
-def serve(reference_port: int, feedback_port: int, log: IO[str], drop_after: int | None) -> None:
+def serve(
+    reference_port: int,
+    feedback_port: int,
+    log: IO[str],
+    drop_after: int | None,
+    heading: bool = False,
+) -> None:
     halt = {"now": False}
 
     def on_signal(*_: object) -> None:
@@ -112,9 +126,11 @@ def serve(reference_port: int, feedback_port: int, log: IO[str], drop_after: int
         now = time.monotonic()
         if now >= nxt:
             index += 1
-            pub.send(
-                b"g1_debug" + msgpack.packb({"index": index, "planner_reference_active": [active]})
-            )
+            state: dict[str, object] = {"index": index, "planner_reference_active": [active]}
+            if heading:
+                state["base_quat_measured"] = [1.0, 0.0, 0.0, 0.0]
+                state["reference_heading_quat"] = [1.0, 0.0, 0.0, 0.0]
+            pub.send(b"g1_debug" + msgpack.packb(state))
             nxt = now + 0.02
     note("fake exiting")
     if sub is not None:
@@ -148,13 +164,14 @@ def main() -> None:
     p.add_argument("--feedback-port", type=int, default=5557, help="g1_debug PUB bind port")
     p.add_argument("--log", default="-", help="receive log file (default stdout)")
     p.add_argument("--drop-after", type=int, default=None)
+    p.add_argument("--heading", action="store_true", help="report the two heading quaternions")
     p.add_argument("--summarize", metavar="LOG", help="print a summary of a --log file and exit")
     a = p.parse_args()
     if a.summarize:
         summarize(a.summarize)
         return
     log = sys.stdout if a.log == "-" else open(a.log, "a", buffering=1)
-    serve(a.reference_port, a.feedback_port, log, a.drop_after)
+    serve(a.reference_port, a.feedback_port, log, a.drop_after, a.heading)
 
 
 if __name__ == "__main__":

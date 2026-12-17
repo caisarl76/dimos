@@ -35,17 +35,22 @@ import requests
 from dimos.core.global_config import GlobalConfig
 from dimos.robot.unitree.g1 import sonic_motion_player
 from dimos.robot.unitree.g1.sonic_event_rules import Approved, check_prepared
+from dimos.robot.unitree.g1.sonic_motion_core import load_motion
 from dimos.robot.unitree.g1.sonic_motion_player import SYNC_PAUSE, SonicMotionExecutor
 from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
 from dimos.robot.unitree.g1.test_sonic_motion_executor import _phase_is
 from dimos.robot.unitree.g1.test_sonic_motion_player import (
     FAST,
+    WALK,
     FakeDeploy,
     _assert_safe_ending,
     _free_port,
+    _go,
+    _hold_poses,
     _joint_pos,
     _kind,
     _make_kit,
+    _player,
 )
 
 
@@ -519,3 +524,89 @@ def test_stop_at_the_scheduled_to_running_handover(
     assert seen and any(seen[0]), seen  # never both empty at the handover
     assert last["run_id"] == run_id and last["end_reason"] == "stopped_local", (last, replies)
     assert replies and "No motion is running" not in replies[0], replies
+
+
+# ---------------------------------------------------------------- start blend and walk (Part B)
+
+
+def _start_pose(kit: Path) -> np.ndarray:
+    return np.asarray(load_motion(kit / "motion" / "wave.npz").joints[0])
+
+
+def test_the_sync_hold_blends_from_the_joints_at_the_hold_not_at_the_prepare(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    start = _start_pose(kit)
+    deploy.joints = (start + 0.1).tolist()
+    with _sync_executor(kit, deploy, hold_s=2.0) as (executor, _):
+        wait_until(lambda: executor._body[1] is not None)
+        run_id, _t = _prepare_commit(executor, lead=3.2)
+        assert executor._pending is not None
+        assert executor._pending.session.enter == pytest.approx((1.3, 0.1))
+        moved = start - 0.3  # the robot stands otherwise when the hold starts
+        deploy.joints = moved.tolist()
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        rows = np.array(_hold_poses(deploy)[:95])
+        executor.stop_run(run_id)
+        last = _last(executor)
+    assert np.allclose(rows[0], moved, atol=1e-6)
+    assert np.allclose(rows[90], start, atol=1e-6)
+    assert abs(last["start_error_s"]) <= 0.020  # the blend does not move T
+
+
+@pytest.mark.parametrize("fault", ["far", "silent"])
+def test_a_robot_that_cannot_blend_at_the_hold_drops_the_run_and_sends_no_pose(
+    kit: Path, deploy: FakeDeploy, fault: str
+) -> None:
+    start = _start_pose(kit)
+    deploy.joints = start.tolist()
+    with _sync_executor(kit, deploy, hold_s=2.0) as (executor, _):
+        wait_until(lambda: executor._body[1] is not None)
+        run_id, _t = _prepare_commit(executor, lead=3.2)
+        # 1.2 rad away, or no joints any more (the other feedback goes on).
+        deploy.joints = (start + 1.2).tolist() if fault == "far" else None
+        _keep_alive(executor, run_id, lambda: executor._pending is None)
+        last = _last(executor)
+        assert executor._run is None and executor._slot.run_id is None  # free for the next run
+        time.sleep(0.2)
+        assert not [p for _, p in deploy.snapshot() if _kind(p) == "pose"]
+        deploy.joints = start.tolist()
+        time.sleep(0.2)
+        again = executor.sync_prepare(_new_id(), "wave", False, time.time() + 4.0)
+    assert last["run_id"] == run_id and last["end_reason"] == "sync_cancelled"
+    assert "not ready at the hold time" in last["text"]
+    assert again["ok"], again
+
+
+def test_a_prepare_far_from_the_start_pose_is_refused(kit: Path, deploy: FakeDeploy) -> None:
+    deploy.joints = (_start_pose(kit) + 1.2).tolist()
+    with _sync_executor(kit, deploy, hold_s=2.0) as (executor, _):
+        wait_until(lambda: executor._body[1] is not None)
+        reply = executor.sync_prepare(_new_id(), "wave", False, time.time() + 4.0)
+        assert not reply["ok"] and "1.20 rad from the start pose" in reply["text"]
+        assert executor._pending is None and executor._slot.run_id is None
+
+
+def test_the_play_conditions_say_whether_the_start_blends(kit: Path, deploy: FakeDeploy) -> None:
+    with _sync_executor(kit, deploy, enter_blend=False) as (executor, _):
+        reply = executor.sync_prepare(_new_id(), "wave", False, time.time() + 3.0)
+    assert reply["conditions"]["enter_blend"] is False
+
+
+def test_the_fleet_executor_has_no_walk() -> None:
+    assert not hasattr(SonicMotionExecutor, "walk")
+
+
+@pytest.mark.usefixtures("tool_transport")
+def test_walking_and_a_prepared_sync_run_exclude_each_other(kit: Path, deploy: FakeDeploy) -> None:
+    deploy.yaws = (0.0, 0.0)
+    with _player(kit, deploy, **WALK) as module:
+        wait_until(lambda: module._heading_now() is not None)
+        assert _go(module, "forward").startswith("Walking forward")
+        reply = module.sync_prepare(_new_id(), "wave", False, time.time() + 3.0)
+        assert not reply["ok"] and "walking or just walked" in reply["text"]
+        time.sleep(0.3 + 1.0 + 0.2)  # the burst and the settle time
+        run_id = _new_id()
+        assert module.sync_prepare(run_id, "wave", False, time.time() + 3.0)["ok"]
+        assert _go(module, "forward").startswith("A synchronized run is prepared")
+        module.sync_cancel(run_id)

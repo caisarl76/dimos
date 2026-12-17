@@ -48,6 +48,7 @@ def _reply(motion: str, music: str | None, **over: Any) -> dict[str, Any]:
         "return_s": 2.0,
         "settle_s": 1.0,
         "look": 60,
+        "enter_blend": True,
         "revision": "r",
     }
     cond.update(over)

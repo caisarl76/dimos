@@ -88,6 +88,7 @@ def test_player_keeps_its_tools_and_rpcs() -> None:
         "stop_motion",
         "freeze_motion",
         "pause_motion",
+        "walk",
     }
     assert {"engage", "disengage"} <= _marked(SonicMotionPlayer, "__rpc__")
 

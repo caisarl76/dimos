@@ -25,6 +25,7 @@ import math
 from pathlib import Path
 import re
 import socket
+import struct
 import threading
 import time
 from types import SimpleNamespace
@@ -44,8 +45,16 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     MotionSession,
     load_motion,
 )
-from dimos.robot.unitree.g1.sonic_motion_player import R_OPEN, SonicMotionPlayer
-from dimos.robot.unitree.g1.sonic_reference import encode_command
+from dimos.robot.unitree.g1.sonic_motion_player import (
+    R_OPEN,
+    SonicMotionPlayer,
+    SonicMotionPlayerConfig,
+)
+from dimos.robot.unitree.g1.sonic_reference import (
+    encode_command,
+    encode_planner_idle,
+    encode_planner_motion,
+)
 from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
 
 DATA = Path(__file__).parent / "test_data" / "motion_player"
@@ -91,6 +100,8 @@ class FakeDeploy:
         self.not_reading = threading.Event()  # stop reading the module's PUB (a stuck peer)
         self.burst = 0  # the next `burst` messages report [1], then `active` again
         self.ones_left: int | None = None  # go silent after this many more [1] messages
+        self.yaws: tuple[float, float] | None = None  # measured and reference heading, rad
+        self.joints: list[float] | None = None  # measured joints (body_q), motor order
         self._ctx = zmq.Context()
         self._sub = self._ctx.socket(zmq.SUB)
         self._sub.setsockopt(zmq.LINGER, 0)
@@ -118,7 +129,14 @@ class FakeDeploy:
                 if self.ones_left <= 0:
                     self.ones_left = None
                     self.silent.set()  # this message is the last one
-        payload = {"index": index, "planner_reference_active": [active]}
+        payload: dict[str, Any] = {"index": index, "planner_reference_active": [active]}
+        if self.yaws is not None:
+            for name, yaw in zip(
+                ("base_quat_measured", "reference_heading_quat"), self.yaws, strict=True
+            ):
+                payload[name] = [math.cos(yaw / 2), 0.0, 0.0, math.sin(yaw / 2)]
+        if self.joints is not None:
+            payload["body_q"] = self.joints
         body = b"\xc1" if self.mode == "garbage" else msgpack.packb(payload)
         if self.body is not None:
             body = self.body
@@ -561,7 +579,10 @@ def test_second_play_while_running_is_refused_or_rebound(player, mocker):
     start_tool = mocker.spy(player, "start_tool")
     assert player.play_motion("wave", music=False).startswith("play_motion started")
     run = player._run
-    assert "already running" in player.play_motion("lean", music=False)
+    token = {"acquire_token": "t2"}  # as the MCP server calls it: the live stream takes the hold
+    assert "already running" in player.play_motion("lean", False, _mcp_context=token)
+    assert player._run is run and start_tool.call_count == 2
+    assert "already running" in player.play_motion("lean", music=False)  # a plain RPC has none
     assert player._run is run and start_tool.call_count == 2
     player.stop_motion()
     assert "wave stopped" in _result(player)
@@ -3000,3 +3021,582 @@ def test_repeated_freeze_while_returning_stays_already_ending(phase, player, dep
     assert run.session.return_s_used == FAST["return_s"]  # the ordinary return, not 4.0 s
     log = _ending_log(deploy)
     assert _received_ret_windows(log, phases) == _ret_windows(FAST["return_s"])
+
+
+# ---------------------------------------------------------------- operator walking
+
+WALK: dict[str, Any] = dict(walk_enabled=True, walk_burst_s=0.3, walk_settle_s=1.0)
+KIT_IDLE = encode_planner_idle((-R_OPEN).tolist(), R_OPEN.tolist())
+
+
+def _planner(packet: bytes) -> tuple[int, tuple[float, ...], tuple[float, ...], float]:
+    """A planner message's mode, movement, facing and speed."""
+    values = struct.unpack_from("<i3f3f2f", packet, len(b"planner") + 1280)
+    return values[0], values[1:4], values[4:7], values[7]
+
+
+def _planners(deploy: FakeDeploy, since: float) -> list[tuple[float, bytes]]:
+    return [(t, m) for t, m in deploy.snapshot() if t >= since and _kind(m) == "planner"]
+
+
+def _go(module: Any, direction: str, age_s: float = 0.0) -> str:
+    """One walk call as the key console makes it: stamped with the key press time."""
+    return str(module.walk(direction, time.monotonic() - age_s))
+
+
+def _walking(deploy: FakeDeploy, since: float) -> list[float]:
+    """Times, from `since`, of the slow-walk messages that arrived."""
+    return [t - since for t, m in _planners(deploy, since) if _planner(m)[0] == 1]
+
+
+def _facing_yaw(deploy: FakeDeploy) -> float:
+    """The yaw of the last planner message's facing."""
+    _, _, facing, _ = _planner(_planners(deploy, 0.0)[-1][1])
+    return math.atan2(facing[1], facing[0])
+
+
+def _walker(kit: Path, yaws: tuple[float, float], **kw: Any) -> Iterator[Any]:
+    deploy = FakeDeploy()
+    deploy.yaws = yaws
+    try:
+        with _player(kit, deploy, **(WALK | kw)) as module:
+            module.deploy = deploy
+            yield module
+    finally:
+        deploy.close()
+
+
+@pytest.fixture
+def walker(kit, tool_transport, mocker):
+    """An engaged module with walking on, against a deploy that reports its heading:
+    measured yaw 0.5 rad, reference yaw 0.4 rad (so the robot faces 0.1 rad in the planner frame)."""
+    for module in _walker(kit, (0.5, 0.4)):
+        module.updates = mocker.spy(module, "tool_update")
+        module.stops = mocker.spy(module, "stop_tool")
+        yield module
+
+
+@pytest.fixture
+def long_walker(kit, tool_transport):
+    """As walker, at heading 0 and with the longest burst (1 s)."""
+    yield from _walker(kit, (0.0, 0.0), walk_burst_s=1.0)
+
+
+def test_walk_is_refused_when_disabled_and_every_planner_message_is_the_kits_idle(player, deploy):
+    began = time.monotonic()
+    assert "disabled" in _go(player, "forward")
+    time.sleep(0.3)
+    sent = _planners(deploy, began)
+    assert sent and all(m == KIT_IDLE for _, m in sent)
+
+
+def test_the_kits_idle_bytes_are_the_ones_sent_before_the_walk_input_existed():
+    # Written out, not made by the encoder under test: mode 0, movement 0, facing +x, speed and
+    # height unset (-1), then the two open hands.
+    body = struct.pack("<i3f3f2f", 0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -1.0, -1.0)
+    hands = np.concatenate([-R_OPEN, R_OPEN]).astype("<f4").tobytes()
+    assert KIT_IDLE[len(b"planner") + 1280 :] == body + hands
+
+
+def test_walk_enabled_without_heading_feedback_sends_the_kits_idle_and_refuses_to_walk(
+    kit, deploy, tool_transport
+):
+    with _player(kit, deploy, **WALK) as module:
+        began = time.monotonic()
+        assert "no usable heading" in _go(module, "forward")
+        time.sleep(0.3)
+        sent = _planners(deploy, began)
+        assert sent and all(m == KIT_IDLE for _, m in sent)
+
+
+def test_walk_forward_is_a_slow_walk_for_one_burst_then_idle_that_holds_the_heading(walker):
+    began = time.monotonic()
+    assert _go(walker, "forward").startswith("Walking forward at 0.3 m/s for up to 0.3 s")
+    assert _go(walker, "left").startswith("Walking left at 0.2 rad/s for up to 0.3 s")
+    _go(walker, "forward")
+    time.sleep(0.8)
+    sent = [(t - began, _planner(m)) for t, m in _planners(walker.deploy, began)]
+    walking = [(t, p) for t, p in sent if p[0] == 1]
+    assert walking, "no slow-walk message arrived"
+    assert all(t < 0.3 + GAP_BOUND_S for t, _ in walking)  # never past the burst
+    for _, (_, movement, facing, speed) in walking:
+        assert speed == pytest.approx(0.30)  # walk_speed's default, not the tracker's 0.20
+        assert movement == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
+        assert facing == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
+    mode, movement, facing, speed = sent[-1][1]  # then it stands, facing where it faces
+    assert (mode, movement, speed) == (0, (0.0, 0.0, 0.0), -1.0)
+    assert facing == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
+
+
+@pytest.mark.parametrize(("direction", "lead"), [("left", 0.2), ("right", -0.2)])
+def test_a_turn_is_idle_with_the_facing_led_by_the_commissioned_offset(walker, direction, lead):
+    began = time.monotonic()
+    assert _go(walker, direction).startswith(f"Walking {direction}")
+    wait_until(lambda: any(m != KIT_IDLE for _, m in _planners(walker.deploy, began)))
+    time.sleep(0.1)
+    assert not _walking(walker.deploy, began)  # a turn in place never walks
+    facings = [_planner(m)[2] for _, m in _planners(walker.deploy, began)]
+    target = (math.cos(0.1 + lead), math.sin(0.1 + lead), 0.0)
+    assert any(f == pytest.approx(target, abs=1e-5) for f in facings)
+    time.sleep(0.5)  # the burst is over: it holds the heading it has, not the led one
+    assert _facing_yaw(walker.deploy) == pytest.approx(0.1, abs=1e-5)
+
+
+def test_walk_enabled_sends_the_kits_idle_until_the_first_walk_and_again_after_a_motion(walker):
+    began = time.monotonic()
+    time.sleep(0.3)
+    assert all(m == KIT_IDLE for _, m in _planners(walker.deploy, began))  # walk on, no walk yet
+    _go(walker, "left")
+    wait_until(lambda: any(m != KIT_IDLE for _, m in _planners(walker.deploy, began)))
+    time.sleep(0.3 + 1.0 + 0.2)  # the burst and the settle time: it stands, holding its heading
+    assert _planners(walker.deploy, began)[-1][1] != KIT_IDLE
+    assert walker.play_motion("wave", music=False).startswith("play_motion started")
+    assert "control returned to SONIC's planner" in _result(walker)
+    wait_until(lambda: walker._run is None)
+    ended = time.monotonic()
+    time.sleep(0.3)
+    sent = _planners(walker.deploy, ended)
+    assert sent and all(m == KIT_IDLE for _, m in sent)  # a new planner frame: no old heading
+
+
+def test_the_deploy_out_of_planner_control_drops_the_held_heading_and_engage_starts_afresh(
+    walker,
+):
+    deploy = walker.deploy
+    began = time.monotonic()
+    _go(walker, "left")
+    wait_until(lambda: any(m != KIT_IDLE for _, m in _planners(deploy, began)))
+    time.sleep(0.5)
+    assert _planners(deploy, began)[-1][1] != KIT_IDLE  # standing, holding its heading
+    deploy.restart()  # reports [0]: a restarted deploy, a new planner frame to come
+    lost = time.monotonic() + 2 * GAP_BOUND_S
+    time.sleep(0.3)
+    sent = _planners(deploy, lost)
+    assert sent and all(m == KIT_IDLE for _, m in sent)
+    assert "does not report planner control" in _go(walker, "forward")
+    deploy.yaws = (2.0, 0.4)  # the robot was turned by hand meanwhile
+    assert walker.engage().startswith("Engaged again")
+    again = time.monotonic()
+    assert "1.60 rad from the planner's reference heading" in _go(walker, "forward")
+    time.sleep(0.3)
+    sent = _planners(deploy, again)
+    assert sent and all(m == KIT_IDLE for _, m in sent)
+
+
+def test_engage_ends_a_walk_also_when_it_is_already_engaged(long_walker):
+    deploy = long_walker.deploy
+    began = time.monotonic()
+    _go(long_walker, "forward")
+    wait_until(lambda: bool(_walking(deploy, began)))
+    assert long_walker.engage() == "Already engaged."
+    ended = time.monotonic()
+    time.sleep(0.3)
+    assert all(t < GAP_BOUND_S for t in _walking(deploy, ended))
+
+
+def test_the_first_walk_is_refused_when_the_heading_is_far_from_the_planners_reference(
+    kit, tool_transport
+):
+    for module in _walker(kit, (0.5, 0.1)):  # 0.4 rad apart: over walk_heading_tol
+        began = time.monotonic()
+        assert "0.40 rad from the planner's reference heading" in _go(module, "forward")
+        time.sleep(0.3)
+        assert all(m == KIT_IDLE for _, m in _planners(module.deploy, began))
+
+
+def test_walk_stop_stands_at_the_next_tick_and_a_call_from_before_the_stop_is_refused(
+    long_walker,
+):
+    deploy = long_walker.deploy
+    began = time.monotonic()
+    _go(long_walker, "forward")
+    wait_until(lambda: bool(_walking(deploy, began)))
+    pressed_before_stop = time.monotonic()
+    time.sleep(0.02)
+    stopped = time.monotonic()
+    assert long_walker.walk("stop", stopped) == "Walk stopped; the robot stands."
+    # The key console sends each call on its own thread: an older one can arrive after the stop.
+    assert "later stop or walk came first" in long_walker.walk("forward", pressed_before_stop)
+    time.sleep(0.3)
+    assert all(t < GAP_BOUND_S for t in _walking(deploy, stopped))
+    assert _go(long_walker, "forward").startswith("Walking forward")  # a new key press walks
+    long_walker.walk("stop")  # no stamp: everything so far is over
+
+
+@pytest.mark.parametrize("age_s", [0.5, -0.02, None])
+def test_a_walk_call_that_is_late_ahead_of_the_clock_or_not_stamped_is_refused(walker, age_s):
+    began = time.monotonic()
+    reply = walker.walk("forward") if age_s is None else _go(walker, "forward", age_s)
+    assert "nothing sent" in reply and "sent_at" in reply
+    time.sleep(0.2)
+    assert all(m == KIT_IDLE for _, m in _planners(walker.deploy, began))
+
+
+def test_the_burst_counts_from_the_key_press_not_from_the_calls_arrival(walker):
+    began = time.monotonic()
+    assert _go(walker, "forward", age_s=0.25).startswith("Walking forward")  # 0.05 s are left
+    time.sleep(0.4)
+    assert all(t < 0.05 + GAP_BOUND_S for t in _walking(walker.deploy, began))
+
+
+def test_walk_ends_when_the_feedback_is_lost_and_the_heading_is_taken_again_when_it_returns(
+    long_walker,
+):
+    deploy = long_walker.deploy
+    began = time.monotonic()
+    _go(long_walker, "left")
+    wait_until(lambda: any(m != KIT_IDLE for _, m in _planners(deploy, began)))
+    lost = time.monotonic()
+    deploy.silent.set()
+    time.sleep(0.9)
+    # Feedback counts as fresh for FRESH_S; after that the turn ends before its burst does, and
+    # the robot stands at the last heading known, not at the turn's led facing (0.2 rad).
+    led = [t - lost for t, m in _planners(deploy, lost) if abs(_planner(m)[2][1]) > 0.1]
+    assert led and max(led) < sonic_motion_player.FRESH_S + GAP_BOUND_S
+    assert _facing_yaw(deploy) == pytest.approx(0.0, abs=1e-5)
+    deploy.yaws = (0.15, 0.0)  # it turned on meanwhile
+    deploy.silent.clear()
+    wait_until(lambda: _facing_yaw(deploy) == pytest.approx(0.15, abs=1e-5))
+
+
+def test_feedback_without_a_heading_ends_a_turn_and_the_robot_is_not_turned_back(walker):
+    deploy = walker.deploy
+    began = time.monotonic()
+    _go(walker, "left")
+    wait_until(lambda: any(m != KIT_IDLE for _, m in _planners(deploy, began)))
+    deploy.yaws = None  # still [1], but no quaternions: the walk ends
+    bad = time.monotonic() + 2 * GAP_BOUND_S
+    time.sleep(0.25)
+    # It stands at the last heading it knew (0.1 rad in the planner's frame): not at the turn's
+    # led facing, and not at the kit's fixed facing, which would turn it back.
+    for _, m in _planners(deploy, bad):
+        mode, _, facing, _ = _planner(m)
+        assert mode == 0 and math.atan2(facing[1], facing[0]) == pytest.approx(0.1, abs=1e-5)
+    assert "no usable heading" in _go(walker, "left")
+
+
+def test_a_held_heading_is_never_turned_to_from_far_away_or_across_a_reference_jump(walker):
+    deploy = walker.deploy
+    _go(walker, "left")
+    time.sleep(0.6)
+    assert _facing_yaw(deploy) == pytest.approx(0.1, abs=1e-5)  # held after the turn
+    deploy.yaws = (0.8, 0.4)  # the robot drifts 0.3 rad: the planner turns it back, held stays
+    time.sleep(0.2)
+    assert _facing_yaw(deploy) == pytest.approx(0.1, abs=1e-5)
+    deploy.yaws = (1.2, 0.4)  # 0.7 rad from the held heading: taken again, not turned to
+    wait_until(lambda: _facing_yaw(deploy) == pytest.approx(0.8, abs=1e-5))
+    deploy.yaws = (1.2, 0.1)  # the planner's reference heading moved: taken again
+    wait_until(lambda: _facing_yaw(deploy) == pytest.approx(1.1, abs=1e-5))
+
+
+def test_walk_is_refused_while_a_motion_runs_and_play_is_refused_right_after_a_walk(walker):
+    assert walker.play_motion("wave", music=False).startswith("play_motion started")
+    assert _go(walker, "forward") == "A motion is running; nothing sent."
+    assert "control returned to SONIC's planner" in _result(walker)
+    wait_until(lambda: walker._run is None)
+    assert _go(walker, "forward").startswith("Walking forward")
+    assert "walking or just walked" in walker.play_motion("wave", music=False)
+    assert "walking or just walked" in walker.disengage()
+    walker.walk("stop")  # a stop does not shorten the settle time
+    assert "walking or just walked" in walker.play_motion("wave", music=False)
+    time.sleep(1.0 + 0.1)  # the settle time
+    assert walker.play_motion("wave", music=False).startswith("play_motion started")
+    walker.stop_motion()
+
+
+def test_walk_is_refused_before_engage_and_for_an_unknown_direction(kit, tool_transport):
+    deploy = FakeDeploy()
+    deploy.yaws = (0.0, 0.0)
+    try:
+        with _player(kit, deploy, engage=False, **WALK) as module:
+            assert "not engaged" in _go(module, "forward")
+            assert "Unknown direction" in _go(module, "sideways")
+            time.sleep(0.2)
+            assert not deploy.snapshot()  # nothing was sent
+    finally:
+        deploy.close()
+
+
+@pytest.mark.parametrize(
+    ("mode", "movement", "facing", "speed"),
+    [
+        (2, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # a faster gait
+        (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.31),  # too fast
+        (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.05),  # too slow for the planner's walk
+        (1, (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # movement is not a unit vector
+        (1, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), 0.1),  # movement is not horizontal
+        (1, (1.0, 0.0, 0.0), (2.0, 0.0, 0.0), 0.1),  # facing is not a unit vector
+        (0, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), -1.0),  # facing is not horizontal
+        (0, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), -1.0),  # idle with a movement
+        (0, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # idle with a speed
+        (1, (1.0, 0.0, 0.0), (math.nan, 0.0, 0.0), 0.1),
+    ],
+)
+def test_the_planner_encoder_admits_only_idle_and_the_commissioned_slow_walk(
+    mode, movement, facing, speed
+):
+    hands = [0.0] * 7
+    with pytest.raises(ValueError):
+        encode_planner_motion(mode, movement, facing, speed, hands, hands)
+
+
+def test_the_walk_speed_is_the_configured_one_and_its_bounds_are_checked(kit, tool_transport):
+    for module in _walker(kit, (0.0, 0.0), walk_speed=0.15):
+        began = time.monotonic()
+        assert _go(module, "backward").startswith("Walking backward")
+        time.sleep(0.5)
+        walking = [p for _, m in _planners(module.deploy, began) if (p := _planner(m))[0] == 1]
+        assert walking and all(speed == pytest.approx(0.15) for _, _, _, speed in walking)
+        assert all(
+            movement == pytest.approx((-1.0, 0.0, 0.0), abs=1e-5) for _, movement, _, _ in walking
+        )
+    for speed in (0.05, 0.31):
+        with pytest.raises(ValueError):
+            SonicMotionPlayerConfig(walk_speed=speed)
+    hands = [0.0] * 7
+    encode_planner_motion(1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.3, hands, hands)
+
+
+# ---------------------------------------------------------------- the way into the start pose
+
+
+def _hold_poses(deploy: FakeDeploy) -> list[np.ndarray]:
+    """Row 0 (motor order) of the pose windows sent before the motion's first moving window."""
+    rows = []
+    for _, p in deploy.snapshot():
+        if _kind(p) == "pose":
+            rows.append(_joint_pos(p)[0][np.argsort(ISAAC_FROM_MOTOR)])
+    return rows
+
+
+def test_the_hold_blends_from_the_deploys_measured_joints_to_the_start_pose(
+    kit, tool_transport, mocker
+):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    measured = start + np.linspace(-0.3, 0.3, 29)
+    deploy = FakeDeploy()
+    deploy.joints = measured.tolist()
+    try:
+        with _player(kit, deploy, hold_s=2.0) as module:
+            wait_until(lambda: module._body[1] is not None)
+            assert module.play_motion("wave", music=False).startswith("play_motion started")
+            assert module._run.session.enter == pytest.approx((1.3, 0.3))
+            _wait_phase(module, "play")
+            rows = np.array(_hold_poses(deploy)[:100])
+            module.stop_motion()
+            wait_until(lambda: module._run is None)
+        assert np.allclose(rows[0], measured, atol=1e-6)  # no step at the first pose window
+        assert np.allclose(rows[20], measured, atol=1e-6)
+        assert np.allclose(rows[90], start, atol=1e-6)  # at the start pose before the motion
+        assert np.abs(np.diff(rows, axis=0)).max() * 50 <= 1.5 * 0.3 / 1.3 + 1e-4
+    finally:
+        deploy.close()
+
+
+@pytest.mark.parametrize(
+    ("joints", "kw"),
+    [
+        (None, {}),  # the deploy sends no body_q
+        ([0.0] * 28, {}),  # not 29 values
+        ([math.nan] * 29, {}),
+        ("measured", {"enter_blend": False}),  # switched off
+    ],
+)
+def test_without_measured_joints_or_with_the_blend_off_the_hold_is_the_start_pose(
+    kit, tool_transport, joints, kw
+):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    deploy = FakeDeploy()
+    deploy.joints = (start + 0.3).tolist() if joints == "measured" else joints
+    try:
+        with _player(kit, deploy, hold_s=2.0, **kw) as module:
+            wait_until(lambda: module._fresh())
+            time.sleep(0.1)
+            assert module.play_motion("wave", music=False).startswith("play_motion started")
+            assert module._run.session.enter is None
+            _wait_phase(module, "play")
+            rows = np.array(_hold_poses(deploy)[:100])
+            module.stop_motion()
+            wait_until(lambda: module._run is None)
+        assert np.allclose(rows, start, atol=1e-6)  # as before the blend existed
+    finally:
+        deploy.close()
+
+
+def test_a_start_far_from_the_measured_pose_is_refused_and_nothing_is_sent(kit, tool_transport):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    deploy = FakeDeploy()
+    deploy.joints = (start + 1.2).tolist()
+    try:
+        with _player(kit, deploy, hold_s=2.0) as module:
+            wait_until(lambda: module._body[1] is not None)
+            reply = module.play_motion("wave", music=False)
+            assert reply.startswith("Cannot play wave: a measured joint is 1.20 rad")
+            assert reply.endswith("Nothing started.") and module._run is None
+            time.sleep(0.2)
+            assert not [p for _, p in deploy.snapshot() if _kind(p) == "pose"]
+    finally:
+        deploy.close()
+
+
+def test_a_repeated_walk_is_refused_once_the_player_ended_it_until_a_new_press(long_walker):
+    """The show console repeats the walk call of one key press (`since`). An engage, a stop or a
+    safety check ends the walk: the repeats that follow must not start it again."""
+    deploy = long_walker.deploy
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    wait_until(lambda: bool(_walking(deploy, pressed)))
+    assert long_walker.walk("forward", time.monotonic(), pressed, 5.0).startswith("Walking forward")
+    assert long_walker.engage() == "Already engaged."  # ends the walk
+    ended = time.monotonic()
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)
+    time.sleep(0.3)
+    assert all(t < GAP_BOUND_S for t in _walking(deploy, ended))
+    again = time.monotonic()  # a new press
+    assert long_walker.walk("forward", again, again, 5.0).startswith("Walking forward")
+    # The deploy out of planner control for a moment: the receive thread ends the walk.
+    with deploy.lock:
+        deploy.active = 0
+    wait_until(lambda: long_walker._walk is None)
+    with deploy.lock:
+        deploy.active = 1
+    wait_until(long_walker._planner_reported)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), again, 5.0)
+    # A switch pressed too long ago, or one that claims a press after the call.
+    now = time.monotonic()
+    assert "press the walk key again" in long_walker.walk("forward", now, now - 31.0, 5.0)
+    assert "press the walk key again" in long_walker.walk("forward", now, now + 1.0, 5.0)
+    long_walker.walk("stop")
+
+
+def test_a_repeat_after_the_burst_ran_out_does_not_start_the_walk_again(walker):
+    """A repeat can be late (a slow reply): the robot already stands, the operator presses again."""
+    pressed = time.monotonic()
+    assert walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    wait_until(lambda: walker._walk is None)  # the 0.3 s burst ran out
+    late = time.monotonic()
+    assert "press the walk key again" in walker.walk("forward", late, pressed, 5.0)
+    time.sleep(0.2)
+    assert not _walking(walker.deploy, late)
+    again = time.monotonic()
+    assert walker.walk("forward", again, again, 5.0).startswith("Walking forward")  # a new press
+    # A repeat of the press before it, on the wire at the same time, changes nothing.
+    assert "press the walk key again" in walker.walk("backward", time.monotonic(), pressed, 5.0)
+    walker.walk("stop")
+
+
+@pytest.mark.parametrize("max_s", [math.nan, math.inf, 0.0, -1.0, 31.0])
+def test_the_walk_limit_is_kept_by_the_player_and_a_bad_one_is_refused(long_walker, max_s):
+    pressed = time.monotonic()
+    long_walker.walk("forward", pressed, pressed, 0.2)
+    time.sleep(0.6)  # no stop call comes; the burst alone would last 1 s
+    walking = _walking(long_walker.deploy, pressed)
+    assert walking and max(walking) < 0.2 + GAP_BOUND_S
+    assert "0.2 s limit" in long_walker.walk("forward", time.monotonic(), pressed, 0.2)
+    now = time.monotonic()
+    assert "needs max_s" in long_walker.walk("forward", now, now, max_s)
+    pressed = time.monotonic()  # a repeat with another limit does not move the first one
+    assert long_walker.walk("forward", pressed, pressed, 0.4).startswith("Walking forward")
+    assert long_walker.walk("forward", time.monotonic(), pressed, 5.0).startswith("Walking forward")
+    time.sleep(0.8)
+    assert max(_walking(long_walker.deploy, pressed)) < 0.4 + GAP_BOUND_S
+    long_walker.walk("stop")
+
+
+def test_a_walk_of_another_client_ends_the_press_before_it(long_walker):
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    time.sleep(0.02)
+    assert _go(long_walker, "backward").startswith("Walking backward")  # it names no press
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)
+    assert long_walker._walk[0] < 0  # still the other client's walk
+    long_walker.walk("stop")
+
+
+def test_a_dance_is_refused_when_the_deploy_stops_sending_its_joints(kit, tool_transport):
+    start = load_motion(kit / "motion" / "wave.npz").joints[0]
+    deploy = FakeDeploy()
+    deploy.joints = (start + 0.3).tolist()
+    try:
+        with _player(kit, deploy, hold_s=2.0) as module:
+            wait_until(lambda: module._body[1] is not None)
+            deploy.joints = [math.nan] * 29  # one bad message is not the end of them
+            time.sleep(0.1)
+            assert module._body[1] is not None
+            time.sleep(0.6)
+            assert "stopped reporting the joint positions" in module.play_motion("wave", False)
+            assert module._run is None
+            deploy.joints = (start + 0.3).tolist()
+            wait_until(lambda: time.monotonic() - module._body[0] < 0.1)
+            assert module.play_motion("wave", False).startswith("play_motion started")
+            assert module._run.session.enter is not None
+            module.stop_motion()
+            wait_until(lambda: module._run is None)
+    finally:
+        deploy.close()
+
+
+def test_a_refused_play_gives_its_movement_hold_back_and_a_started_one_keeps_it(
+    player, tool_transport, mocker
+):
+    """The MCP server frees a background skill's capability only on a stop frame with the call's
+    token; a refused play once kept it, and every walk call after it was refused."""
+    stop = mocker.patch.object(sonic_motion_player.ToolStream, "stop", autospec=True)
+
+    def play(name: str, token: str) -> str:
+        return str(player.play_motion(name, False, _mcp_context={"acquire_token": token}))
+
+    assert "Unknown motion" in play("nosuch", "t1")
+    assert [(c.args[0].tool_name, c.args[0]._acquire_token) for c in stop.call_args_list] == [
+        ("play_motion_refused", "t1")
+    ]
+    assert play("wave", "t2").startswith("play_motion started")
+    assert play("wave", "t3").startswith("play_motion is already running")
+    assert stop.call_count == 1  # the live stream owns the hold now, with the newest token
+    assert player._tools["play_motion"]._acquire_token == "t3"
+    _wait_phase(player, "play")
+    player.pause_motion()
+    _wait_phase(player, "paused")
+    assert play("wave", "t4").startswith("A motion is paused")
+    assert stop.call_count == 1 and player._tools["play_motion"]._acquire_token == "t4"
+    assert str(player.play_motion("wave", False)).startswith("A motion is paused")  # a plain RPC
+    assert stop.call_count == 1 and player._tools["play_motion"]._acquire_token == "t4"
+    player.stop_motion()
+    wait_until(lambda: player._run is None)
+    assert stop.call_args.args[0]._acquire_token == "t4"
+
+
+def test_a_repeat_in_another_direction_is_refused(long_walker):
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    time.sleep(0.02)
+    assert "press the walk key again" in long_walker.walk(
+        "backward", time.monotonic(), pressed, 5.0
+    )
+    assert long_walker._walk[0] > 0
+    long_walker.walk("stop")
+
+
+def test_a_failed_check_also_ends_a_repeat_that_came_during_the_check(long_walker, mocker):
+    """The tick sees the feedback lost; a repeat is accepted before the tick ends the request."""
+    pressed = time.monotonic()
+    assert long_walker.walk("forward", pressed, pressed, 5.0).startswith("Walking forward")
+    wait_until(lambda: bool(_walking(long_walker.deploy, pressed)))
+    real, fired = long_walker._planner_reported, threading.Event()
+
+    def lost_once() -> bool:
+        if threading.current_thread() is threading.main_thread() or fired.is_set():
+            return bool(real())
+        fired.set()
+        with long_walker._walk_lock:  # the repeat, as walk() stores it
+            long_walker._walk = (0.3, 0.0, time.monotonic() + 1.0)
+        return False
+
+    mocker.patch.object(long_walker, "_planner_reported", side_effect=lost_once)
+    assert fired.wait(2)
+    time.sleep(0.1)
+    ended = time.monotonic()
+    assert long_walker._walk is None
+    time.sleep(0.2)
+    assert not _walking(long_walker.deploy, ended)
+    assert "press the walk key again" in long_walker.walk("forward", time.monotonic(), pressed, 5.0)

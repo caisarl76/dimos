@@ -40,6 +40,7 @@ PAIR_FIELDS: tuple[str, ...] = (
     "settle_s",
     "look",
     "return_s",
+    "enter_blend",
 )
 # Each pair field's own check: frames, look > 0 (int); durations and speed > 0; waits >= 0.
 _FIELD_OK: dict[str, Callable[[Any], bool]] = {
@@ -51,6 +52,7 @@ _FIELD_OK: dict[str, Callable[[Any], bool]] = {
     "hold_s": lambda v: _finite(v) and v >= 0,
     "ramp_s": lambda v: _finite(v) and v >= 0,
     "settle_s": lambda v: _finite(v) and v >= 0,
+    "enter_blend": lambda v: isinstance(v, bool),
 }
 EVENT_ROBOTS = ("224", "222")
 MUSIC_ROBOT = "224"

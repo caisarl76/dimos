@@ -117,3 +117,62 @@ python -m dimos.robot.unitree.g1.tool_ardy_clip $R/invite_03.csv 0.8 $C/invite_n
 python -m dimos.robot.unitree.g1.tool_ardy_clip $R/take_constrained_01.csv 0.8 $C/take_right_natural.csv
 python -m dimos.robot.unitree.g1.tool_ardy_clip $R/entrance_right_01.csv 0.8 $C/entrance_right_natural.csv
 ```
+
+### Show clips (2026-12-16)
+
+Two more clips, made the same way for the dance show (not in `CLIP_GESTURES`: the greeter skill does
+not load them; `tool_make_greeter_motions.py` turns them into the kit motions `ovation` and
+`closing_talk` for `SonicMotionPlayer`). Same model and `--num_samples 4 --seed 0`; the ARDY
+environment is now `/mnt/data/jihun/ardy-env` (the conda env `ardy` is gone).
+
+| clip | sample | prompt | speed |
+|---|---|---|---|
+| `ovation_natural` | ovation_c_00 (6.0 s) | An actor stands in place at a curtain call, spreads both arms out wide to receive the applause, then waves to the audience with the right hand. | 0.8x |
+| `talk_natural` | talk_03, first 10.4 s of 14.0 s | A person stands in place and gives a friendly speech to an audience, gesturing naturally with both hands while talking. | 0.85x |
+
+The picks, all candidates, the prompts (`gen.sh`), the scoring (`pick.py`: speed, self-contact, how
+much of the raw motion is not in the arms) and the arm-only videos live in
+`/mnt/data/jihun/aix-1223-ardy/` (not committed). Regenerate:
+
+```bash
+R=/mnt/data/jihun/aix-1223-ardy/raw; C=dimos/robot/unitree/g1/gestures/clips
+python -m dimos.robot.unitree.g1.tool_ardy_clip $R/ovation_c_00.csv 0.8 $C/ovation_natural.csv
+python -m dimos.robot.unitree.g1.tool_ardy_clip $R/talk_03_first10s.csv 0.85 $C/talk_natural.csv
+```
+
+### Two-hand hello (2026-12-17)
+
+`wave_hello_mirror_natural` (kit motion `wave_hello_mirror`): the show's answer to the applause after a
+dance. Sample wave3_00 of the prompt "A person stands in place and waves hello with both hands."
+(`greet_wave`'s prompt with "both hands"; 6.0 s, `--num_samples 4 --seed 0`). Three steps:
+
+1. `slowcap.py` slows only the parts where an arm joint passes 6.0 rad/s (the raw sample raises the
+   arm at 18 rad/s), then the still tail is cut.
+2. The clip plays at 0.9x. With steps 1 and 2 the left hand moves about as fast as in `greet_wave`,
+   which ran on a robot: fingertip 0.87 m/s mean in the wave (`greet_wave` 1.02), wrist-roll swing
+   every 0.70 s (0.72), joint peak 6.2 rad/s (6.1). Measured with `handspeed.py`.
+3. `mirror.py` replaces the right arm by the mirror image of the left arm (roll and yaw joints
+   negated): the sample's right hand waves much less than the left (fingertip 0.26 m/s).
+
+Result: 7.04 s clip, 9.02 s kit motion, no contact; the two fingertips come no closer than 0.21 m.
+The scripts and the other candidates live in `/mnt/data/jihun/aix-1223-ardy/` (not committed).
+Regenerate:
+
+```bash
+A=/mnt/data/jihun/aix-1223-ardy; C=dimos/robot/unitree/g1/gestures/clips
+python $A/slowcap.py $A/gen/wave3/wave3_00.csv 6.0 $A/raw/cap/wave3_00_cap6.csv
+head -n 150 $A/raw/cap/wave3_00_cap6.csv > $A/raw/cap/wave3_00_cap6_cut.csv   # 6.00 s
+python -m dimos.robot.unitree.g1.tool_ardy_clip $A/raw/cap/wave3_00_cap6_cut.csv 0.9 $A/clips/wave3_00_cap6_x0.9.csv
+python $A/mirror.py $A/clips/wave3_00_cap6_x0.9.csv $C/wave_hello_mirror_natural.csv
+```
+
+### Left-side take (2026-12-17)
+
+`take_left_natural` (kit motion `greet_take`) is `take_right_natural` mirrored: the two arms change
+places, with roll and yaw negated. At the event the visitors' table is on the robot's left (user,
+2026-12-17). The arm-only clips have no waist columns, so nothing else changes. The greeter
+(`greeter.py`) still uses `take_right_natural`.
+
+```
+python /mnt/data/jihun/aix-1223-ardy/mirror.py $C/take_right_natural.csv $C/take_left_natural.csv --swap
+```

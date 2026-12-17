@@ -31,6 +31,11 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     Tick,
     load_motion,
 )
+from dimos.robot.unitree.g1.tool_make_greeter_motions import (
+    BLEND_DQ,
+    CLIPS,
+    build as build_greeter,
+)
 from dimos.robot.unitree.g1.tool_make_wave_x3 import build as build_wave_x3
 
 DATA = Path(__file__).parent / "test_data" / "motion_player"
@@ -877,3 +882,108 @@ def test_wave_x3_fixture_matches_its_generator_and_never_waits_to_stop():
     assert motion.level.all() and motion.max_stop_wait_s(1.0, 0.3) == 0.0
     assert np.allclose(motion.joints[0], motion.joints[-1])
     assert np.allclose(motion.joints[0], load_motion(DATA / "bad_hit.npz").joints[0], atol=1e-6)
+
+
+@pytest.mark.parametrize("name", list(CLIPS))
+def test_greeter_motions_move_only_the_arms_from_and_back_to_the_kit_start_pose(
+    name: str, tmp_path: Path
+) -> None:
+    q = build_greeter(name)
+    base = np.load(DATA / "bad_hit.npz")["q"][0].astype(np.float64)
+    assert np.array_equal(q[0], base) and np.array_equal(q[-1], base)
+    assert np.array_equal(q[:, :22], np.tile(base[:22], (len(q), 1)))  # root, legs and waist
+    speed = np.abs(np.diff(q[:, 7:], axis=0)).max(axis=1) * RATE
+    assert speed.max() < 7.5  # sonic_arm_skill's ceiling for a clip
+    # The approach and the way back (each at least 1 s) stay under the blend limit.
+    assert speed[:49].max() <= BLEND_DQ + 1e-9 and speed[-49:].max() <= BLEND_DQ + 1e-9
+    path = tmp_path / f"{name}.npz"
+    np.savez(path, q=q.astype(np.float32), fps=np.float64(RATE), feet_level=np.ones(len(q), bool))
+    motion = load_motion(path)
+    assert motion.level.all() and motion.max_stop_wait_s(1.0, 0.3) == 0.0
+
+
+def _hold_rows(log: list[tuple[int, str, Tick]], ticks: int = 100) -> NDArray[np.float64]:
+    """Row 0 of each of the hold's pose windows."""
+    rows = []
+    for i, _, t in log[:ticks]:
+        assert t.pose is not None, i
+        rows.append(t.pose[0][0])
+    return np.array(rows)
+
+
+def test_the_hold_blends_from_the_measured_joints_to_the_start_pose() -> None:
+    m = _synthetic(150, np.ones(150, bool))
+    start = m.joints[0]
+    measured = start + np.linspace(-0.4, 0.4, 29)
+    s = MotionSession(MotionPlayer(m), enter_joints=measured)
+    assert s.enter == pytest.approx((1.3, 0.4))
+    log = _run(s)
+    rows = _hold_rows(log)
+    assert np.allclose(rows[:21], measured)  # the measured pose until the last pose-mode command
+    assert np.allclose(rows[85:], start)  # the start pose itself 0.3 s before the motion
+    speed = np.abs(np.diff(rows, axis=0)).max(axis=1) * RATE
+    assert speed.max() <= 1.5 * 0.4 / 1.3 + 1e-9  # a smoothstep: no step, a low peak speed
+    assert (np.diff(np.abs(rows - start).max(axis=1)) <= 1e-12).all()  # only ever closer
+    for i in (0, 20, 50, 84):  # each window looks ahead along the same path
+        t = log[i][2]
+        assert t.pose is not None
+        joints, quat = t.pose
+        ahead = min(60, 99 - i)
+        assert np.allclose(joints[: ahead + 1], rows[i : i + ahead + 1])
+        assert np.array_equal(quat, np.tile(m.quat[0], (61, 1)))  # the start pose's root
+    # From the first tick of the motion on, the run is the one without a blend.
+    plain = _run(MotionSession(MotionPlayer(m)))
+    assert len(log) == len(plain)
+    for (_, phase, t), (_, plain_phase, plain_t) in zip(log[100:], plain[100:], strict=True):
+        assert phase == plain_phase and t.commands == plain_t.commands
+        assert (t.pose is None) == (plain_t.pose is None)
+        if t.pose is not None and plain_t.pose is not None:
+            assert np.array_equal(t.pose[0], plain_t.pose[0])
+    assert [t.commands for _, _, t in log[:100]] == [t.commands for _, _, t in plain[:100]]
+
+
+def test_a_hold_too_short_for_a_blend_is_the_start_pose_as_before() -> None:
+    m = _synthetic(150, np.ones(150, bool))
+    s = MotionSession(MotionPlayer(m), hold_s=1.0, enter_joints=m.joints[0] + 0.2)
+    assert s.enter is None and "leaves less than" in s.no_enter
+    plain = MotionSession(MotionPlayer(m), hold_s=1.0)
+    assert plain.enter is None and plain.no_enter == "no measured joints"
+    for (_, _, t), (_, _, plain_t) in zip(_run(s), _run(plain), strict=True):
+        assert t.commands == plain_t.commands and (t.pose is None) == (plain_t.pose is None)
+        if t.pose is not None and plain_t.pose is not None:
+            assert np.array_equal(t.pose[0], plain_t.pose[0])
+
+
+@pytest.mark.parametrize(
+    ("offset", "hold_s"),
+    [
+        (1.2, 2.0),  # not the pose of a robot that stands under the planner
+        (math.nan, 2.0),
+        (1.2, 1.0),  # also when the hold is too short for any blend
+        (0.8, 1.2),  # 0.5 s for 0.8 rad: a peak of 2.4 rad/s
+    ],
+)
+def test_a_start_too_far_or_too_fast_from_the_measured_pose_is_refused(
+    offset: float, hold_s: float
+) -> None:
+    m = _synthetic(150, np.ones(150, bool))
+    with pytest.raises(ValueError, match="from the start pose"):
+        MotionSession(MotionPlayer(m), hold_s=hold_s, enter_joints=m.joints[0] + offset)
+    assert MotionSession(MotionPlayer(m), hold_s=1.2, enter_joints=m.joints[0] + 0.6).enter
+
+
+def test_a_stop_in_the_blend_hands_back_and_a_started_player_takes_no_blend() -> None:
+    m = _synthetic(150, np.ones(150, bool))
+    s = MotionSession(MotionPlayer(m), enter_joints=m.joints[0] + 0.3)
+    log = _run(s, hook=lambda i: s.request_stop() if i == 40 else None)
+    assert s.outcome == "stopped before the motion started"
+    assert all(t.pose is None for i, _, t in log if i >= 40)  # the planner takes over at once
+    p = MotionPlayer(m)
+    with pytest.raises(ValueError):
+        p.enter_from(np.zeros(28), 20, 65)
+    with pytest.raises(ValueError):
+        p.enter_from(np.zeros(29), 20, 0)
+    p.window(0)
+    p.play()
+    with pytest.raises(ValueError):
+        p.enter_from(np.zeros(29), 20, 65)
