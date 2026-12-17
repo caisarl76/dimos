@@ -77,7 +77,10 @@ class EventFleet(SonicMotionFleet):
         music_robot: str = "224",
         **kwargs: Any,
     ) -> None:
-        self.pairs = load_pairs(pairs_file)  # a bad table fails before anything runs
+        if music_robot not in urls:
+            raise ValueError(f"music robot {music_robot!r} is not one of {sorted(urls)}")
+        # A bad table, or music for another robot than music_robot, fails before anything runs.
+        self.pairs = load_pairs(pairs_file, music_robot=music_robot)
         # Review R21: a wrong setup fails here, before anything runs.
         for song, robots in self.pairs.items():
             if set(robots) != set(urls):
@@ -88,8 +91,6 @@ class EventFleet(SonicMotionFleet):
             raise ValueError(f"two robots share an endpoint: {urls}")
         if show_robot is not None and show_robot not in urls:
             raise ValueError(f"show robot {show_robot!r} is not one of {sorted(urls)}")
-        if music_robot not in urls:
-            raise ValueError(f"music robot {music_robot!r} is not one of {sorted(urls)}")
         super().__init__(robot_ids=list(urls), **kwargs)
         self.urls = dict(urls)
         self.correct_clock = correct_clock
@@ -162,9 +163,12 @@ class EventFleet(SonicMotionFleet):
         try:
             with self._lock:
                 self._start_after = self._stops if after is None else after
-            return self._play_all(song, self.music_robot, True)
+            return self._play_all(song, self.music_robot, self._has_music(song))
         finally:
             self._setup.release()
+
+    def _has_music(self, song: str) -> bool:
+        return any(a.music_sha256 is not None for a in self.pairs.get(song, {}).values())
 
     def _set_up(self, run: _SyncRun, name: str, music_robot: str, music: bool) -> str:
         members, run_id = run.members, run.run_id
@@ -177,6 +181,9 @@ class EventFleet(SonicMotionFleet):
             return f"Song {name!r} is not in the approved table; nothing started."
         if set(approved) != set(members):
             return f"The approved table names {sorted(approved)}, not {sorted(members)}; nothing started."
+        if music_robot != self.music_robot or music != self._has_music(name):
+            # The inherited play_motion_all takes its own music arguments; the table decides.
+            return f"The music of {name!r} is set by the approved table; nothing started."
         # 1. Both ready, from a fresh read; the show loop on its robot must wait (design 4.5b).
         for robot in members:
             try:
@@ -276,10 +283,8 @@ class EventFleet(SonicMotionFleet):
                 f"Commit failed on robot {', '.join(bad)}; the run was cancelled. Nothing started."
             )
         lead = t_wall - time.time()
-        return (
-            f"Synchronized run {run_id[:8]} of {name!r} starts in {lead:.1f} s "
-            f"(music from {music_robot}); {plan.text}."
-        )
+        sound = f"music from {music_robot}" if music else "no music"
+        return f"Synchronized run {run_id[:8]} of {name!r} starts in {lead:.1f} s ({sound}); {plan.text}."
 
     # ------------------------------------------------------------------ the report
 

@@ -34,6 +34,7 @@ import requests
 
 from dimos.core.global_config import GlobalConfig
 from dimos.robot.unitree.g1 import sonic_motion_player
+from dimos.robot.unitree.g1.sonic_event_rules import Approved, check_prepared
 from dimos.robot.unitree.g1.sonic_motion_player import SYNC_PAUSE, SonicMotionExecutor
 from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
 from dimos.robot.unitree.g1.test_sonic_motion_executor import _phase_is
@@ -122,6 +123,24 @@ def _last(executor: SonicMotionExecutor) -> dict[str, Any]:
     last = executor.get_motion_status()["last"]
     assert last is not None
     return dict(last)
+
+
+@pytest.mark.parametrize("has_wav", [False, True])
+def test_a_song_approved_without_music_needs_a_kit_without_its_music(
+    kit: Path, deploy: FakeDeploy, has_wav: bool
+) -> None:
+    """The event table's rule against the real player: it reports the music file it has even when
+    asked for none, so a silent song passes only when the kit has no such file."""
+    if not has_wav:
+        (kit / "music" / "wave_x1.wav").unlink()
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        reply = executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)
+        executor.sync_cancel(run_id)
+    motion = hashlib.sha256((kit / "motion" / "wave.npz").read_bytes()).hexdigest()
+    pairs = {"wave": {r: Approved(motion, None, "wave") for r in ("224", "222")}}
+    problems = check_prepared("wave", {"224": reply, "222": reply}, pairs)
+    assert [p.split(":")[0] for p in problems] == (["224", "222"] if has_wav else []), problems
 
 
 def test_prepare_reports_the_play_conditions(kit: Path, deploy: FakeDeploy) -> None:

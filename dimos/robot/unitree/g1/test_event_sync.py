@@ -77,8 +77,8 @@ class FakeRobot:
         with self.lock:
             self.prepared_music, self.start_wall = music, start_wall_s
             self.status.update(state="prepared", run_id=run_id)
-        cond = {**COND, "motion_sha256": self.motion_sha,
-                "music_sha256": self.music_sha if music else None}  # fmt: skip
+        # As the player: the hash of the music file it has, played or not.
+        cond = {**COND, "motion_sha256": self.motion_sha, "music_sha256": self.music_sha}
         return {"ok": True, "text": "prepared", "conditions": cond}
 
     def sync_commit(self, run_id: str) -> Any:
@@ -140,7 +140,7 @@ def pairs_file(tmp_path: Path) -> Path:
 
 class Rig:
     def __init__(self, pairs: Path, correct_clock: bool = False, **kw: Any) -> None:
-        self.robots = {"224": FakeRobot("224", A224, MUSIC), "222": FakeRobot("222", A222, MUSIC)}
+        self.robots = {"224": FakeRobot("224", A224, MUSIC), "222": FakeRobot("222", A222, None)}
         self.closers = []
         urls = {}
         for name, robot in self.robots.items():
@@ -401,6 +401,54 @@ def test_a_stop_before_the_run_is_registered_still_cancels_it(
         wait_until(lambda: _playing(rig))
         for robot in rig.robots.values():
             robot.finish()
+
+
+def _wave_rig(tmp_path: Path) -> Rig:
+    path = tmp_path / "pairs.json"
+    path.write_text(json.dumps({"wave": {
+        "224": {"motion": "wave_x3", "motion_sha256": A224, "music_sha256": None},
+        "222": {"motion": "wave_x3_dex3", "motion_sha256": A222, "music_sha256": None}}}))  # fmt: skip
+    return Rig(path)
+
+
+def test_a_song_without_music_plays_no_music_anywhere(tmp_path: Path) -> None:
+    rig = _wave_rig(tmp_path)
+    rig.robots["224"].music_sha = None  # no music file in the kit
+    try:
+        reply = rig.fleet.play_song("wave")
+        assert "starts in" in reply and "no music" in reply, reply
+        assert rig.robots["224"].prepared_music is False
+        assert rig.robots["222"].prepared_music is False
+        assert rig.fleet.fleet_state()["run"]["music"] is False
+        wait_until(lambda: _playing(rig))
+        for robot in rig.robots.values():
+            robot.finish()
+    finally:
+        rig.close()
+
+
+def test_a_song_without_music_is_refused_when_a_kit_has_its_music(tmp_path: Path) -> None:
+    rig = _wave_rig(tmp_path)  # 224 reports a music file for the motion
+    try:
+        reply = rig.fleet.play_song("wave")
+        assert "224: its kit has a music file" in reply and "Nothing started" in reply, reply
+        for robot in rig.robots.values():
+            assert "sync_commit" not in robot.methods()
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("args", [("bad", "222", True), ("bad", "224", False)])
+def test_the_inherited_start_cannot_change_the_approved_music(rig: Rig, args: Any) -> None:
+    assert "set by the approved table" in rig.fleet.play_motion_all(*args)
+    for robot in rig.robots.values():
+        assert "sync_prepare" not in robot.methods()
+
+
+def test_music_for_another_robot_than_the_music_robot_is_refused(pairs_file: Path) -> None:
+    urls = {"224": "http://a:1", "222": "http://b:1"}
+    with pytest.raises(ValueError, match="only 222 plays music"):
+        EventFleet(urls=urls, pairs_file=pairs_file, music_robot="222")
 
 
 def test_the_console_rejects_a_robot_given_twice() -> None:

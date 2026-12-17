@@ -345,8 +345,43 @@ def test_check_prepared_refuses_bad_values(over: dict[str, Any]) -> None:
     assert any("bad play conditions" in p for p in check_prepared("bad", replies, PAIRS))
 
 
+@pytest.mark.parametrize("silent", [("224",), ("222",), ("224", "222")])
+def test_check_prepared_refuses_a_reply_without_the_music_field(silent: tuple[str, ...]) -> None:
+    pairs = {"wave": {r: Approved(h, None, "wave") for r, h in (("224", A224), ("222", A222))}}
+    replies = {"224": _reply(A224, None), "222": _reply(A222, None)}
+    assert check_prepared("wave", replies, pairs) == []
+    for robot in silent:
+        del replies[robot]["conditions"]["music_sha256"]
+    problems = check_prepared("wave", replies, pairs)
+    assert problems == [f"{r}: does not report its music file" for r in silent]
+
+
+def test_load_pairs_takes_a_song_without_music(tmp_path: Path) -> None:
+    path = tmp_path / "pairs.json"
+    path.write_text(json.dumps({"wave": {
+        "224": {"motion": "wave_x3", "motion_sha256": A224, "music_sha256": None},
+        "222": {"motion": "wave_x3_dex3", "motion_sha256": A222, "music_sha256": None}}}))  # fmt: skip
+    pairs = load_pairs(path)
+    assert (
+        pairs["wave"]["224"].music_sha256 is None and pairs["wave"]["222"].motion == "wave_x3_dex3"
+    )
+
+
+@pytest.mark.parametrize("key", [None, "music_sha265"])
+def test_load_pairs_refuses_a_missing_or_misspelled_music_field(
+    tmp_path: Path, key: str | None
+) -> None:
+    entry = {"motion": "bad_hit", "motion_sha256": A224, **({key: MUSIC} if key else {})}
+    other = {"motion": "bad_hit_222", "motion_sha256": A222, "music_sha256": None}
+    path = tmp_path / "pairs.json"
+    path.write_text(json.dumps({"bad": {"224": entry, "222": other}}))
+    with pytest.raises(ValueError, match="music_sha256 is missing"):
+        load_pairs(path)
+
+
 def _table(robots: dict[str, Any]) -> str:
-    return json.dumps({"bad": robots})
+    # Every entry gets a valid motion name, so only the rule under test can refuse the table.
+    return json.dumps({"bad": {r: {"motion": f"m{r}", **e} for r, e in robots.items()}})
 
 
 @pytest.mark.parametrize(
@@ -360,7 +395,7 @@ def _table(robots: dict[str, Any]) -> str:
         _table({"224": {"motion_sha256": A224, "music_sha256": MUSIC},
                 "222": {"motion_sha256": A222, "music_sha256": MUSIC}}),
         _table({"224": {"motion_sha256": A224, "music_sha256": None},
-                "222": {"motion_sha256": A222, "music_sha256": None}}),
+                "222": {"motion_sha256": A222, "music_sha256": MUSIC}}),
     ],
 )  # fmt: skip
 def test_load_pairs_needs_exactly_the_event_robots_and_one_music(tmp_path: Path, body: str) -> None:

@@ -78,7 +78,11 @@ def load_pairs(
     path: Path, robots: tuple[str, ...] = EVENT_ROBOTS, music_robot: str = MUSIC_ROBOT
 ) -> dict[str, dict[str, Approved]]:
     """The approved table: {song: {robot: {"motion_sha256", "music_sha256"|null, ...}}}. Every
-    song names exactly `robots`; only `music_robot` has a music hash, every other robot null."""
+    song names exactly `robots`; only `music_robot` may have a music hash, every other robot null.
+    Every entry must name music_sha256 itself: a song plays no music only when all of them are an
+    explicit null (a quiet motion, such as a wave), never because the field was left out. Such a
+    motion must have no music file in any kit: the robots report the file they have, played or
+    not, and check_prepared refuses it."""
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError) as error:
@@ -95,12 +99,14 @@ def load_pairs(
             if not isinstance(name, str) or not _NAME.match(name):
                 raise ValueError(f"{song}/{robot}: motion must be a kit motion name")
             motion = entry.get("motion_sha256") if isinstance(entry, dict) else None
-            music = entry.get("music_sha256") if isinstance(entry, dict) else 0
+            if "music_sha256" not in entry:
+                raise ValueError(f"{song}/{robot}: music_sha256 is missing (null: no music)")
+            music = entry["music_sha256"]
             if not isinstance(motion, str) or not _SHA.match(motion):
                 raise ValueError(f"{song}/{robot}: motion_sha256 must be 64 hex digits")
             if music is not None and (not isinstance(music, str) or not _SHA.match(music)):
                 raise ValueError(f"{song}/{robot}: music_sha256 must be 64 hex digits or null")
-            if (music is not None) != (robot == music_robot):
+            if music is not None and robot != music_robot:
                 raise ValueError(f"{song}/{robot}: only {music_robot} plays music")
             out[song][robot] = Approved(motion, music, name)
     return out
@@ -133,9 +139,14 @@ def check_prepared(
             continue
         if cond.get("motion_sha256") != want.motion_sha256:
             problems.append(f"{robot}: motion is not the approved file")
-        if cond.get("music_sha256") != want.music_sha256:
-            expected = "no music" if want.music_sha256 is None else "the approved music"
-            problems.append(f"{robot}: music is not {expected}")
+        if "music_sha256" not in cond:  # left out is not "no music file"
+            problems.append(f"{robot}: does not report its music file")
+        elif cond["music_sha256"] != want.music_sha256:
+            problems.append(
+                f"{robot}: its kit has a music file, but it is approved without music"
+                if want.music_sha256 is None
+                else f"{robot}: music is not the approved music"
+            )
     for robot in set(approved) - set(replies):
         problems.append(f"{robot}: no prepare reply")
     names = sorted(conditions)
