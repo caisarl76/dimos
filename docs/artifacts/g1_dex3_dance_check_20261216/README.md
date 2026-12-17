@@ -150,10 +150,10 @@ contact (gap below zero). Videos: `<out>/<dance>/case1..4/video.mp4`, with
 
 | dance | verdict | rounds | counted (real) case 1 / 2 / 3 / 4 | case 3 smallest gap | largest change | report | wall |
 |---|---|---|---|---|---|---|---|
-| bad_hit | PASS (arm-pair rule, see below) | 3 | 25 (1) / 26 (6) / 0 / 3 (1) | 34.5 mm (no stretch) | 0.182 rad right_elbow, frame 412 (13.73 s) | [bad_hit/report.md](bad_hit/report.md) | 9.8 min |
-| catch_long | NOT_FIXED | 8 | 25 (6) / 34 (14) / 2 (0) / 4 (1) | 8.1 mm | 0.221 rad left_shoulder_roll, frame 877 | [catch_long/report.md](catch_long/report.md) | 17.3 min |
-| wave_x3 | PASS | 2 | 4 (1) / 5 (4) / 0 / 0 | 35.1 mm (no stretch) | 0.242 rad right_shoulder_roll, frame 201 | [wave_x3/report.md](wave_x3/report.md) | 8.1 min |
-| bad_hit at 0.05 m (comparison) | NOT_FIXED | 8 | 30 (1) / 38 (6) / 6 (0) / 7 (0) | 3.9 mm | 0.290 rad left_shoulder_roll, frame 626 | [bad_hit_m50/report.md](bad_hit_m50/report.md) | 12.2 min |
+| bad_hit | PASS (arm-pair rule, see below) | 3 | 25 (1) / 26 (6) / 0 / 3 (1) | 34.5 mm (no stretch) | 0.182 rad right_elbow, frame 412 (13.73 s) | [bad_hit/report.md](/docs/artifacts/g1_dex3_dance_check_20261216/bad_hit/report.md) | 9.8 min |
+| catch_long | NOT_FIXED | 8 | 25 (6) / 34 (14) / 2 (0) / 4 (1) | 8.1 mm | 0.221 rad left_shoulder_roll, frame 877 | [catch_long/report.md](/docs/artifacts/g1_dex3_dance_check_20261216/catch_long/report.md) | 17.3 min |
+| wave_x3 | PASS | 2 | 4 (1) / 5 (4) / 0 / 0 | 35.1 mm (no stretch) | 0.242 rad right_shoulder_roll, frame 201 | [wave_x3/report.md](/docs/artifacts/g1_dex3_dance_check_20261216/wave_x3/report.md) | 8.1 min |
+| bad_hit at 0.05 m (comparison) | NOT_FIXED | 8 | 30 (1) / 38 (6) / 6 (0) / 7 (0) | 3.9 mm | 0.290 rad left_shoulder_roll, frame 626 | [bad_hit_m50/report.md](/docs/artifacts/g1_dex3_dance_check_20261216/bad_hit_m50/report.md) | 12.2 min |
 
 The catch_long, wave_x3 and 0.05 m reports were made before the arm-pair rule existed (their
 verdicts do not change with it: NOT_FIXED comes before the rule, wave_x3 has no case 4 stretch).
