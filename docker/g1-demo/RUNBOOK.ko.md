@@ -1,6 +1,6 @@
 ---
 source: RUNBOOK.md
-source_hash: 8516b060eeae0745a5fcec0db5b212a5d330176797aa1c4a5ed708db90ff28b3
+source_hash: 723a18b3157372f642293d0a9977ae7f789216ccaba8eb9695a9ff5dedd6a43b
 lang: ko
 ---
 
@@ -229,13 +229,19 @@ act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
 ```
 
-터미널 4개를 한 번에(224): tmux 창 하나에 칸 4개가 열리고, 칸마다 명령이 입력만 되어 있다(실행되지 않음). 제목 순서대로 Enter를 누른다: 1 SONIC deploy, 2 blueprint(`Init Done` 뒤), 3 engage, 4 행사 콘솔. 옵션은 행사 콘솔로 전달된다. 표시된 칸이 키를 받는다. 마우스 클릭이나 Ctrl-b와 방향키로 다른 칸을 고른다.
+터미널 4개를 한 번에(224): tmux 창 하나에 칸 4개가 열리고, 칸마다 명령이 입력만 되어 있다(실행되지 않음). 다음 순서로 Enter를 누르고 매번 기다린다: 1 SONIC deploy, `Init Done`을 기다린다. 2 blueprint, `Dance page serving`을 기다린다. 3 engage, `confirmed: the deploy reports planner control`을 기다린다. 4 행사 콘솔, `READY: keys are live`를 기다린다. 옵션은 행사 콘솔로 전달된다. `KEYS GO HERE`가 있는 칸이 키를 받는다. 마우스 클릭이나 Ctrl-b와 방향키로 다른 칸을 고른다. 마우스는 그 밖의 일을 하지 않는다. 지난 줄을 보려면 Ctrl-b `[`를 누른다. 그동안 제목에 키가 동작하지 않는다고 나오고, `q`로 끝낸다.
 
 ```
 ~/jihun/dimos-show/docker/g1-demo/pc2-dance.sh tmux --walk-max-s 2
 ```
 
-ssh 연결이 끊겨도 네 칸은 계속 돈다: 다시 접속해서 같은 명령을 실행하면 돌아간다. Ctrl-b `d`는 세션을 켜 둔 채 나온다. deploy가 도는 동안 세션을 종료하거나 1번 칸을 닫지 않는다: deploy가 끝나고 로봇의 관절이 힘을 잃는다. 로봇을 받친 뒤 1번 칸에서 `O`로 끈다.
+ssh 연결이 끊겨도 네 칸은 계속 돌고, 공연이나 그리터 루프도 계속된다. 연결이 멈춘 동안 누른 키는 사라지거나 늦게 도착할 수 있다.
+
+- 로봇 옆의 사람이 로봇을 지켜보고 Unitree 리모컨을 든다. 연결 없이 쓸 수 있는 정지 수단은 리모컨뿐이다.
+- 화면이 멈춘 동안 보행 키를 다시 누르지 않는다. 보행은 `--walk-max-s`에서 끝난다. 늦게 도착한 보행 키는 새 보행을 시작할 수 있다.
+- 다시 접속해서 같은 명령을 실행한다. 같은 칸들로 돌아가고 다른 접속은 끊기므로 한 사람만 키를 쓴다. 첫 키를 누르기 전에 로봇을 보고, 4번 칸에 `KEYS GO HERE`가 있는지 확인한다. `i`는 춤을 멈추고 `w`는 루프를 대기시킨다.
+
+Ctrl-b `d`는 세션을 켜 둔 채 나온다. deploy가 도는 동안 세션을 종료하거나 1번 칸을 닫지 않는다: deploy가 끝나고 로봇의 관절이 힘을 잃는다. 로봇을 받친 뒤 1번 칸에서 `O`로 끈다.
 
 그리터 act만 따로(음악 없음, 동작과 함께 멘트, 사이클마다 새 무작위 순서, 3 s 휴식). 모션은 `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`로 만든다:
 
