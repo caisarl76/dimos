@@ -26,6 +26,13 @@
 #                                                  no time limit). d or g chooses, s starts from
 #                                                  the first act. Options as for show, e.g.
 #                                                  --walk-max-s 3
+#   PC2           pc2-dance.sh tmux [options]      the four terminals of the event in one tmux window
+#                                                  (session g1-show): 1 SONIC deploy, 2 blueprint,
+#                                                  3 engage, 4 event console (options go to it).
+#                                                  Each command is typed, NOT run: press Enter in
+#                                                  that order. Run it again to come back to the
+#                                                  session. Never kill the session while the deploy
+#                                                  runs: the robot then loses its joint torque
 #   PC2           pc2-dance.sh pause               the dance slows to a stop and holds that pose
 #   PC2           pc2-dance.sh return              pause, then return to the start pose, then planner
 #   PC2           pc2-dance.sh freeze              NOT YET VALIDATED ON HARDWARE: starts slowing down at
@@ -116,6 +123,66 @@ case ${1:-} in
       --greeter greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
       greet_wave:16_wave_aix "${@:2}"
     ;;
+  tmux)
+    S=g1-show
+    # Its own tmux server without the user's tmux settings: nothing there ends the session on a lost
+    # ssh link or sends keys to all panes, and the bindings below touch no other session.
+    t() { tmux -L "$S" -f /dev/null "$@"; }
+    if [[ -n ${TMUX:-} ]]; then
+      echo "run it in a plain terminal, not inside tmux: only then one person has the keys" >&2
+      exit 1
+    fi
+    if t has-session -t "=$S" 2>/dev/null; then
+      if [[ $(t show-options -qv -t "=$S:" @ready) != 1 ]]; then
+        echo "tmux session $S is not ready: another call is setting it up (try again in 5 s), or a" >&2
+        echo "set-up failed. If NOTHING was started in it: tmux -L $S kill-session -t $S" >&2
+        exit 1
+      fi
+      echo "tmux session $S exists: back to it (nothing typed, options not used)"
+    else
+      me=docker/g1-demo/pc2-dance.sh
+      titles=("1 SONIC deploy: wait for Init Done (stop: O, robot held)"
+        "2 blueprint: after Init Done; wait for Dance page serving AND Blueprint started"
+        "3 engage: after Blueprint started; go on only with 'confirmed: the deploy reports ...'"
+        "4 event console: after 3 is confirmed; wait for READY")
+      options=""
+      (($# > 1)) && printf -v options ' %q' "${@:2}"  # as typed: no newline, nothing expanded
+      commands=("$STOCK_DEPLOY"
+        "$me run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
+        "$me engage"
+        "$me event$options")
+      ids=("$(t new-session -d -s "$S" -n show -c "$PWD" -x 220 -y 50 -P -F '#{pane_id}')")
+      for _ in 1 2 3; do
+        ids+=("$(t split-window -t "$S:show" -c "$PWD" -P -F '#{pane_id}')")
+        t select-layout -t "$S:show" tiled >/dev/null
+      done
+      # The mouse only chooses the pane the keys go to. With tmux's own mouse bindings the wheel or a
+      # drag opens the scroll mode, where the stop keys do not reach the console, the right button
+      # has a menu that kills the pane (the deploy). In the scroll mode a drag ends it unseen, so that
+      # the q meant for it closes the console, and the wheel over another pane takes the keys there.
+      t unbind-key -a -T root
+      t bind-key -T root MouseDown1Pane select-pane -t =
+      for table in copy-mode copy-mode-vi; do
+        for event in MouseDrag1Pane MouseDragEnd1Pane DoubleClick1Pane TripleClick1Pane \
+          WheelUpPane WheelDownPane; do
+          t unbind-key -T "$table" "$event"
+        done
+      done
+      t set-option -t "$S" mouse on
+      t set-option -w -t "$S:show" pane-border-status top
+      t set-option -w -t "$S:show" pane-border-format \
+        '#{?pane_active,#[reverse]#{?pane_in_mode, SCROLLING - KEYS DO NOT WORK - PRESS q , KEYS GO HERE },#{?pane_in_mode, scrolling ,}} #{@title} '
+      sleep 2  # the shells' start-up: the text would show twice, not be lost
+      for i in 0 1 2 3; do
+        t set-option -p -t "${ids[i]}" @title "${titles[i]}"
+        t send-keys -t "${ids[i]}" -l "${commands[i]} "  # the space: tmux reads a last ; itself
+      done
+      t select-pane -t "${ids[0]}"
+      t set-option -t "$S" @ready 1
+    fi
+    # -d: one operator. The client of a lost ssh link, or a second person, is put out.
+    t attach -d -t "=$S"
+    ;;
   play)
     [[ -n ${2:-} ]] || { echo "usage: $0 play <name> [--no-music]" >&2; exit 2; }
     music=true
@@ -135,7 +202,7 @@ case ${1:-} in
     dimos stop
     ;;
   *)
-    sed -n '2,38p' "$0" >&2
+    sed -n '2,45p' "$0" >&2
     exit 2
     ;;
 esac

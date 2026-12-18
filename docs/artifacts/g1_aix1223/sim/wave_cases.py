@@ -94,6 +94,8 @@ class WaveStack(E.Stack):
             cmd = [sys.executable, str(E.HERE / "event_executor.py"), "--kit", str(d / "kit"),
                    "--port", str(p), "--feedback-port", str(p + 1), "--event-port", str(p + 2),
                    "--local-port", str(p + 3), "--switches", str(d / "switches.json")]  # fmt: skip
+            if robot == "222":  # Dex3 hands: its _dex3 motions play only with fists
+                cmd += ["--hand-pose", "fist"]
             self._spawn(f"executor_{robot}", cmd, d, env)
         for robot in E.ROBOTS:
             self.wait_event(f"executor_{robot}", "engaged", 30)

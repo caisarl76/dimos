@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Event two-robot sync, offline process sim (event sync plan Task 5).
-# Builds the controller stand-in from each robot's deploy source, read from the GR00T repo with
-# git archive (nothing in that repo changes): 222 = the handover deploy e182107 (-DHARNESS_BUILD),
-# 224 = a9d20b2 (the base of 224's deploy). Then runs event_cases.py in a user + network
+# Builds the controller stand-in from each robot's deploy source. 224 = a9d20b2 (the base of 224's
+# deploy), read from the GR00T repo with git archive (nothing in that repo changes). 222 = the
+# controller 222 dances with (~/GR00T-WholeBodyControl-sonic-telemetry-20261001, not a git
+# checkout): a read-only copy in SRC_222. SRC_222=e182107 builds the bottle deploy instead
+# (-DHARNESS_BUILD). Then runs event_cases.py in a user + network
 # namespace with only lo (no LAN, no other session's traffic; iptables and tc act only there).
 #   run-event-sync.sh <scratch dir> <out dir> [case,case,...]
 set -euo pipefail
@@ -13,15 +15,21 @@ groot=${GROOT:-/home/jihun/work/GR00T-WholeBodyControl}
 py=${PYTHON:-/home/jihun/work/dimos-g1-fleet-motion/.venv/bin/python}
 deploy=gear_sonic_deploy/src/g1/g1_deploy_onnx_ref
 mkdir -p "$scratch" "$out"
+src_222=${SRC_222:-/mnt/data/jihun/g1-aix1223/sonic-telemetry-20261001-src}
 for robot in 222 224; do
-  rev=$([ $robot = 222 ] && echo e182107 || echo a9d20b2)
-  src="$scratch/src-$rev"
+  rev=$([ $robot = 222 ] && echo "$src_222" || echo a9d20b2)
   if [ ! -x "$scratch/standin_$robot" ]; then
-    rm -rf "$src" && mkdir -p "$src"
-    git -C "$groot" archive "$rev" "$deploy" | tar -x -C "$src"
-    flag=$([ $robot = 222 ] && echo -DHARNESS_BUILD || true)
-    g++ -std=c++20 -O1 $flag -I "$src/$deploy/include" "$here/controller_standin.cpp" \
-      "$src/$deploy/src/cnpy.cpp" -o "$scratch/standin_$robot" -lzmq -lz -lpthread
+    flag=""
+    if [ -d "$rev" ]; then
+      inc="$rev/g1_deploy_onnx_ref"
+    else
+      src="$scratch/src-$rev" && rm -rf "$src" && mkdir -p "$src"
+      git -C "$groot" archive "$rev" "$deploy" | tar -x -C "$src"
+      inc="$src/$deploy"
+      [ "$rev" = e182107 ] && flag=-DHARNESS_BUILD
+    fi
+    g++ -std=c++20 -O1 $flag -I "$inc/include" "$here/controller_standin.cpp" \
+      "$inc/src/cnpy.cpp" -o "$scratch/standin_$robot" -lzmq -lz -lpthread
     echo "stand-in $robot built from $rev"
   fi
 done

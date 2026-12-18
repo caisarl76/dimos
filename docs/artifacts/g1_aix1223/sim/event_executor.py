@@ -39,6 +39,7 @@ def main() -> None:
     a.add_argument("--event-port", type=int, required=True)
     a.add_argument("--local-port", type=int, required=True, help="the PC2-local key endpoint")
     a.add_argument("--switches", type=Path, required=True, help="sync test switches (JSON)")
+    a.add_argument("--hand-pose", default="open", choices=["open", "fist"])
     args = a.parse_args()
     out("started", code=str(Path(dimos.__file__).parent.parent))
     ex = SonicMotionExecutor(
@@ -50,6 +51,7 @@ def main() -> None:
         event_allowed_ip="127.0.0.1",
         local_control_port=args.local_port,
         sync_test_switches=args.switches,
+        hand_pose=args.hand_pose,
     )
     ex.start()
     deadline = time.monotonic() + 15

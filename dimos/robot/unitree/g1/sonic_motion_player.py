@@ -39,6 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import functools
 import hashlib
 import json
 import math
@@ -69,6 +70,7 @@ from dimos.hosted.machine import code_revision
 from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.robot.unitree.g1.imported_gestures import HAND_DEFAULT
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
 from dimos.robot.unitree.g1.sonic_event_endpoint import serve_event
 from dimos.robot.unitree.g1.sonic_feedback import (
@@ -109,6 +111,7 @@ R_OPEN = np.array([0.0, 0.724, 0.0, 0.4, 0.0, 0.4, 0.0], np.float32)
 L_OPEN = -R_OPEN  # Keeps the kit's -0.0 entries: the bytes match the kit's.
 TOOL = "play_motion"
 _PAUSED = "A motion is paused"  # the start of play_motion's reply then
+DEX3_SUFFIX = "_dex3"  # a motion checked with closed fists at speed 1.0 only
 FRESH_S = 0.5  # Feedback older than this counts as lost; a flag older than this is stale.
 _COMMAND_REPEATS = 5
 _COMMAND_GAP_S = 0.1
@@ -261,6 +264,8 @@ class SonicMotionExecutorConfig(ModuleConfig):
     # it should be near zero, so more means the feedback is not what this module takes it for.
     # A tuning knob for the hardware test.
     walk_heading_tol: float = Field(default=0.3, gt=0.0, le=0.6)
+    # Hand vector of every message: "fist" for a Dex3 robot (the deploy's default hand).
+    hand_pose: Literal["open", "fist"] = "open"
 
 
 class SonicMotionPlayerConfig(SonicMotionExecutorConfig):
@@ -567,7 +572,6 @@ class SonicMotionExecutor(Module):
         # counts the valid [1] messages in a row up to this one (0 for a [0]).
         self._rx_t = -math.inf
         self._flag: tuple[float, int | None, int] = (-math.inf, None, 0)
-        self._idle = encode_planner_idle(L_OPEN.tolist(), R_OPEN.tolist())
         # Operator walking (config.walk_enabled). _walk is the request in force: (vx, wz, until).
         # _walk_cancel is the newest stamp that is over: a walk call stamped at or before it is
         # refused. Both change only under _walk_lock, a leaf lock held for a few statements and
@@ -1103,6 +1107,13 @@ class SonicMotionExecutor(Module):
                 f"Unknown motion {name!r}; available: {', '.join(names) or 'none'}. "
                 "Nothing started."
             )
+        c = self.config
+        if name.endswith(DEX3_SUFFIX) and (c.hand_pose != "fist" or c.speed != 1.0):
+            return (
+                f"{name} was checked with closed fists at speed 1.0 only; with open hands or "
+                "another speed the hands can touch the body. Set "
+                "--sonicmotionplayer.hand-pose=fist and speed 1.0; nothing started."
+            )
         return None
 
     def _new_session(self, player: MotionPlayer) -> MotionSession:
@@ -1229,6 +1240,7 @@ class SonicMotionExecutor(Module):
                 "settle_s": c.settle_s,
                 "look": c.look,
                 "enter_blend": c.enter_blend,
+                "hand_pose": c.hand_pose,  # per robot: a Dex3 robot plays with closed fists
                 "revision": self._revision,
             }
             self._prepared_reply = {
@@ -1666,9 +1678,7 @@ class SonicMotionExecutor(Module):
         if self._hold is None:  # Not reached: a walking tick always leaves _yaws_last.
             return self._idle
         facing = (math.cos(self._hold[0]), math.sin(self._hold[0]), 0.0)
-        return encode_planner_motion(
-            0, (0.0, 0.0, 0.0), facing, -1.0, L_OPEN.tolist(), R_OPEN.tolist()
-        )
+        return encode_planner_motion(0, (0.0, 0.0, 0.0), facing, -1.0, *self._hands)
 
     def _planner_message(self) -> bytes:
         """The planner message of a tick with no motion: the walk request in force, else
@@ -1732,7 +1742,7 @@ class SonicMotionExecutor(Module):
         self._hold = None  # Taken when the robot next stands.
         speed = abs(vx) if intent.mode == 1 else -1.0  # Idle: unset, as the kit's.
         return encode_planner_motion(
-            intent.mode, intent.movement, intent.facing, speed, L_OPEN.tolist(), R_OPEN.tolist()
+            intent.mode, intent.movement, intent.facing, speed, *self._hands
         )
 
     # ------------------------------------------------------------------ threads
@@ -2158,9 +2168,20 @@ class SonicMotionExecutor(Module):
             velocity[:, ISAAC_FROM_MOTOR],
             quat,
             np.arange(self._tick, self._tick + len(joints)),
-            L_OPEN.tolist(),
-            R_OPEN.tolist(),
+            *self._hands,
         )
+
+    # Computed from the config on first use, not set in __init__: the RPC services are served
+    # by the base constructor, so an early tick must not find them missing.
+    @functools.cached_property
+    def _idle(self) -> bytes:
+        return encode_planner_idle(*self._hands)
+
+    @functools.cached_property
+    def _hands(self) -> tuple[list[float], list[float]]:
+        if self.config.hand_pose == "fist":
+            return list(HAND_DEFAULT["left"]), list(HAND_DEFAULT["right"])
+        return L_OPEN.tolist(), R_OPEN.tolist()
 
     def _supervise(self, run: _Run) -> None:
         """Music, feedback watch and the result of one motion; then releases it."""

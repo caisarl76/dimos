@@ -154,6 +154,33 @@ def test_load_pairs_rejects_a_bad_table(tmp_path: Path, body: str) -> None:
         load_pairs(path)
 
 
+def test_load_pairs_reads_and_checks_hand_pose(tmp_path: Path) -> None:
+    path = tmp_path / "pairs.json"
+    e224 = {"motion": "wave_x3", "motion_sha256": A224, "music_sha256": None}
+    e222 = {"motion": "wave_x3_dex3", "motion_sha256": A222, "music_sha256": None}
+    path.write_text(json.dumps({"wave": {"224": e224, "222": {**e222, "hand_pose": "fist"}}}))
+    pairs = load_pairs(path)["wave"]
+    assert pairs["222"] == Approved(A222, None, "wave_x3_dex3", "fist")
+    assert pairs["224"].hand_pose is None
+    path.write_text(json.dumps({"wave": {"224": e224, "222": {**e222, "hand_pose": "claw"}}}))
+    with pytest.raises(ValueError):
+        load_pairs(path)
+
+
+def test_check_prepared_compares_a_pinned_hand_pose() -> None:
+    pairs = {
+        "bad": {"224": Approved(A224, MUSIC, "", "open"), "222": Approved(A222, None, "", "fist")}
+    }
+    replies = {
+        "224": _reply(A224, MUSIC, hand_pose="open"),
+        "222": _reply(A222, None, hand_pose="fist"),
+    }
+    assert check_prepared("bad", replies, pairs) == []  # differing hands are no pair field
+    replies["222"] = _reply(A222, None, hand_pose="open")
+    assert check_prepared("bad", replies, pairs) == ["222: hands are open, approved fist"]
+    assert check_prepared("bad", replies, PAIRS) == []  # not pinned: not checked
+
+
 def test_load_pairs_rejects_a_missing_file(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         load_pairs(tmp_path / "none.json")

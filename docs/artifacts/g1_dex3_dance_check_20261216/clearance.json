@@ -1,0 +1,89 @@
+{
+  "near_m": 0.06,
+  "samples": 1696,
+  "kinds": {
+    "left_hand-body": {
+      "n": 0
+    },
+    "right_hand-body": {
+      "n": 210,
+      "over_max_mm": 12.95,
+      "at_dance_s": 8.98,
+      "sim_window_min_mm": 52.49,
+      "measured_mm": 39.54,
+      "over_p99_mm": 9.76,
+      "over_p50_mm": -2.4,
+      "under_max_mm": 34.6
+    },
+    "left_hand-right_hand": {
+      "n": 61,
+      "over_max_mm": 3.78,
+      "at_dance_s": 5.72,
+      "sim_window_min_mm": 15.17,
+      "measured_mm": 11.39,
+      "over_p99_mm": 3.0,
+      "over_p50_mm": -16.83,
+      "under_max_mm": 57.08
+    },
+    "left_hand-right_arm": {
+      "n": 24,
+      "over_max_mm": -1.71,
+      "at_dance_s": 14.72,
+      "sim_window_min_mm": 55.18,
+      "measured_mm": 56.89,
+      "over_p99_mm": -1.89,
+      "over_p50_mm": -12.59,
+      "under_max_mm": 38.54
+    },
+    "right_hand-left_arm": {
+      "n": 28,
+      "over_max_mm": 6.15,
+      "at_dance_s": 13.22,
+      "sim_window_min_mm": 37.76,
+      "measured_mm": 31.6,
+      "over_p99_mm": 5.08,
+      "over_p50_mm": -8.39,
+      "under_max_mm": 24.93
+    },
+    "left_hand-hip": {
+      "n": 554,
+      "over_max_mm": 16.03,
+      "at_dance_s": 21.23,
+      "sim_window_min_mm": 57.63,
+      "measured_mm": 41.6,
+      "over_p99_mm": 9.71,
+      "over_p50_mm": -3.8,
+      "under_max_mm": 30.33
+    },
+    "right_hand-hip": {
+      "n": 358,
+      "over_max_mm": 12.48,
+      "at_dance_s": 5.38,
+      "sim_window_min_mm": 63.47,
+      "measured_mm": 50.99,
+      "over_p99_mm": 7.75,
+      "over_p50_mm": -5.41,
+      "under_max_mm": 24.24
+    }
+  },
+  "clearance_overestimate_m": 0.01603,
+  "knobs": {
+    "mass_overrides": {},
+    "kp_scale": 1.0,
+    "kd_scale": 1.0
+  },
+  "hashes": {
+    "g1_29dof.xml": "439c1ec0806583d73b492da9484b0cb9e9eae215e0d9506e3c2fa69016733532",
+    "scene_43dof.xml": "274e7b3755dc1eedcf210af54d1c97749f31457d77ae2c499ec234e804065b21",
+    "g1_29dof_with_hand.xml": "58c82f77753db54f8a6ca0a8e020e142b015d8587db6cfc442f9a75f2bc444c6",
+    "model_encoder.onnx": "fb97de22819b2057b41459802128d91723d91a25f0ad73e7bfc41a9cf8365bae",
+    "model_decoder.onnx": "34bae8570d4a4421a5391a5c2befd745d4a02d182ec539e5f9da44c091c67509",
+    "planner_sonic.onnx": "39b553e197f62f077975ba38512bc04781a3fc37c2af7c6756e04629f760edea"
+  },
+  "fidelity_sha256": "8d77b0174756409b6757203cbabb693b2d0c4eb769b4dcbfe72dc4cb0fe0c5e6",
+  "inputs": {
+    "badhit_test_cmd.npz": "e520d1b23d17e097007d4e018e5f08172b6dc9a91ebc21b15ab60bb9988d66b9",
+    "badhit_test_state.msgpack": "002432dd26dd47085ca81d1b6b3cd4bbf6fef87a3abc8550c5b51dcd772beceb",
+    "default_hand_run.npz": "91ebd529eee0499a53471243e76ef6f1520c780dbeca92fe2e22de6a87bf3ee7"
+  }
+}

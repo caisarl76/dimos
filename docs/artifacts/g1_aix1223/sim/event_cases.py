@@ -16,7 +16,7 @@
 run-event-sync.sh inside a network namespace with only lo.
 
 Per robot: the controller stand-in built from that robot's deploy source (222: the handover
-deploy e182107 with --harness-planner-hold; 224: a9d20b2), an Executor process with the event
+controller sonic-telemetry-20261001 (or e182107 with SRC_222); 224: a9d20b2), an Executor process with the event
 endpoint (event_executor.py). The coordinator (EventFleet) runs here, or in a child process for
 the coordinator-kill case. Both robots share this host's clock, so the true start skew is known:
 robot i really starts at (start sent - injected clock offset + its start error).
@@ -48,8 +48,15 @@ from dimos.robot.unitree.g1.event_sync import EventFleet
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
-MOTION = REPO / "dimos/robot/unitree/g1/test_data/motion_player/bad_hit.npz"
-NAMES = {"224": "bad_hit", "222": "bad_hit_222"}
+# 224's bad_hit (b2f795506d45) and 222's robot-checked Dex3 version (48d3a49e14a7, kit222 of the
+# Dex3 dance check): same frames and rate, other arm motion; 222 plays it with closed fists.
+MOTIONS = {
+    "224": REPO / "dimos/robot/unitree/g1/test_data/motion_player/bad_hit.npz",
+    "222": Path(os.environ.get("KIT_222", "/mnt/data/jihun/g1-dex3-dance-check/kit222"))
+    / "motion/bad_hit_dex3.npz",
+}
+NAMES = {"224": "bad_hit", "222": "bad_hit_dex3"}
+HANDS = {"224": "open", "222": "fist"}
 BASE = {"224": 18600, "222": 18620}  # +0 reference, +1 feedback, +2 event, +3 local
 ROBOTS = ("224", "222")
 HELPER = '#!/bin/sh\necho "$(date +%s.%N) $*" >> "{log}"\nexec sleep 120\n'
@@ -78,7 +85,7 @@ class Stack:
             (kit / "motion").mkdir(parents=True)
             (kit / "music").mkdir()
             (kit / "music_helper" / "build").mkdir(parents=True)
-            shutil.copy(MOTION, kit / "motion" / f"{NAMES[robot]}.npz")
+            shutil.copy(MOTIONS[robot], kit / "motion" / f"{NAMES[robot]}.npz")
             helper = kit / "music_helper" / "build" / "dance_music"
             helper.write_text(HELPER.format(log=d / "music.log"))
             helper.chmod(0o755)
@@ -89,7 +96,7 @@ class Stack:
                 music = _sha(wav)
             pairs["bad"][robot] = {"motion": NAMES[robot],
                                    "motion_sha256": _sha(kit / "motion" / f"{NAMES[robot]}.npz"),
-                                   "music_sha256": music}  # fmt: skip
+                                   "music_sha256": music, "hand_pose": HANDS[robot]}  # fmt: skip
             sw = {**(switches or {}).get(robot, {})}
             if robot in self.offsets:
                 sw["clock_offset_s"] = self.offsets[robot]
@@ -108,6 +115,8 @@ class Stack:
             cmd = [sys.executable, str(HERE / "event_executor.py"), "--kit", str(d / "kit"),
                    "--port", str(p), "--feedback-port", str(p + 1), "--event-port", str(p + 2),
                    "--local-port", str(p + 3), "--switches", str(d / "switches.json")]  # fmt: skip
+            if robot == "222":  # Dex3 hands: its _dex3 motions play only with fists
+                cmd += ["--hand-pose", "fist"]
             self._spawn(f"executor_{robot}", cmd, d, env)
         for robot in ROBOTS:
             self.wait_event(f"executor_{robot}", "engaged", 30)
@@ -404,7 +413,7 @@ def case_coordinator_stalls_before_release(out: Path, st: dict[str, Path]) -> di
 
 def case_prepare_fail(out: Path, st: dict[str, Path]) -> dict[str, Any]:
     with stack(out, st, "prepare_fail", correct_clock=False) as s:
-        (s.out / "222" / "kit" / "motion" / "bad_hit_222.npz").unlink()
+        (s.out / "222" / "kit" / "motion" / "bad_hit_dex3.npz").unlink()
         t0 = time.monotonic()
         reply = s.fleet.play_song("bad")
         time.sleep(5.0)

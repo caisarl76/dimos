@@ -71,11 +71,14 @@ def _finite(value: Any) -> bool:
 @dataclass(frozen=True)
 class Approved:
     """One robot's approved files for a song. music_sha256 None: this robot plays no music.
-    motion: the motion's name in that robot's kit (what the coordinator asks it to prepare)."""
+    motion: the motion's name in that robot's kit (what the coordinator asks it to prepare).
+    hand_pose: the hands it must play with ("open" or "fist"); None: not pinned. A _dex3 motion
+    needs "fist" (the robot refuses it otherwise)."""
 
     motion_sha256: str
     music_sha256: str | None
     motion: str = ""
+    hand_pose: str | None = None
 
 
 def load_pairs(
@@ -112,7 +115,10 @@ def load_pairs(
                 raise ValueError(f"{song}/{robot}: music_sha256 must be 64 hex digits or null")
             if music is not None and robot != music_robot:
                 raise ValueError(f"{song}/{robot}: only {music_robot} plays music")
-            out[song][robot] = Approved(motion, music, name)
+            hand = entry.get("hand_pose")
+            if hand not in (None, "open", "fist"):
+                raise ValueError(f"{song}/{robot}: hand_pose must be open or fist")
+            out[song][robot] = Approved(motion, music, name, hand)
     return out
 
 
@@ -146,6 +152,10 @@ def check_prepared(
         if want is None:
             problems.append(f"{robot}: not in the approved table for {song!r}")
             continue
+        if want.hand_pose is not None and cond.get("hand_pose") != want.hand_pose:
+            problems.append(
+                f"{robot}: hands are {cond.get('hand_pose')}, approved {want.hand_pose}"
+            )
         if cond.get("motion_sha256") != want.motion_sha256:
             problems.append(f"{robot}: motion is not the approved file")
         if "music_sha256" not in cond:  # left out is not "no music file"

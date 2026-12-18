@@ -166,6 +166,9 @@ On 224 the copy is `~/jihun/dimos-dance` and the dance kit is `~/jihun/dance-kit
 `~/dance/kit` and the event deploy are not changed. `wave_x3` (3 waves, `tool_make_wave_x3.py`) is
 the gentle test motion and has no music.
 
+`_dex3` motions (checked with closed fists at speed 1.0 only) need `--sonicmotionplayer.hand-pose=fist`
+and speed 1.0, also on the robot with default hands. Otherwise Play is refused and nothing starts.
+
 Rule: only a person starts or stops SONIC control (`engage`, `disengage`, at the PC2 terminal). The
 page has no engage, disengage, pause or stop control.
 
@@ -276,6 +279,20 @@ The event in one console (224): the dances and the greeter acts, with the settin
 ```
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh event
 ```
+
+All four terminals at once (224): one tmux window with four panes, each with its command typed but not run. Start it in a plain terminal, not inside another tmux (it refuses that). Press Enter in this order, and wait each time: 1 SONIC deploy, wait for `Init Done`; 2 blueprint, wait for both `Dance page serving` and `Blueprint started`; 3 engage, wait for `confirmed: the deploy reports planner control`; 4 event console, wait for `READY: keys are live`. Options go to the event console. The pane with `KEYS GO HERE` gets the keys; a mouse click or Ctrl-b and an arrow key chooses another one. The mouse does nothing else. To read older lines press Ctrl-b `[`, then Page Up and Page Down; the title says that keys do not work, and `q` ends it. Press `q` only while the title says so: in pane 4 it otherwise closes the console.
+
+```
+~/jihun/dimos-show/docker/g1-demo/pc2-dance.sh tmux --walk-max-s 2
+```
+
+When the ssh link drops, the panes go on running, and so does the show or the greeter loop. Keys pressed while the link hangs can be lost or arrive late:
+
+- The person at the robot watches it and has the Unitree remote: it is the only stop that does not need the link.
+- Do not press walk keys again while the screen hangs. A walk ends at `--walk-max-s`; a late walk key can start a new one.
+- Log in and run the same command. It brings the same panes back and puts out any other client, so one person has the keys. Before the first key, look at the robot and check that pane 4 says `KEYS GO HERE`. `i` stops a dance, `w` makes the loop wait.
+
+Ctrl-b `d` leaves the session running. Do not kill the session or close pane 1 while the deploy runs: the deploy ends and the robot's joints lose their torque. Stop it with `O` in pane 1, the robot held.
 
 Greeter acts alone (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
 

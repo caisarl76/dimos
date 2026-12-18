@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import threading
 import time
 from typing import Any
@@ -702,3 +703,19 @@ def test_feedback_lost_after_the_release_leaves_before_the_start(
         left = time.time()
         last = _last(executor)
     assert left < start and last["start_error_s"] is None, last
+
+
+@pytest.mark.parametrize("hand_pose", ["open", "fist"])
+def test_a_dex3_motion_prepares_only_with_fists(
+    kit: Path, deploy: FakeDeploy, hand_pose: str
+) -> None:
+    """The Dex3 rule of play_motion holds for a sync prepare too; hand_pose is reported."""
+    shutil.copy(kit / "motion" / "wave.npz", kit / "motion" / "wave_dex3.npz")
+    with _sync_executor(kit, deploy, hand_pose=hand_pose) as (executor, _):
+        reply = executor.sync_prepare(_new_id(), "wave_dex3", False, time.time() + 3.0)
+        if hand_pose == "open":
+            assert not reply["ok"] and "closed fists at speed 1.0 only" in reply["text"], reply
+            assert executor.get_motion_status()["state"] == "idle"
+        else:
+            assert reply["ok"] and reply["conditions"]["hand_pose"] == "fist", reply
+            executor.sync_cancel(executor._slot.run_id)
