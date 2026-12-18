@@ -910,6 +910,10 @@ ignore = [
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
+    # dance contact check (#51): two long test files and the saved run reports
+    "dimos/robot/unitree/g1/test_sonic_dance_check.py",
+    "dimos/robot/unitree/g1/test_sonic_dance_fix.py",
+    "docs/artifacts/g1_dex3_dance_check_20261216/*/report.json",
     "dimos/robot/unitree/g1/sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_arm_skill.py",
     "dimos/robot/unitree/g1/test_sonic_motion_player.py",
