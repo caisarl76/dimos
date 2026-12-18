@@ -33,6 +33,8 @@
 #                                                  that order. Run it again to come back to the
 #                                                  session. Never kill the session while the deploy
 #                                                  runs: the robot then loses its joint torque
+#                                                  Another robot's commands come from SONIC_DEPLOY
+#                                                  (1), DANCE_RUN_OPTIONS (2) and DANCE_CONSOLE (4)
 #   PC2           pc2-dance.sh pause               the dance slows to a stop and holds that pose
 #   PC2           pc2-dance.sh return              pause, then return to the start pose, then planner
 #   PC2           pc2-dance.sh freeze              NOT YET VALIDATED ON HARDWARE: starts slowing down at
@@ -71,6 +73,7 @@ source_commit() {
   [[ -z $(git ls-files --others --exclude-standard -- "${SOURCES[@]}") ]] || echo '+ untracked files'
 }
 STOCK_DEPLOY='cd ~/GR00T-WholeBodyControl/gear_sonic_deploy && source scripts/setup_env.sh && export LD_PRELOAD="$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so:$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so" && bash deploy.sh --cp policy/sonic_v1_1/model --obs-config policy/sonic_v1_1/observation_config.yaml --input-type zmq_manager --output-type zmq --zmq-host localhost real'
+STOCK_DEPLOY=${SONIC_DEPLOY:-$STOCK_DEPLOY}  # a robot with another controller (222) names it
 
 case ${1:-} in
   deploy)
@@ -149,10 +152,11 @@ case ${1:-} in
         "4 event console: after 3 is confirmed; wait for READY")
       options=""
       (($# > 1)) && printf -v options ' %q' "${@:2}"  # as typed: no newline, nothing expanded
+      show_options="--sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
       commands=("$STOCK_DEPLOY"
-        "$me run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
+        "$me run ${DANCE_RUN_OPTIONS:-$show_options}"
         "$me engage"
-        "$me event$options")
+        "${DANCE_CONSOLE:-$me event}$options")
       ids=("$(t new-session -d -s "$S" -n show -c "$PWD" -x 220 -y 50 -P -F '#{pane_id}')")
       for _ in 1 2 3; do
         ids+=("$(t split-window -t "$S:show" -c "$PWD" -P -F '#{pane_id}')")
