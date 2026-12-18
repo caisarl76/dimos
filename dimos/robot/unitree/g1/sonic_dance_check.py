@@ -112,12 +112,14 @@ from dimos.robot.unitree.g1.sonic_dance_sim import (
     _sha256,
     commanded,
     common_knobs,
+    enter_mismatched,
     fell,
     hand_target,
     load_run,
     model_hashes,
     play,
     save_run,
+    standing_joints,
     valid,
 )
 
@@ -367,6 +369,8 @@ def not_measured(run: Mapping[str, NDArray[Any]]) -> str | None:
         reasons.append(f"{int(run['warnings'])} MuJoCo warnings")
     if float(run["finger_err_free_max"]) > FINGER_FREE_ERR_MAX:
         reasons.append("free finger error above the limit")
+    if enter_mismatched(run):
+        reasons.append("the start blend began from joints the robot did not stand in")
     return "; ".join(reasons) or "numbers that are not finite"
 
 
@@ -516,7 +520,9 @@ def run_case(
     Returns the summary numbers, the stretch list at `margin`, and (underscore keys, for the
     callers in this module) the run, its gaps and the robot."""
     out.mkdir(parents=True, exist_ok=True)
-    c: Commanded = commanded(motion, window_delay=window_delay)
+    # the player blends into the start pose from the joints the robot stands in
+    stand = standing_joints(profile, model_dir=model_dir)
+    c: Commanded = commanded(motion, window_delay=window_delay, enter_joints=stand)
     run = play(profile, c, model_dir=model_dir)
     save_run(out / "run.npz", run)
     robot = DanceRobot(profile)

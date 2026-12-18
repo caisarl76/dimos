@@ -279,10 +279,19 @@ def fake_run(tag: str) -> dict[str, NDArray[Any]]:
 
 
 class Cmd(NamedTuple):
-    """What the stand-in `commanded` returns: the file and the window delay it was asked for."""
+    """What the stand-in `commanded` returns: the file, the window delay and the joints the blend
+    enters from, as it was asked for them."""
 
     path: Path
     window_delay: int
+    enter_joints: Any = None
+
+
+def fake_standing(profile: Profile, *, model_dir: Path) -> NDArray[np.float64]:
+    """Stand-in standing joints: one value per profile, so the test can see which one was used."""
+    return np.full(
+        29, 0.1 if profile.hand == "default" else 0.2 if profile.hand_pose == "fist" else 0.3
+    )
 
 
 class Lab:
@@ -305,7 +314,13 @@ class Lab:
         stem = "x" if c.path.name == "source.npz" else c.path.stem  # the snapshot of the dance "x"
         self.plays.append((hand, stem))
         self.calls.append(
-            {"hand": hand, "path": c.path, "delay": c.window_delay, "profile": profile}
+            {
+                "hand": hand,
+                "path": c.path,
+                "delay": c.window_delay,
+                "profile": profile,
+                "enter": c.enter_joints,
+            }
         )
         run = fake_run(f"{hand}|{stem}")
         if self.invalid(hand, stem):
@@ -382,8 +397,11 @@ def lab(monkeypatch: pytest.MonkeyPatch) -> Lab:
     monkeypatch.setattr(
         mod,
         "commanded",
-        lambda motion, *, window_delay=1: Cmd(motion, window_delay),
+        lambda motion, *, window_delay=1, enter_joints=None: Cmd(
+            motion, window_delay, enter_joints
+        ),
     )
+    monkeypatch.setattr(mod, "standing_joints", fake_standing)
     monkeypatch.setattr(
         mod, "DanceRobot", lambda profile: SimpleNamespace(profile=profile, body_names=[])
     )
@@ -612,11 +630,11 @@ def test_margin_default_comes_from_the_clearance_result(lab: Lab, tmp_path: Path
 
 
 def test_a_margin_below_the_clearance_minimum_is_refused(lab: Lab, tmp_path: Path) -> None:
-    gate = {"clr": {"clearance_overestimate_m": 0.024}}
+    gate = {"clr": {"clearance_overestimate_m": 0.044}}  # the smallest margin is 0.054
     with pytest.raises(RefusedError, match="margin"):
-        run_dance(lab, tmp_path, margin=0.02, gate=gate)
+        run_dance(lab, tmp_path, margin=0.05, gate=gate)
     lab.script = fixed_after_two_rounds
-    assert run_dance(lab, tmp_path, margin=0.05, gate=gate)["margin"] == pytest.approx(0.05)
+    assert run_dance(lab, tmp_path, margin=0.054, gate=gate)["margin"] == pytest.approx(0.054)
 
 
 def test_the_fidelity_min_margin_does_not_bind(lab: Lab, tmp_path: Path) -> None:
@@ -886,7 +904,8 @@ FAKE_PY = """#!/usr/bin/env bash
 # a stand-in python: the exit code of each run comes from FAKE_CODES ("name=code ...", by out dir
 # name; "clearance" for the clearance step); FAKE_LIE names runs whose verdict.json says PASS anyway;
 # FAKE_BAD ("name:kind ...") damages the verdict.json of a run: truncated, nested, wrongdance,
-# wronghash (64 hex characters), nofile (the named motion file is missing). "-c" runs the real
+# wronghash (64 hex characters), nofile (the named motion file is missing), wrongname (the PASS
+# names another file, with that file's hash). "-c" runs the real
 # python (the verdict check of run.sh).
 [ "$1" = "-c" ] && exec python3 "$@"
 [ -n "$FAKE_LOG" ] && echo call >> "$FAKE_LOG"
@@ -920,6 +939,9 @@ if [ "$code" -le 4 ]; then
       wrongdance) doc="{\\"verdict\\": \\"$v\\", \\"dance\\": \\"another\\", \\"file\\": \\"${motion}_dex3.npz\\", \\"sha256\\": \\"$sha\\"}" ;;
       wronghash) doc="{\\"verdict\\": \\"$v\\", \\"dance\\": \\"$dance\\", \\"file\\": \\"${motion}_dex3.npz\\", \\"sha256\\": \\"0000000000000000000000000000000000000000000000000000000000000000\\"}" ;;
       nofile) rm "$out/${motion}_dex3.npz" ;;
+      wrongname)
+        cp "$out/${motion}_dex3.npz" "$out/${motion}_other.npz"
+        doc="{\\"verdict\\": \\"$v\\", \\"dance\\": \\"$dance\\", \\"file\\": \\"${motion}_other.npz\\", \\"sha256\\": \\"$sha\\"}" ;;
     esac
   done
   echo "$doc" > "$out/verdict.json"
@@ -1285,6 +1307,8 @@ def test_the_cases_play_the_right_files_on_the_right_hands(lab: Lab, tmp_path: P
     assert seq[:2] == [("default", orig), ("fist", orig)]  # cases 1 and 2
     assert seq[2:4] == [("fist", rounds[0]), ("fist", rounds[1])]  # the rounds, on the Dex3 fist
     assert seq[4:] == [("fist", cand), ("default", cand)]  # cases 3 and 4: the fixed file
+    for c in calls:  # every run blends from the standing joints of its own profile
+        assert np.array_equal(c["enter"], fake_standing(c["profile"], model_dir=MD))
     assert (out / "x_dex3.npz").read_bytes() == rounds[1].read_bytes() != orig.read_bytes()
 
 
@@ -2047,7 +2071,9 @@ def test_run_sh_removes_nothing_in_an_output_directory(tmp_path: Path) -> None:
     assert not (tmp_path / "art" / "bad_hit" / "report.md").exists()
 
 
-@pytest.mark.parametrize("kind", ["truncated", "nested", "wrongdance", "wronghash", "nofile"])
+@pytest.mark.parametrize(
+    "kind", ["truncated", "nested", "wrongdance", "wronghash", "nofile", "wrongname"]
+)
 def test_run_sh_a_bad_verdict_json_fails_the_dance(tmp_path: Path, kind: str) -> None:
     r = run_sh(tmp_path, "bad_hit=0 catch_long=0 wave_x3=0", bad=f"catch_long:{kind}")
     assert r.returncode == 1
@@ -2239,11 +2265,14 @@ def test_run_sh_with_a_dance_name_runs_only_that_dance(tmp_path: Path) -> None:
     assert "wave_x3" not in r.stdout
 
 
-def test_run_sh_without_arguments_still_runs_four(tmp_path: Path) -> None:
+def test_run_sh_without_arguments_runs_three(tmp_path: Path) -> None:
     r = run_sh(tmp_path, "bad_hit=0 catch_long=0 wave_x3=0")
     assert r.returncode == 0
     assert all(f"fresh {d}\n" == (tmp_path / "art" / d / "report.md").read_text()
                for d in ("bad_hit", "catch_long", "wave_x3"))  # fmt: skip
+    # one runner call per dance: clearance.json exists, so the clearance step is not called
+    assert (tmp_path / "calls.log").read_text().splitlines() == ["call"] * 3
+    assert "bad_hit_m50" not in r.stdout + r.stderr
 
 
 LWP = "left_wrist_pitch_link"

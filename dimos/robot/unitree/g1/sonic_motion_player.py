@@ -94,7 +94,10 @@ R_OPEN = np.array([0.0, 0.724, 0.0, 0.4, 0.0, 0.4, 0.0], np.float32)
 L_OPEN = -R_OPEN  # Keeps the kit's -0.0 entries: the bytes match the kit's.
 TOOL = "play_motion"
 _PAUSED = "A motion is paused"  # the start of play_motion's reply then
-DEX3_SUFFIX = "_dex3"  # a motion checked with closed fists at speed 1.0 only
+# a motion checked with closed fists at speed 1.0 only: any name that holds it, in any case
+DEX3_SUFFIX = "_dex3"
+# the dance check runner's non-final files (<name>.candidate.npz, <name>.previous.npz)
+_NOT_FINAL = (".candidate", ".previous")
 FRESH_S = 0.5  # Feedback older than this counts as lost; a flag older than this is stale.
 _COMMAND_REPEATS = 5
 _COMMAND_GAP_S = 0.1
@@ -741,9 +744,10 @@ class SonicMotionPlayer(Module):
 
     @rpc
     def list_motions(self) -> list[str]:
-        """The motion names play_motion accepts: the stems of kit_dir/motion/*.npz, sorted."""
+        """The motion names play_motion accepts: the stems of kit_dir/motion/*.npz, sorted,
+        without the dance check's non-final files."""
         motion_dir = Path(self.config.kit_dir).expanduser() / "motion"
-        return sorted(p.stem for p in motion_dir.glob("*.npz"))
+        return sorted(p.stem for p in motion_dir.glob("*.npz") if not p.stem.endswith(_NOT_FINAL))
 
     @rpc
     def list_music(self) -> list[str]:
@@ -849,7 +853,7 @@ class SonicMotionPlayer(Module):
                     f"Unknown motion {name!r}; available: {', '.join(names) or 'none'}. "
                     "Nothing started."
                 )
-            if name.endswith(DEX3_SUFFIX) and (c.hand_pose != "fist" or c.speed != 1.0):
+            if DEX3_SUFFIX in name.lower() and (c.hand_pose != "fist" or c.speed != 1.0):
                 return (
                     f"{name} was checked with closed fists at speed 1.0 only; with open hands or "
                     "another speed the hands can touch the body. Set "

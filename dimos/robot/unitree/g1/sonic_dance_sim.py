@@ -21,7 +21,7 @@ carries the rubber hand mesh and the mass of the 29-DoF model (GEAR_SONIC_SCENE_
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import contextlib
 import dataclasses
 import hashlib
@@ -360,6 +360,8 @@ class Commanded:
     fps: float  # frame rate of the source motion file, not the 50 Hz tick rate
     source: str
     window_delay: int  # 0 for a sequence source
+    # [29] motor order: the hold's blend into the start pose starts here; None: no blend
+    enter_joints: NDArray[np.float64] | None = None
 
 
 def commanded_from_windows(
@@ -434,15 +436,24 @@ def commanded_from_sequence(
     )
 
 
-def commanded(motion: Path, *, window_delay: int = 1) -> Commanded:
-    """The session's pose windows for one motion, offline, with the player's default settings."""
+def commanded(
+    motion: Path, *, window_delay: int = 1, enter_joints: NDArray[np.float64] | None = None
+) -> Commanded:
+    """The session's pose windows for one motion, offline, with the player's default settings.
+    `enter_joints` [29, motor order]: the joints the robot stands in when the session starts; with
+    enter_blend on, the hold blends from them into the start pose as the player does."""
     cfg = SonicMotionPlayerConfig()
     m = load_motion(motion)
     player = MotionPlayer(
         m, speed=cfg.speed, ramp_s=cfg.ramp_s, return_s=cfg.return_s, look=cfg.look
     )
+    enter = enter_joints if cfg.enter_blend else None
     session = MotionSession(
-        player, hold_s=cfg.hold_s, settle_s=cfg.settle_s, freeze_return_s=cfg.freeze_return_s
+        player,
+        hold_s=cfg.hold_s,
+        settle_s=cfg.settle_s,
+        freeze_return_s=cfg.freeze_return_s,
+        enter_joints=enter,
     )
     wj, wq, phase, cursor = [], [], [], []
     for tick in range(10**6):
@@ -458,7 +469,7 @@ def commanded(motion: Path, *, window_delay: int = 1) -> Commanded:
         raise RuntimeError(f"{motion} never reached the handback")
     with np.load(motion) as z:
         fps = float(z["fps"])
-    return commanded_from_windows(
+    c = commanded_from_windows(
         np.array(wj),
         np.array(wq),
         np.array(phase),
@@ -468,6 +479,9 @@ def commanded(motion: Path, *, window_delay: int = 1) -> Commanded:
         last_row=len(m.joints) - 1.0,
         window_delay=window_delay,
     )
+    if enter is None:
+        return c
+    return dataclasses.replace(c, enter_joints=np.array(enter, np.float64))
 
 
 def commanded_from_record(cmd_npz: Path, *, fps: float) -> Commanded:
@@ -545,6 +559,10 @@ FALL_TILT_DEG = 20.0
 # hit with the real gains
 FINGER_FREE_ERR_MAX = 0.5
 FINGER_GRACE_STEPS = 40  # 0.2 s of physics after a finger contact
+# rad; the entered joints against the robot's joints at the first hold tick. The physics is
+# deterministic, so a run that starts as the standing pose was read differs by 0; more means a
+# stale or wrong standing pose, and the hold's blend was not the one the robot would make.
+ENTER_MISMATCH_MAX = 0.05
 
 
 def fell(run: Mapping[str, NDArray[Any]]) -> bool:
@@ -566,13 +584,23 @@ def free_finger_error(
     return float(err[(done - before) == 0].max(initial=0.0))
 
 
+def enter_mismatched(run: Mapping[str, NDArray[Any]]) -> bool:
+    """The run entered its start pose from joints the robot did not stand in (a run without a
+    blend has no `enter_mismatch_rad`)."""
+    return "enter_mismatch_rad" in run and not (
+        float(run["enter_mismatch_rad"]) <= ENTER_MISMATCH_MAX  # also a NaN
+    )
+
+
 def valid(run: Mapping[str, NDArray[Any]]) -> bool:
-    """Not fell, no MuJoCo warnings, free fingers within the instability guard, all numbers finite
-    (the cursor is finite in play and NaN outside it)."""
+    """Not fell, no MuJoCo warnings, free fingers within the instability guard, the blend entered
+    from the joints the robot stood in, all numbers finite (the cursor is finite in play and NaN
+    outside it)."""
     if (
         fell(run)
         or int(run["warnings"]) != 0
         or float(run["finger_err_free_max"]) > FINGER_FREE_ERR_MAX
+        or enter_mismatched(run)
     ):
         return False
     in_play = run["phase"] == "play"
@@ -595,15 +623,15 @@ def load_run(path: Path) -> dict[str, NDArray[Any]]:
 HANDBACK_TICKS = 100  # 2 s on the planner idle token
 
 
-def play(profile: Profile, c: Commanded, *, model_dir: Path) -> dict[str, NDArray[Any]]:
-    """Plays the commanded sequence in physics: stand up, run the encoder and decoder at 50 Hz with
-    four physics steps each, then 2 s of planner idle (the handback). Deterministic: no sleep, no
-    random numbers, one ONNX thread.
-
-    Per tick: `q`, `dq`, `qpos`, `pelvis_z`, `tilt_deg` are the state before the tick's four steps;
-    `sat` is from the tick's steps; `floor_contacts` is what its first step found, i.e. for `qpos`. The finger errors are measured at 200 Hz
-    from the trace, per finger (thumb, middle, index): `finger_err_free_max` leaves out the steps
-    where that finger's own links touched something in that step or in the 40 steps before."""
+def _stand(
+    profile: Profile, model_dir: Path
+) -> tuple[
+    DanceRobot,
+    Decoder,
+    SonicEncoder,
+    Callable[[NDArray[Any]], tuple[NDArray[np.float64], NDArray[np.float64]]],
+]:
+    """A robot standing under SONIC's planner after the startup, and the parts that drive it."""
     robot = DanceRobot(profile)
     dec = Decoder(model_dir / "sonic_v1_1/model_decoder.onnx")
     encoder = SonicEncoder(model_dir / "sonic_v1_1/model_encoder.onnx")
@@ -614,6 +642,27 @@ def play(profile: Profile, c: Commanded, *, model_dir: Path) -> dict[str, NDArra
         return joints, encoder.encode(joints[None], anchor)[0]
 
     startup_on_floor(robot, dec, lambda q: idle_of(q)[1])
+    return robot, dec, encoder, idle_of
+
+
+def standing_joints(profile: Profile, *, model_dir: Path) -> NDArray[np.float64]:
+    """The joints [29, motor order] the robot of `profile` stands in when play() starts the
+    session: what the player reads as body_q before it builds its session."""
+    return _stand(profile, model_dir)[0].state()[0]
+
+
+def play(profile: Profile, c: Commanded, *, model_dir: Path) -> dict[str, NDArray[Any]]:
+    """Plays the commanded sequence in physics: stand up, run the encoder and decoder at 50 Hz with
+    four physics steps each, then 2 s of planner idle (the handback). Deterministic: no sleep, no
+    random numbers, one ONNX thread.
+
+    Per tick: `q`, `dq`, `qpos`, `pelvis_z`, `tilt_deg` are the state before the tick's four steps;
+    `sat` is from the tick's steps; `floor_contacts` is what its first step found, i.e. for `qpos`. The finger errors are measured at 200 Hz
+    from the trace, per finger (thumb, middle, index): `finger_err_free_max` leaves out the steps
+    where that finger's own links touched something in that step or in the 40 steps before.
+    With `c.enter_joints`: `enter_joints` and `enter_mismatch_rad`, the largest difference to the
+    joints the robot has at the first hold tick."""
+    robot, dec, encoder, idle_of = _stand(profile, model_dir)
     robot.trace = []
     init_base = robot.state()[2]
     delta = apply_delta_heading(init_base, c.quat[0])
@@ -681,6 +730,9 @@ def play(profile: Profile, c: Commanded, *, model_dir: Path) -> dict[str, NDArra
     run["contacts200"] = np.array(contacts)
     run["fps"] = np.array(c.fps)
     run["window_delay"] = np.array(c.window_delay)
+    if c.enter_joints is not None:
+        run["enter_joints"] = np.asarray(c.enter_joints, np.float64)
+        run["enter_mismatch_rad"] = np.array(float(np.abs(run["q"][0] - c.enter_joints).max()))
     err_all = err_free = 0.0  # at 200 Hz, from the trace; the default profile has no fingers
     for side, qadr in robot.finger_qadr.items():
         joint_err = np.abs(run["qpos200"][:, qadr] - hand_target(profile, side))  # [steps, 7]

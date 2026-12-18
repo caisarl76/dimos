@@ -19,6 +19,7 @@ import dataclasses
 import os
 from pathlib import Path
 import tempfile
+from typing import Any
 import xml.etree.ElementTree as ET
 
 import msgpack  # type: ignore[import-untyped]
@@ -36,6 +37,7 @@ from dimos.robot.unitree.g1.sonic_dance_sim import (
     DEX3,
     DEX3_OPEN,
     DEX3_URDF_KG,
+    ENTER_MISMATCH_MAX,
     FALL_PELVIS_Z,
     FALL_TILT_DEG,
     FINGER_FREE_ERR_MAX,
@@ -59,10 +61,11 @@ from dimos.robot.unitree.g1.sonic_dance_sim import (
     model_hashes,
     play,
     save_run,
+    standing_joints,
     valid,
 )
 from dimos.robot.unitree.g1.sonic_motion_core import MotionPlayer, MotionSession, load_motion
-from dimos.robot.unitree.g1.sonic_motion_player import L_OPEN, R_OPEN
+from dimos.robot.unitree.g1.sonic_motion_player import L_OPEN, R_OPEN, SonicMotionPlayerConfig
 from dimos.robot.unitree.g1.sonic_sim_peer import KP
 
 _SCENE = os.environ.get("GEAR_SONIC_SCENE", "")
@@ -588,6 +591,104 @@ def test_window_delay_is_a_parameter(name: str) -> None:
     )
 
 
+def _player_windows(
+    motion: Path, enter: NDArray[np.float64] | None
+) -> tuple[list[str], NDArray[np.float64]]:
+    """The phases and pose windows of the player's own MotionPlayer and MotionSession, built as
+    the player builds them with its default config."""
+    cfg = SonicMotionPlayerConfig()
+    player = MotionPlayer(
+        load_motion(motion),
+        speed=cfg.speed,
+        ramp_s=cfg.ramp_s,
+        return_s=cfg.return_s,
+        look=cfg.look,
+    )
+    sess = MotionSession(
+        player,
+        hold_s=cfg.hold_s,
+        settle_s=cfg.settle_s,
+        freeze_return_s=cfg.freeze_return_s,
+        enter_joints=enter if cfg.enter_blend else None,
+    )
+    phases: list[str] = []
+    wins: list[NDArray[np.float64]] = []
+    for k in range(100000):
+        t = sess.advance(k)
+        if t.pose is None:
+            break
+        phases.append(sess.phase)
+        wins.append(t.pose[0])
+    return phases, np.array(wins)
+
+
+def _commanded_windows(
+    monkeypatch: pytest.MonkeyPatch, motion: Path, **kw: object
+) -> tuple[Commanded, list[str], NDArray[np.float64]]:
+    """commanded(motion, **kw) and the phases and windows it built its frames from."""
+    seen: dict[str, NDArray[Any]] = {}
+    real = sonic_dance_sim.commanded_from_windows
+
+    def spy(
+        win_j: NDArray[np.float64],
+        win_q: NDArray[np.float64],
+        phase: NDArray[np.str_],
+        cursor: NDArray[np.float64],
+        **k: object,
+    ) -> Commanded:
+        seen.update(j=win_j, phase=phase)
+        return real(win_j, win_q, phase, cursor, **k)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(sonic_dance_sim, "commanded_from_windows", spy)
+    c = commanded(motion, **kw)  # type: ignore[arg-type]
+    return c, seen["phase"].tolist(), seen["j"]
+
+
+@pytest.mark.parametrize("name", ["bad_hit", "catch_long", "wave_x3"])
+def test_the_hold_blends_from_the_given_joints_as_the_player_does(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    motion = DATA / f"{name}.npz"
+    stand = load_motion(motion).joints[0] + np.linspace(-0.3, 0.3, 29)
+    c, phases, wins = _commanded_windows(monkeypatch, motion, enter_joints=stand)
+    ref_phases, ref = _player_windows(motion, stand)
+    hold = np.array(phases) == "hold"
+    assert phases == ref_phases and hold.sum() > 50
+    assert np.array_equal(wins[hold], ref[hold]) and np.array_equal(wins, ref)
+    assert not np.array_equal(wins[hold], _player_windows(motion, None)[1][hold])  # a real blend
+    assert c.enter_joints is not None and np.array_equal(c.enter_joints, stand)
+
+
+@pytest.mark.parametrize("name", ["bad_hit", "catch_long", "wave_x3"])
+def test_without_joints_the_windows_are_those_without_a_blend(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    motion = DATA / f"{name}.npz"
+    c, phases, wins = _commanded_windows(monkeypatch, motion)
+    ref_phases, ref = _player_windows(motion, None)
+    assert phases == ref_phases and wins.tobytes() == ref.tobytes()
+    assert c.enter_joints is None
+
+
+def test_valid_needs_the_entered_joints_to_be_the_standing_ones() -> None:
+    assert ENTER_MISMATCH_MAX == 0.05
+    run: dict[str, NDArray[np.generic]] = {
+        "phase": np.array(["hold", "play", "planner"]),
+        "cursor": np.array([np.nan, 0.0, np.nan]),
+        "pelvis_z": np.full(3, 0.78),
+        "tilt_deg": np.zeros(3),
+        "warnings": np.array(0),
+        "finger_err_free_max": np.array(0.0),
+    }
+    assert valid(run)  # a run without a blend (an old run, the 224 record) has no such key
+    for ok in (0.0, 0.049, 0.05):
+        run["enter_mismatch_rad"] = np.array(ok)
+        assert valid(run), ok
+    for bad in (0.051, 0.5, np.nan):
+        run["enter_mismatch_rad"] = np.array(bad)
+        assert not valid(run), bad
+
+
 def test_commanded_bad_hit_phases() -> None:
     c = commanded(DATA / "bad_hit.npz")
     phases = list(dict.fromkeys(c.phase.tolist()))  # MotionSession's own names
@@ -811,3 +912,15 @@ def test_bad_hit_plays_without_fall_and_is_deterministic(
     assert a["phase"].tolist()[-1] == a["session_phase"].tolist()[-1] == "planner"
     save_run(tmp_path / "r.npz", a)
     assert valid(load_run(tmp_path / "r.npz"))
+
+
+@needs_scene
+@needs_models
+def test_a_run_enters_from_the_joints_the_robot_stands_in(tmp_path: Path) -> None:
+    with np.load(DATA / "bad_hit.npz") as z:  # a short motion: the first 40 frames of bad_hit
+        np.savez(tmp_path / "short.npz", **{k: z[k][:40] if z[k].ndim else z[k] for k in z.files})
+    stand = standing_joints(DEX3, model_dir=MODEL_DIR)
+    c = commanded(tmp_path / "short.npz", enter_joints=stand)
+    run = play(DEX3, c, model_dir=MODEL_DIR)
+    assert np.array_equal(run["enter_joints"], stand)
+    assert float(run["enter_mismatch_rad"]) < ENTER_MISMATCH_MAX and valid(run)

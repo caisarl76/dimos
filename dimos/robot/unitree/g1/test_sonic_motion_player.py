@@ -3780,6 +3780,33 @@ def test_a_dex3_motion_plays_with_the_fist_at_speed_1(
         module.stop_motion()
 
 
+@pytest.mark.parametrize("name", ["wave_DEX3", "Wave_Dex3", "wave_dex3_v2"])
+def test_every_name_that_holds_dex3_is_refused_without_the_fist_at_speed_1(
+    kit: Path, deploy: FakeDeploy, tool_transport: Any, mocker: Any, name: str
+) -> None:
+    shutil.copy(kit / "motion" / "wave.npz", kit / "motion" / f"{name}.npz")
+    with _player(kit, deploy, speed=0.5) as module:  # the open hand
+        start_tool = mocker.spy(module, "start_tool")
+        assert name in module.list_motions()
+        text = module.play_motion(name, music=False)
+        assert text.endswith("nothing started.") and "closed fists at speed 1.0" in text, text
+        assert start_tool.call_count == 0 and module._run is None
+
+
+@pytest.mark.parametrize("tail", [".candidate", ".previous"])
+def test_list_motions_leaves_out_the_dance_checks_non_final_files(
+    kit: Path, deploy: FakeDeploy, tool_transport: Any, mocker: Any, tail: str
+) -> None:
+    name = f"wave_dex3{tail}"
+    shutil.copy(kit / "motion" / "wave.npz", kit / "motion" / f"{name}.npz")
+    with _player(kit, deploy, hand_pose="fist") as module:  # the dex3 guard would let it through
+        start_tool = mocker.spy(module, "start_tool")
+        assert module.list_motions() == ["flat", "lean", "wave"]
+        text = module.play_motion(name, music=False)
+        assert text.startswith(f"Unknown motion {name!r}") and "Nothing started." in text, text
+        assert start_tool.call_count == 0 and module._run is None
+
+
 def test_a_motion_without_the_suffix_plays_with_every_hand_pose_and_speed(
     kit: Path, deploy: FakeDeploy, tool_transport: Any
 ) -> None:

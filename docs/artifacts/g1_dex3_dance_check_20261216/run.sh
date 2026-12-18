@@ -6,8 +6,8 @@
 # with exit code 2 before anything is removed or run.
 # Outputs (run.npz, videos, motion files): $OUT/<dance>/ ; report.md and report.json are copied
 # to $ART/<dance>/ only when that run produced a verdict (exit code 0, 2, 3 or 4), its verdict.json
-# (parsed as JSON: top-level "verdict" and "dance"; for PASS also the approved file and its
-# SHA-256) says the same thing (0 PASS, 2 NOT_FIXED, 3 INVALID, 4 REGRESSION) and both reports
+# (parsed as JSON: top-level "verdict" and "dance"; for PASS also the approved file, named
+# <dance>_dex3.npz, and its SHA-256) says the same thing (0 PASS, 2 NOT_FIXED, 3 INVALID, 4 REGRESSION) and both reports
 # exist; the copy goes through temporary names, so a failed copy leaves no report.
 # OUT and ART are required (no defaults, so that a run cannot replace the approved motions and
 # reports by accident): give a new run its own, fresh OUT and ART (README.md, "A new run"; ART needs
@@ -50,7 +50,8 @@ fi
 SUMMARY=()
 
 # verdict_ok <verdict> <dance> <out dir>: verdict.json is a JSON object whose top-level "verdict"
-# and "dance" are those given; for PASS the named file exists and has the recorded SHA-256
+# and "dance" are those given; for PASS the named file is <dance>_dex3.npz, exists and has the
+# recorded SHA-256
 verdict_ok() {
   "$PY" -c '
 import hashlib, json, sys
@@ -61,7 +62,8 @@ try:
     ok = isinstance(v, dict) and v.get("verdict") == want and v.get("dance") == dance
     if ok and want == "PASS":
         f = Path(out) / v["file"]
-        ok = f.name == v["file"] and hashlib.sha256(f.read_bytes()).hexdigest() == v["sha256"]
+        ok = f.name == v["file"] == dance + "_dex3.npz"
+        ok = ok and hashlib.sha256(f.read_bytes()).hexdigest() == v["sha256"]
 except (OSError, ValueError, KeyError, TypeError):
     ok = False
 sys.exit(0 if ok else 1)
