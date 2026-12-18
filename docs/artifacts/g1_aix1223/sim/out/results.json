@@ -2,107 +2,107 @@
   "start_x10": {
     "runs": [
       {
-        "reply": "Synchronized run 6bc4a677 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run b1bf8392 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 1.1551866919035092e-05,
+        "skew_s": 4.90660204377491e-06,
         "skew": "target",
-        "true_skew_s": 1.1682510375976562e-05
+        "true_skew_s": 4.76837158203125e-06
       },
       {
-        "reply": "Synchronized run cbc608a6 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 9799cb79 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 0.00018985181850439403,
+        "skew_s": 3.781021587201394e-05,
         "skew": "target",
-        "true_skew_s": 0.00018978118896484375
+        "true_skew_s": 3.790855407714844e-05
       },
       {
-        "reply": "Synchronized run 9592f72f of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 3a8c97bb of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 8.2416481745895e-06,
+        "skew_s": 1.3435002983896993e-05,
         "skew": "target",
-        "true_skew_s": 8.344650268554688e-06
+        "true_skew_s": 1.3589859008789062e-05
       },
       {
-        "reply": "Synchronized run b8b6a39b of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 4fcf5672 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 1.1066189472330734e-05,
+        "skew_s": 5.260112993710209e-05,
         "skew": "target",
-        "true_skew_s": 1.1205673217773438e-05
+        "true_skew_s": 5.269050598144531e-05
       },
       {
-        "reply": "Synchronized run 93a1ed65 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 85a3ac94 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 5.112115104566328e-05,
+        "skew_s": 1.0206440492765978e-06,
         "skew": "target",
-        "true_skew_s": 5.1021575927734375e-05
+        "true_skew_s": 9.5367431640625e-07
       },
       {
-        "reply": "Synchronized run a85f2018 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 8c7c266e of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 1.7385207684128545e-05,
+        "skew_s": 3.8055017284932546e-05,
         "skew": "target",
-        "true_skew_s": 1.7404556274414062e-05
+        "true_skew_s": 3.814697265625e-05
       },
       {
-        "reply": "Synchronized run ce48a9f7 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 15160844 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 2.496906745363958e-06,
+        "skew_s": 8.603201422374696e-06,
         "skew": "target",
-        "true_skew_s": 2.384185791015625e-06
+        "true_skew_s": 8.58306884765625e-06
       },
       {
-        "reply": "Synchronized run 0c9b27ae of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 138b02f1 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
-          "224": "confirmed",
-          "222": "confirmed"
+          "222": "confirmed",
+          "224": "confirmed"
         },
-        "skew_s": 2.280242733831983e-05,
+        "skew_s": 8.978769983514212e-06,
         "skew": "target",
-        "true_skew_s": 2.288818359375e-05
+        "true_skew_s": 8.821487426757812e-06
       },
       {
-        "reply": "Synchronized run 8017d0c5 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 12ea72ec of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 4.666895620175637e-06,
+        "skew_s": 4.250669007888064e-07,
         "skew": "target",
-        "true_skew_s": 4.5299530029296875e-06
+        "true_skew_s": 4.76837158203125e-07
       },
       {
-        "reply": "Synchronized run 0191bfd7 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+        "reply": "Synchronized run 8f51a580 of 'bad' starts in 6.0 s (music from 224); clock (sync",
         "results": {
           "224": "confirmed",
           "222": "confirmed"
         },
-        "skew_s": 6.523978299810551e-06,
+        "skew_s": 6.336626029224135e-06,
         "skew": "target",
-        "true_skew_s": 6.4373016357421875e-06
+        "true_skew_s": 6.198883056640625e-06
       }
     ],
-    "true_skew_max_s": 0.00018978118896484375,
+    "true_skew_max_s": 5.269050598144531e-05,
     "pass": true
   },
   "clock_refuse": {
@@ -111,11 +111,11 @@
     "pass": true
   },
   "clock_corrected_netem": {
-    "reply": "Synchronized run b95241a5 of 'bad' starts in 5.9 s (music from 224); clock (corrected): estimate 15.1 ms -> target (222 -97.4\u00b17.1 ms (30/30 samples), 224 +202.1\u00b18.0 ms (30/30 samples)).",
-    "clock": "clock (corrected): estimate 15.1 ms -> target (222 -97.4\u00b17.1 ms (30/30 samples), 224 +202.1\u00b18.0 ms (30/30 samples))",
-    "skew_s": 2.3848910132073797e-05,
+    "reply": "Synchronized run 998e27ff of 'bad' starts in 5.9 s (music from 224); clock (corrected): estimate 16.1 ms -> target (222 -97.2\u00b18.2 ms (30/30 samples), 224 +201.6\u00b17.9 ms (30/30 samples)).",
+    "clock": "clock (corrected): estimate 16.1 ms -> target (222 -97.2\u00b18.2 ms (30/30 samples), 224 +201.6\u00b17.9 ms (30/30 samples))",
+    "skew_s": 0.00024895879869291093,
     "skew": "target",
-    "true_skew_s": 0.0005965232849121094,
+    "true_skew_s": 0.0014460086822509766,
     "results": {
       "224": "confirmed",
       "222": "confirmed"
@@ -123,13 +123,13 @@
     "pass": true
   },
   "clock_refuse_heavy_delay": {
-    "reply": "Clock check failed: clock (corrected): estimate 64.6 ms -> refuse (222 -84.2\u00b135.0 ms (30/30 samples), 224 +207.7\u00b129.6 ms (30/30 samples)). Nothing started.",
+    "reply": "Clock check failed: clock (corrected): estimate 57.9 ms -> refuse (222 -84.3\u00b127.9 ms (30/30 samples), 224 +213.5\u00b129.9 ms (30/30 samples)). Nothing started.",
     "moved": false,
     "pass": true
   },
   "local_stop": {
-    "reply": "Synchronized run ed9846b1 of 'bad' starts in 6.0 s (music from 224); clock (sync",
-    "propagation_s": 0.06446058599976823,
+    "reply": "Synchronized run 9911ed5f of 'bad' starts in 6.0 s (music from 224); clock (sync",
+    "propagation_s": 0.06463642100061406,
     "results": {
       "222": "confirmed",
       "224": "confirmed"
@@ -149,32 +149,32 @@
   },
   "coordinator_kill": {
     "stop_after_kill_s": {
-      "224": 0.9625721489992429,
-      "222": 0.9626530709992949
+      "224": 0.9604752720006218,
+      "222": 0.9602645390004909
     },
     "lasts": {
       "224": {
-        "run_id": "1c3f2290665e4d159bcaf4aece65a806",
+        "run_id": "71b207a5236046fcb52b39b279c71b69",
         "name": "bad_hit",
-        "text": "bad_hit stopped at 1.96 s; control returned to SONIC's planner (max tick gap 26 ms)",
+        "text": "bad_hit stopped at 1.98 s; control returned to SONIC's planner (max tick gap 21 ms)",
         "end_reason": "fleet_lost",
         "confirmed": true,
-        "start_error_s": 0.0007156045630836161
+        "start_error_s": 0.0006328003855742281
       },
       "222": {
-        "run_id": "1c3f2290665e4d159bcaf4aece65a806",
+        "run_id": "71b207a5236046fcb52b39b279c71b69",
         "name": "bad_hit_dex3",
-        "text": "bad_hit_dex3 stopped at 1.96 s; control returned to SONIC's planner (max tick gap 24 ms)",
+        "text": "bad_hit_dex3 stopped at 1.98 s; control returned to SONIC's planner (max tick gap 21 ms)",
         "end_reason": "fleet_lost",
         "confirmed": true,
-        "start_error_s": 0.0007123154264263576
+        "start_error_s": 0.0006382685060088988
       }
     },
-    "t0": 12938.412906091,
+    "t0": 16069.485473396,
     "pass": true
   },
   "wifi_cut_222": {
-    "stop_224_s": 0.7773152019999543,
+    "stop_224_s": 0.7783697240010952,
     "results": {
       "224": "confirmed",
       "222": "confirmed"
@@ -184,7 +184,7 @@
     "pass": true
   },
   "executor_kill_222": {
-    "stop_224_s": 0.7780347120005899,
+    "stop_224_s": 0.7806163280001783,
     "results": {
       "222": "unknown",
       "224": "confirmed"
@@ -193,8 +193,8 @@
   },
   "deploy_kill_222": {
     "stop_s": {
-      "224": 0.5733068620011181,
-      "222": 0.4951722030000383
+      "224": 0.5628479150000203,
+      "222": 0.5293629629995849
     },
     "results": {
       "224": "confirmed",
@@ -207,8 +207,23 @@
     "next_start": "Robot 222 is not ready: needs a new engage: the last motion ended with an error. Nothing started.",
     "pass": true
   },
+  "pose_input_lost_222": {
+    "stop_s": {
+      "224": 1.1854572419997567,
+      "222": 1.0850839859995176
+    },
+    "results": {
+      "222": "confirmed",
+      "224": "confirmed"
+    },
+    "end_reasons": {
+      "222": "reference_not_followed",
+      "224": "stopped_by_request"
+    },
+    "pass": true
+  },
   "release_lost_222": {
-    "reply": "Synchronized run 0dc5d93f of 'bad' starts in 6.0 s (music from 224); clock (sync",
+    "reply": "Synchronized run 3fcaa432 of 'bad' starts in 6.0 s (music from 224); clock (sync",
     "states": {
       "224": [
         "committed",
@@ -244,7 +259,7 @@
     "pass": true
   },
   "not_ready_at_hold_222": {
-    "reply": "Synchronized run 901cefd8 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+    "reply": "Synchronized run d4f24080 of 'bad' starts in 6.0 s (music from 224); clock (sync",
     "states": {
       "224": [
         "committed",
@@ -278,7 +293,7 @@
     "pass": true
   },
   "coordinator_stalls_before_release": {
-    "reply": "Synchronized run 2869d8c8 of 'bad' starts in 6.0 s (music from 224); clock (sync",
+    "reply": "Synchronized run 7429fbf7 of 'bad' starts in 6.0 s (music from 224); clock (sync",
     "states": {
       "224": [
         "idle"

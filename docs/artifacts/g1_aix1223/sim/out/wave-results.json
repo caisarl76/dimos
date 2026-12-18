@@ -1,16 +1,16 @@
 {
   "full": {
-    "reply": "Synchronized run aadc965c of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.4 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
+    "reply": "Synchronized run 5e36eb83 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.6 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
     "results": {
       "224": "confirmed",
       "222": "confirmed"
     },
     "why": "",
-    "start_skew_s": 1.7404556274414062e-05,
+    "start_skew_s": 8.344650268554688e-06,
     "report_skew": "target",
-    "clock": "clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.4 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
+    "clock": "clock (corrected): estimate 0.6 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
     "body_skew_s": 0.004000000000000281,
-    "body_skew_corr": 0.9061016974496033,
+    "body_skew_corr": 0.9062790157746742,
     "waved": {
       "224": {
         "moving_joints": 8,
@@ -39,10 +39,10 @@
       "224": {
         "moved": true,
         "fell": false,
-        "max_tilt_deg": 5.94,
+        "max_tilt_deg": 5.95,
         "min_pelvis_z_m": 0.761,
         "back_in_planner": true,
-        "arm_body_contact_ticks": 334,
+        "arm_body_contact_ticks": 329,
         "arm_arm_contact_ticks": 0,
         "tracking_p95_rad": {
           "legs": 0.203,
@@ -62,8 +62,8 @@
         },
         "standing_peak_vel": 0.0,
         "wave_peak_arm_vel": 4.99,
-        "max_gap_ms": 26.2,
-        "max_time_drift_ms": 4.8,
+        "max_gap_ms": 21.6,
+        "max_time_drift_ms": 1.6,
         "backlog_ticks": 0,
         "realtime_ok": true,
         "handover_gap_ms": 119.1
@@ -71,10 +71,10 @@
       "222": {
         "moved": true,
         "fell": false,
-        "max_tilt_deg": 5.57,
+        "max_tilt_deg": 5.58,
         "min_pelvis_z_m": 0.755,
         "back_in_planner": true,
-        "arm_body_contact_ticks": 134,
+        "arm_body_contact_ticks": 131,
         "arm_arm_contact_ticks": 0,
         "tracking_p95_rad": {
           "legs": 0.176,
@@ -94,8 +94,8 @@
         },
         "standing_peak_vel": 0.0,
         "wave_peak_arm_vel": 4.52,
-        "max_gap_ms": 23.8,
-        "max_time_drift_ms": 2.6,
+        "max_gap_ms": 21.8,
+        "max_time_drift_ms": 1.5,
         "backlog_ticks": 0,
         "realtime_ok": true,
         "handover_gap_ms": 119.0
@@ -116,20 +116,20 @@
     "pass": true
   },
   "stop_222": {
-    "reply": "Synchronized run 821e7b70 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
+    "reply": "Synchronized run 222f46e9 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.6 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
     "results": {
       "222": "confirmed",
       "224": "confirmed"
     },
     "why": "robot 222: stopped_local",
-    "start_skew_s": 2.002716064453125e-05,
+    "start_skew_s": 0.0003731250762939453,
     "report_skew": "target",
-    "clock": "clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
+    "clock": "clock (corrected): estimate 0.6 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
     "stop_after_s": {
-      "224": 0.09322391499881633,
-      "222": 0.01419955599885725
+      "224": 0.10371830799886084,
+      "222": 0.025147667998680845
     },
-    "other_stops_after_s": 0.09322391499881633,
+    "other_stops_after_s": 0.10371830799886084,
     "end_reason": {
       "224": "stopped_by_request",
       "222": "stopped_local"
@@ -165,11 +165,11 @@
         },
         "standing_peak_vel": 0.0,
         "wave_peak_arm_vel": 4.79,
-        "max_gap_ms": 21.9,
+        "max_gap_ms": 21.3,
         "max_time_drift_ms": 1.7,
         "backlog_ticks": 0,
         "realtime_ok": true,
-        "handover_gap_ms": 119.3
+        "handover_gap_ms": 119.7
       },
       "222": {
         "moved": true,
@@ -197,11 +197,11 @@
         },
         "standing_peak_vel": 0.0,
         "wave_peak_arm_vel": 4.36,
-        "max_gap_ms": 21.5,
-        "max_time_drift_ms": 1.7,
+        "max_gap_ms": 21.8,
+        "max_time_drift_ms": 1.5,
         "backlog_ticks": 0,
         "realtime_ok": true,
-        "handover_gap_ms": 119.5
+        "handover_gap_ms": 119.2
       }
     },
     "checks": {
@@ -219,20 +219,20 @@
     "pass": true
   },
   "stop_all": {
-    "reply": "Synchronized run 3fc31a81 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.6 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
+    "reply": "Synchronized run d79b7735 of 'wave' starts in 6.0 s (no music); clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples)).",
     "results": {
       "224": "confirmed",
       "222": "confirmed"
     },
     "why": "stop all",
-    "start_skew_s": 0.00435328483581543,
+    "start_skew_s": 2.09808349609375e-05,
     "report_skew": "target",
-    "clock": "clock (corrected): estimate 0.6 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
+    "clock": "clock (corrected): estimate 0.7 ms -> target (222 +0.1\u00b10.3 ms (30/30 samples), 224 +200.1\u00b10.3 ms (30/30 samples))",
     "stop_after_s": {
-      "224": 0.014694461000544834,
-      "222": 0.014623405999373063
+      "224": 0.01432062799904088,
+      "222": 0.013974120000057155
     },
-    "other_stops_after_s": 0.014694461000544834,
+    "other_stops_after_s": 0.01432062799904088,
     "end_reason": {
       "224": "stopped_by_request",
       "222": "stopped_by_request"
@@ -248,7 +248,7 @@
         "max_tilt_deg": 5.5,
         "min_pelvis_z_m": 0.761,
         "back_in_planner": true,
-        "arm_body_contact_ticks": 178,
+        "arm_body_contact_ticks": 177,
         "arm_arm_contact_ticks": 0,
         "tracking_p95_rad": {
           "legs": 0.21,
@@ -268,11 +268,11 @@
         },
         "standing_peak_vel": 0.0,
         "wave_peak_arm_vel": 4.79,
-        "max_gap_ms": 28.1,
-        "max_time_drift_ms": 6.7,
+        "max_gap_ms": 21.2,
+        "max_time_drift_ms": 1.6,
         "backlog_ticks": 0,
         "realtime_ok": true,
-        "handover_gap_ms": 118.8
+        "handover_gap_ms": 119.0
       },
       "222": {
         "moved": true,
@@ -280,7 +280,7 @@
         "max_tilt_deg": 5.22,
         "min_pelvis_z_m": 0.76,
         "back_in_planner": true,
-        "arm_body_contact_ticks": 133,
+        "arm_body_contact_ticks": 132,
         "arm_arm_contact_ticks": 0,
         "tracking_p95_rad": {
           "legs": 0.2,
@@ -300,11 +300,11 @@
         },
         "standing_peak_vel": 0.0,
         "wave_peak_arm_vel": 4.36,
-        "max_gap_ms": 23.9,
-        "max_time_drift_ms": 2.5,
+        "max_gap_ms": 20.7,
+        "max_time_drift_ms": 1.6,
         "backlog_ticks": 0,
         "realtime_ok": true,
-        "handover_gap_ms": 118.7
+        "handover_gap_ms": 119.0
       }
     },
     "checks": {

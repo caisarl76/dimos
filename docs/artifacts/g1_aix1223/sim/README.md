@@ -36,8 +36,12 @@ The first runs (before the fixes) are not kept: a 3 s lead was too short for the
 Not shown: real robots, real Wi-Fi (the netem cases use loopback with delay), music timing on the
 speaker, the show loop (plan Part B), applied (controller-side) start skew.
 
-Results 2026-12-18, after the merge of PR #55 (222 on sonic-telemetry-20261001, fists, the
-robot-checked Dex3 motions; also the release of 12-17): all 14 pass (`out/results.json`). True start
+Results 2026-12-18 on the final code (fork main 7f827d1a15 merged: PR #55; the release of 12-17;
+the play check; 222 on sonic-telemetry-20261001 with fists and the robot-checked Dex3 motions): all
+15 pass (`out/results.json`, builds in `out/standins.txt`). pose_input_lost_222 (222's pose input
+fails 1 s into the play; the stand-in fakes the feedback of it): 222 leaves by the play check
+(`reference_not_followed`) 1.09 s after the fault, 224 stopping 0.10 s later; both confirmed. The
+play check stopped no other run, in these cases or in the MuJoCo wave. True start
 skew at most 0.2 ms over 10 starts; local stop: 224 stopping after 64 ms; coordinator SIGKILL: both
 stopping by the lease 0.96 s after; Wi-Fi cut and executor kill of 222: 224 stopping after 0.78 s;
 deploy kill of 222: 222 0.50 s, 224 0.57 s; release lost, 222 not ready at its hold and a
