@@ -52,7 +52,13 @@ def _reply(motion: str, music: str | None, **over: Any) -> dict[str, Any]:
         "revision": "r",
     }
     cond.update(over)
-    return {"ok": True, "text": "prepared", "needs_release": True, "conditions": cond}
+    return {
+        "ok": True,
+        "text": "prepared",
+        "needs_release": True,
+        "play_check": True,
+        "conditions": cond,
+    }
 
 
 def _ok() -> dict[str, dict[str, Any]]:
@@ -115,7 +121,7 @@ def test_check_prepared_refuses_a_failed_or_bad_reply() -> None:
     replies = _ok()
     replies["222"] = {"ok": False, "text": "busy"}
     assert any("222" in p for p in check_prepared("bad", replies, PAIRS))
-    replies["222"] = {"ok": True, "needs_release": True, "conditions": "x"}
+    replies["222"] = {"ok": True, "needs_release": True, "play_check": True, "conditions": "x"}
     assert any("222" in p for p in check_prepared("bad", replies, PAIRS))
 
 
@@ -462,3 +468,11 @@ def test_a_dex3_motion_needs_a_reply_with_fists_at_speed_1(over: dict[str, Any])
     replies["222"] = _reply(A222, None, hand_pose="fist")
     replies["224"] = _reply(A224, None)
     assert check_prepared("wave", replies, pairs) == []
+
+
+def test_check_prepared_refuses_a_player_without_the_play_check() -> None:
+    replies = _ok()
+    del replies["222"]["play_check"]  # the reply of eed33a108d
+    assert check_prepared("bad", replies, PAIRS) == [
+        "222: runs an older player without the release or the play check"
+    ]

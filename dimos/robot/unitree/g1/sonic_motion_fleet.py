@@ -555,11 +555,17 @@ class SonicMotionFleet(Module):
             robot, reply = next(iter(failed.items()))
             text = reply.get("text") if isinstance(reply, dict) else f"no answer ({reply})"
             return f"Robot {robot} could not prepare: {text} Nothing started."
-        old = [r for r in members if replies[r].get("needs_release") is not True]
-        if old:  # it would play on the keepalives alone
+        old = [
+            r
+            for r in members
+            if replies[r].get("needs_release") is not True
+            or replies[r].get("play_check") is not True
+        ]
+        if old:  # it would play on the keepalives alone, or on with a dead pose input
             self._cancel_all(members, run_id)
             return (
-                f"Robot {', '.join(old)} runs an older player without the release; nothing started."
+                f"Robot {', '.join(old)} runs an older player without the release or the play "
+                "check; nothing started."
             )
         dex3 = [p for r in members if (p := dex3_problem(name, replies[r]["conditions"]))]
         if dex3:

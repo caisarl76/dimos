@@ -138,8 +138,9 @@ def check_prepared(
             text = reply.get("text") if isinstance(reply, dict) else None
             problems.append(f"{robot}: not prepared ({text or 'bad reply'})")
             continue
-        if reply.get("needs_release") is not True:  # it would play on the keepalives alone
-            problems.append(f"{robot}: runs an older player without the release")
+        if reply.get("needs_release") is not True or reply.get("play_check") is not True:
+            # it would play on the keepalives alone, or on with a dead pose input
+            problems.append(f"{robot}: runs an older player without the release or the play check")
             continue
         bad = [f for f in PAIR_FIELDS if not _FIELD_OK[f](cond.get(f))]
         if bad:

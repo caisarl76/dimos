@@ -51,6 +51,7 @@ class FakeRobot:
         self.clock_delay = 0.0  # seconds before each clock answer (a slow Wi-Fi)
         self.fail: set[str] = set()  # methods that answer ok: False
         self.new = True  # False: an older player that needs no release
+        self.play_check = True  # False: the player of eed33a108d (release, no play check)
         self.prepared_music: bool | None = None
         self.start_wall: float | None = None
         self.status: dict[str, Any] = {
@@ -82,7 +83,8 @@ class FakeRobot:
         # As the player: the hash of the music file it has, played or not.
         cond = {**COND, "motion_sha256": self.motion_sha, "music_sha256": self.music_sha,
                 "hand_pose": "fist" if self.name == "222" else "open"}  # fmt: skip
-        return {"ok": True, "text": "prepared", "conditions": cond, "needs_release": self.new}
+        return {"ok": True, "text": "prepared", "conditions": cond, "needs_release": self.new,
+                "play_check": self.new and self.play_check}  # fmt: skip
 
     def sync_commit(self, run_id: str) -> Any:
         self._note("sync_commit")
@@ -470,7 +472,7 @@ def test_the_console_rejects_a_robot_given_twice() -> None:
 def test_a_player_without_the_release_is_refused_before_the_commit(rig: Rig) -> None:
     rig.robots["222"].new = False
     reply = rig.fleet.play_song("bad")
-    assert "222: runs an older player without the release" in reply, reply
+    assert "222: runs an older player without the release or the play check" in reply, reply
     for robot in rig.robots.values():
         assert not {"sync_commit", "sync_keepalive"} & set(robot.methods())
 
@@ -490,3 +492,12 @@ def test_the_release_limit_follows_the_robots_clocks(pairs_file: Path, correct: 
         assert min(robots) - 0.05 <= run.start_mono <= min(robots)
     finally:
         rig.close()
+
+
+def test_a_player_without_the_play_check_is_refused_before_the_commit(rig: Rig) -> None:
+    """The reply of eed33a108d: the release, hand_pose and speed, but no play check."""
+    rig.robots["222"].play_check = False
+    reply = rig.fleet.play_song("bad")
+    assert "222: runs an older player without the release or the play check" in reply, reply
+    for robot in rig.robots.values():
+        assert not {"sync_commit", "sync_keepalive"} & set(robot.methods())

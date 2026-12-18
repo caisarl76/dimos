@@ -729,10 +729,14 @@ def test_a_dex3_motion_prepares_only_with_fists(
 class TargetDeploy(FakeDeploy):
     """Also reports body_q_target: row 0 of the last pose window it received (motor order), as
     the real deploy reports the frame it follows. With `frozen` set it keeps the last one: its
-    pose input failed while commands and feedback still work."""
+    pose input failed while commands and feedback still work. `stray`: the next messages carry
+    an unrelated frame. `no_target`: messages without body_q_target."""
 
     def __init__(self) -> None:
         self.frozen = threading.Event()
+        self.no_target = threading.Event()
+        self.stray = 0
+        self.targets_left: int | None = None  # then only this many more messages carry a target
         self._target: list[float] | None = None
         super().__init__()
 
@@ -745,8 +749,15 @@ class TargetDeploy(FakeDeploy):
             motor[ISAAC_FROM_MOTOR] = _joint_pos(poses[-1])[0]
             self._target = motor.tolist()
         payload: dict[str, Any] = {"index": index, "planner_reference_active": [active]}
-        if self._target is not None:
+        if self.targets_left is not None and self._target is not None:
+            if self.targets_left <= 0:
+                self.no_target.set()
+            self.targets_left -= 1
+        if self._target is not None and not self.no_target.is_set():
             payload["body_q_target"] = self._target
+            if self.stray:
+                self.stray -= 1
+                payload["body_q_target"] = [1.0] * 29
         self._pub.send(b"g1_debug" + msgpack.packb(payload))
 
 
@@ -796,9 +807,61 @@ def test_a_deploy_that_stops_taking_windows_ends_the_play(kit: Path, sync: bool)
             if sync:
                 _keep_alive(executor, run_id, lambda: executor._run is None)
             last = _last(executor)
+            status = executor.get_motion_status()
+            again = executor.play("lean", music=False)
+        # A fault: the deploy's pose input may still be down; the operator engages again first.
+        assert not status["approved"] and "the operator must engage again" in again["text"], again
         # The test motion is a sine of 2 s: the frozen frame (0.3 s) comes back at 0.7 s, so it
         # is out of the checked frames (0.5 s back) after about 1.2 s, then 0.2 s of misses.
         assert left < 2.0, left
+        assert last["end_reason"] == "reference_not_followed", last
+    finally:
+        deploy.close()
+
+
+def test_a_stray_frame_and_a_gap_do_not_end_the_play(kit: Path) -> None:
+    """Codex 12/18: misses count by the receive time of new messages, not by transmit ticks."""
+    deploy = TargetDeploy()
+    try:
+        with _sync_executor(kit, deploy) as (executor, _):
+            assert executor.play("lean", music=False)["ok"]
+            wait_until(lambda: _phase_is(executor, "play"))
+            time.sleep(0.3)
+            deploy.stray = 1
+            wait_until(lambda: deploy.stray == 0)
+            deploy.silent.set()  # 0.25 s without feedback: less than the 0.5 s freshness
+            time.sleep(0.25)
+            deploy.silent.clear()
+            last = _last(executor)
+        assert last["end_reason"] == "completed", last
+    finally:
+        deploy.close()
+
+
+def test_a_deploy_that_stops_reporting_its_frame_ends_the_play(kit: Path) -> None:
+    deploy = TargetDeploy()
+    try:
+        with _sync_executor(kit, deploy) as (executor, _):
+            assert executor.play("lean", music=False)["ok"]
+            wait_until(lambda: _phase_is(executor, "play"))
+            time.sleep(0.3)
+            deploy.no_target.set()
+            wait_until(lambda: executor.get_motion_status()["leaving"] != "", 2.0)
+            last = _last(executor)
+        assert last["end_reason"] == "reference_not_followed", last
+    finally:
+        deploy.close()
+
+
+def test_one_target_then_none_still_turns_the_check_on(kit: Path) -> None:
+    """Codex 12/18: one message with body_q_target, overwritten by targetless ones before a
+    transmit tick sees it, still counts as a deploy that reports its frame."""
+    deploy = TargetDeploy()
+    deploy.targets_left = 1  # one message with the frame, then none
+    try:
+        with _sync_executor(kit, deploy) as (executor, _):
+            assert executor.play("lean", music=False)["ok"]
+            last = _last(executor)
         assert last["end_reason"] == "reference_not_followed", last
     finally:
         deploy.close()

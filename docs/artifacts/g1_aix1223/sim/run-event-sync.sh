@@ -31,7 +31,9 @@ for robot in 222 224; do
   fi
   g++ -std=c++20 -O1 $flag -I "$inc/include" "$here/controller_standin.cpp" \
     "$inc/src/cnpy.cpp" -o "$scratch/standin_$robot" -lzmq -lz -lpthread
-  echo "stand-in $robot built from $rev${flag:+ ($flag)}" | tee -a "$out/standins.new"
+  # The binary's hash too: a changed stand-in or source under the same name is another build.
+  echo "stand-in $robot built from $rev${flag:+ ($flag)} sha256 $(sha256sum < "$scratch/standin_$robot" | cut -c1-16)" \
+    | tee -a "$out/standins.new"
 done
 # Results of earlier runs stay for the cases not run now: drop them when the controllers changed.
 if ! cmp -s "$out/standins.new" "$out/standins.txt"; then rm -f "$out/results.json"; fi

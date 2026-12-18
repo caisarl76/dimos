@@ -46,6 +46,7 @@ class FakeExecutor:
         self.takes_release = True
         self.hold_s = 2.0
         self.hand_pose: str | None = "open"
+        self.play_check = True  # False: the player of eed33a108d (release, no play check)
         self.new = True  # False: an older player that needs no release
         self.status: dict[str, Any] = {
             "state": "idle",
@@ -92,6 +93,7 @@ class FakeExecutor:
                     "ok": True,
                     "text": "prepared",
                     "needs_release": self.new,
+                    "play_check": self.new and self.play_check,
                     "conditions": {
                         "speed": 1.0,
                         "hold_s": self.hold_s,
@@ -371,7 +373,7 @@ def test_a_player_without_the_release_is_refused_before_the_commit(
 ) -> None:
     fakes["222"].new = False
     reply = fleet.play_motion_all("wave", "", False)
-    assert "Robot 222 runs an older player without the release" in reply, reply
+    assert "Robot 222 runs an older player without the release or the play check" in reply, reply
     for fake in fakes.values():
         assert not {"sync_commit", "sync_keepalive"} & set(fake.methods())
 
@@ -479,3 +481,13 @@ def test_a_dex3_motion_is_refused_before_the_commit_without_fists(
     fakes["224"].hand_pose = "fist"
     assert "starts in" in fleet.play_motion_all("wave_dex3", "", False)
     fleet.stop_motion_all()
+
+
+def test_a_player_without_the_play_check_is_refused_before_the_commit(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    fakes["222"].play_check = False
+    reply = fleet.play_motion_all("wave", "", False)
+    assert "Robot 222 runs an older player without the release or the play check" in reply, reply
+    for fake in fakes.values():
+        assert not {"sync_commit", "sync_keepalive"} & set(fake.methods())

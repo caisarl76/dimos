@@ -444,6 +444,10 @@ class _Run:
         default_factory=lambda: deque(maxlen=FOLLOW_WINDOWS)
     )
     miss_t0: float | None = None
+    checked_t: float = -math.inf  # receive time of the last feedback the check looked at
+    target_seen: bool = False  # the deploy reported its frame since this run was made
+    made_t: float = field(default_factory=time.monotonic)
+    not_followed: bool = False  # the check ended the run: a fault, not a clean ending
     pose_fail_t0: float | None = None  # the first of the pose sends failing now in a row
     pose_gave_up: bool = False  # pose sends failed past their bound: handed back
     emergency_from: Rows | None = None  # the emergency return's first row
@@ -537,6 +541,8 @@ def _end_reason(run: _Run) -> str:
         return "left_pose_mode"
     if run.lost:
         return "feedback_lost"
+    if run.not_followed:
+        return "reference_not_followed"
     if run.pose_gave_up or run.send_failed or run.error == "pose send failed":
         return "send_failed"
     if run.error or run.supervisor_error or run.pose_mode_missed:
@@ -634,6 +640,7 @@ class SonicMotionExecutor(Module):
         # deploy that does not report them (then the play check below is off).
         self._target: tuple[float, NDArray[np.float64] | None] = (-math.inf, None)
         self._window_joints: NDArray[np.float64] | None = None  # the last pose window made
+        self._target_valid_t = -math.inf  # receive time of the last message with body_q_target
         self._planner_command = encode_command(start=True, stop=False, planner=True)
         self._ctx: zmq.Context[Any] | None = None
         self._pub: zmq.Socket[bytes] | None = None
@@ -1271,6 +1278,7 @@ class SonicMotionExecutor(Module):
                 "ok": True,
                 "text": verdict.text,
                 "needs_release": True,  # this version does not play without the release
+                "play_check": True,  # it ends a play whose frame stops following (reference)
                 "conditions": conditions,
             }
             logger.info("Sync run prepared", run_id=run_id, motion=name, music=music)
@@ -1852,8 +1860,11 @@ class SonicMotionExecutor(Module):
             self._flag = (now, int(active), _ones(self._flag[2], active))
             if (joints := _measured_joints(payload)) is not None:
                 self._body = (now, joints)
-            if (target := _measured_joints(payload, "body_q_target")) is not None:
-                self._target = (now, target)
+            # Every message: a deploy that reported its frame and stops reporting it counts.
+            target = _measured_joints(payload, "body_q_target")
+            self._target = (now, target)
+            if target is not None:  # latched here: a later message without it may overwrite it
+                self._target_valid_t = now
             if self.config.walk_enabled:
                 # The deploy out of planner control: its planner starts a new frame. Latched
                 # here, as the transmit thread sees only the last message.
@@ -2277,26 +2288,38 @@ class SonicMotionExecutor(Module):
         return out
 
     def _check_followed(self, run: _Run, now: float) -> None:
-        """Play only: the deploy's reference frame (body_q_target) must be a row of a pose window
-        sent in the last FOLLOW_WINDOWS ticks. When it is not for FOLLOW_MISS_S in a row (the
-        deploy stopped taking pose windows, e.g. its pose input failed while commands still
-        arrive), the run leaves: in a sync run the fleet then stops the others. Off when the
-        deploy sends no body_q_target. Transmit thread, under _lock."""
+        """Play only: the deploy's reference frame (body_q_target) must be one of the frames sent
+        from 0.5 s back to 0.3 s ahead. Counted per new feedback message, by its receive time:
+        frames that match none for FOLLOW_MISS_S in a row (or, from a deploy that reported its
+        frame in this run, messages without it) end the run as a fault (reference_not_followed):
+        the deploy stopped taking pose windows, e.g. its pose input failed while commands and the
+        planner flag still work. In a sync run the fleet then stops the others. Off for a deploy
+        that never reports body_q_target. Transmit thread, under _lock."""
+        t_target, target = self._target
+        if self._target_valid_t > run.made_t:  # this deploy reports its frame
+            run.target_seen = True
         if run.mode != "session" or run.session.phase != "play" or run.stop_requested.is_set():
             run.sent_windows.clear()
             run.miss_t0 = None
             return
         if self._window_joints is not None:
             run.sent_windows.append(self._window_joints[:FOLLOW_AHEAD_ROWS])
-        t_target, target = self._target
-        if target is None or run.play_t0 is None or t_target <= run.play_t0:
-            return
-        rows = np.concatenate(run.sent_windows)
-        if np.abs(rows - target).max(axis=1).min() <= FOLLOW_TOL_RAD:
+        if run.play_t0 is None or t_target <= max(run.play_t0, run.checked_t):
+            return  # no feedback message since the last look
+        run.checked_t = t_target
+        if target is None:
+            if not run.target_seen:
+                return  # a deploy that does not report its frame: no check
+            followed = False
+        else:
+            rows = np.concatenate(run.sent_windows)
+            followed = bool(np.abs(rows - target).max(axis=1).min() <= FOLLOW_TOL_RAD)
+        if followed:
             run.miss_t0 = None
         elif run.miss_t0 is None:
-            run.miss_t0 = now
-        elif now - run.miss_t0 >= FOLLOW_MISS_S:
+            run.miss_t0 = t_target
+        elif t_target - run.miss_t0 >= FOLLOW_MISS_S:
+            run.not_followed = True
             logger.error("The deploy does not follow the pose windows", motion=run.name)
             self._request_stop(run, "reference_not_followed")
 
@@ -2555,6 +2578,8 @@ class SonicMotionExecutor(Module):
             parts.append(f"the motion supervisor failed ({run.supervisor_error})")
         if run.lost:
             parts.append(f"deploy feedback was lost ({run.lost})")
+        if run.not_followed:
+            parts.append("the deploy did not follow the pose windows (its pose input may be down)")
         if run.commands_ok < _HANDBACK_COMMANDS or run.posture == "skipped" or run.pose_gave_up:
             parts.append(f"planner commands sent: {run.commands_ok}/{_HANDBACK_COMMANDS}")
         if run.send_failed:
@@ -2576,6 +2601,7 @@ class SonicMotionExecutor(Module):
             run.error
             or run.posture
             or run.lost
+            or run.not_followed
             or run.supervisor_error
             or run.send_failed
             or run.handback_late
