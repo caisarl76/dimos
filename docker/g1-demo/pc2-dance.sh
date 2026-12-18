@@ -116,12 +116,14 @@ case ${1:-} in
     ;;
   event)
     # bad_hit first: only its line greets. The kit and the lines are the show's folders on 224.
+    # --lines-dir ends the greeter list: a mistyped option (—walk-max-s 2) is then refused at
+    # start-up, not taken as a greeter act that stops the loop when the shuffle reaches it.
     exec "$PYTHON" -m dimos.robot.unitree.g1.sonic_show \
       bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss \
       --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 \
-      --lines-dir "${SHOW_LINES_DIR:-$HOME/jihun/show-lines}" \
       --greeter greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
-      greet_wave:16_wave_aix "${@:2}"
+      greet_wave:16_wave_aix \
+      --lines-dir "${SHOW_LINES_DIR:-$HOME/jihun/show-lines}" "${@:2}"
     ;;
   tmux)
     S=g1-show

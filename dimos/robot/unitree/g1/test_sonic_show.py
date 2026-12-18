@@ -584,6 +584,14 @@ def test_parse_act() -> None:
     assert parse_act("wave_x3") == ("wave_x3", "")
 
 
+@pytest.mark.parametrize("text", ["\u2014walk-max-s", "\u2013walk-max-s", "\u2011walk-max-s", "-x"])
+def test_parse_act_refuses_a_dash(text: str) -> None:
+    # 12/18 rehearsal: "—walk-max-s 2" (an em dash) became a greeter act, and the loop stopped
+    # when the shuffle reached it.
+    with pytest.raises(argparse.ArgumentTypeError, match="--"):
+        parse_act(text)
+
+
 # ---------------------------------------------------------------- two programs: d and g
 
 GREETS = [("greet_invite", "06_invite"), ("greet_take", "07_take")]
