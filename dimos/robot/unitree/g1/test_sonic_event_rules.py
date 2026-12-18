@@ -437,3 +437,28 @@ def test_load_pairs_needs_exactly_the_event_robots_and_one_music(tmp_path: Path,
     path.write_text(body)
     with pytest.raises(ValueError):
         load_pairs(path)
+
+
+@pytest.mark.parametrize(
+    "over",
+    [{}, {"hand_pose": "open"}, {"hand_pose": "fist", "speed": 0.5}],
+    ids=["older player, no hand_pose", "open hands", "fists at speed 0.5"],
+)
+def test_a_dex3_motion_needs_a_reply_with_fists_at_speed_1(over: dict[str, Any]) -> None:
+    """Also when the table does not pin the hands: an older player sends open hands."""
+    pairs = {
+        "wave": {
+            "224": Approved(A224, None, "wave_x3"),
+            "222": Approved(A222, None, "wave_x3_dex3"),
+        }
+    }
+    replies = {"224": _reply(A224, None), "222": _reply(A222, None, **over)}
+    if over.get("speed") == 0.5:
+        replies["224"] = _reply(A224, None, speed=0.5)
+    problems = check_prepared("wave", replies, pairs)
+    assert any(p.startswith("222: wave_x3_dex3 plays only with closed fists") for p in problems), (
+        problems
+    )
+    replies["222"] = _reply(A222, None, hand_pose="fist")
+    replies["224"] = _reply(A224, None)
+    assert check_prepared("wave", replies, pairs) == []

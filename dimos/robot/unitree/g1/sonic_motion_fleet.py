@@ -47,6 +47,7 @@ from dimos.robot.unitree.g1.sonic_motion_fleet_core import (
     action_for,
     clock_pairs,
     conditions_differ,
+    dex3_problem,
     left_plan,
     ready,
     valid_status,
@@ -560,6 +561,10 @@ class SonicMotionFleet(Module):
             return (
                 f"Robot {', '.join(old)} runs an older player without the release; nothing started."
             )
+        dex3 = [p for r in members if (p := dex3_problem(name, replies[r]["conditions"]))]
+        if dex3:
+            self._cancel_all(members, run_id)
+            return f"{'; '.join(dex3)}; nothing started."
         holds = {r: replies[r]["conditions"].get("hold_s", MIN_SYNC_HOLD_S) for r in members}
         short = [r for r, hold in holds.items() if hold < MIN_SYNC_HOLD_S]
         if short:

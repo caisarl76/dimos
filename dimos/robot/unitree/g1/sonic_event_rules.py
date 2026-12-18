@@ -31,7 +31,7 @@ from pathlib import Path
 import re
 from typing import Any, Literal, NamedTuple
 
-from dimos.robot.unitree.g1.sonic_motion_fleet_core import MIN_SYNC_HOLD_S
+from dimos.robot.unitree.g1.sonic_motion_fleet_core import MIN_SYNC_HOLD_S, dex3_problem
 
 PAIR_FIELDS: tuple[str, ...] = (
     "frames",
@@ -152,6 +152,8 @@ def check_prepared(
         if want is None:
             problems.append(f"{robot}: not in the approved table for {song!r}")
             continue
+        if (dex3 := dex3_problem(want.motion, cond)) is not None:
+            problems.append(f"{robot}: {dex3}")
         if want.hand_pose is not None and cond.get("hand_pose") != want.hand_pose:
             problems.append(
                 f"{robot}: hands are {cond.get('hand_pose')}, approved {want.hand_pose}"

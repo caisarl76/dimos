@@ -8,7 +8,7 @@
 //   motion becomes a one-frame "planner_motion" (what planner_reference_active reports as 1).
 // - Each tick: the frame step for streamed motion (hold `reserve` frames before the buffer's
 //   end, as the encoder's future-frame observations need), then a g1_debug feedback message
-//   {index, planner_reference_active, played_q} on --feedback-port, and one log line:
+//   {index, planner_reference_active, played_q, body_q_target} on --feedback-port, and one log line:
 //   <monotonic s> <flag> <motion name> <frame> <timesteps> <held> <29 joint values>
 //
 // - Built with -DHARNESS_BUILD against the 222 handover deploy's source (native e182107) it
@@ -25,6 +25,7 @@
 //   controller_standin --port 5556 --feedback-port 5557 --reserve 46 --log out.log
 //                      [--obs-endpoint tcp://127.0.0.1:5560]
 #include "input_interface/zmq_manager.hpp"
+#include "policy_parameters.hpp"  // isaaclab_to_mujoco: body_q_target in the deploy's order
 
 #include <nlohmann/json.hpp>
 #include <zmq.h>
@@ -34,6 +35,9 @@
 #include <ctime>
 
 static volatile std::sig_atomic_t g_stop = 0;
+// SIGUSR1 (test): the pose input fails while commands and feedback go on; body_q_target keeps
+// the last followed frame, as the deploy keeps its temporary reference.
+volatile std::sig_atomic_t g_pose_frozen = 0;
 
 static double mono() {
   timespec ts;
@@ -56,6 +60,8 @@ int main(int argc, char** argv) {
   }
   std::signal(SIGTERM, [](int) { g_stop = 1; });
   std::signal(SIGINT, [](int) { g_stop = 1; });
+  std::signal(SIGUSR1, [](int) { g_pose_frozen = 1; });
+  std::vector<double> target(29);
 
 #ifdef HARNESS_BUILD  // the 222 handover deploy (native e182107): --harness-planner-hold
   ZMQManager manager("127.0.0.1", port, "pose", "command", "planner", false, false,
@@ -178,6 +184,11 @@ int main(int argc, char** argv) {
     if (obs != nullptr) zmq_send(obs, packet_obs.data(), packet_obs.size() * 8, ZMQ_DONTWAIT);
     nlohmann::json msg = {
         {"index", index++}, {"planner_reference_active", {flag}}, {"played_q", q}};
+    if (q.size() == 29) {  // as the deploy's output map: the followed frame, MuJoCo (motor) order
+      if (!g_pose_frozen)
+        for (int i = 0; i < 29; ++i) target[i] = q[isaaclab_to_mujoco[i]];
+      msg["body_q_target"] = target;
+    }
     std::vector<std::uint8_t> body = nlohmann::json::to_msgpack(msg);
     std::string packet = "g1_debug";
     packet.append(body.begin(), body.end());

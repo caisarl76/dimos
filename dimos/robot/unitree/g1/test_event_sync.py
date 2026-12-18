@@ -80,7 +80,8 @@ class FakeRobot:
             self.prepared_music, self.start_wall = music, start_wall_s
             self.status.update(state="prepared", run_id=run_id, hold_ready=False, released=False)
         # As the player: the hash of the music file it has, played or not.
-        cond = {**COND, "motion_sha256": self.motion_sha, "music_sha256": self.music_sha}
+        cond = {**COND, "motion_sha256": self.motion_sha, "music_sha256": self.music_sha,
+                "hand_pose": "fist" if self.name == "222" else "open"}  # fmt: skip
         return {"ok": True, "text": "prepared", "conditions": cond, "needs_release": self.new}
 
     def sync_commit(self, run_id: str) -> Any:

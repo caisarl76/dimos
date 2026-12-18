@@ -23,7 +23,7 @@ the motion's start heading aligned to the robot's, relative to the robot's headi
 with the robot's 10-tick history, and steps the physics (200 Hz, 4 substeps). Planner mode and
 standby use the planner model's idle token for the pose the robot has when the planner takes over
 (the real planner moves; this one holds its idle frame). It publishes g1_debug feedback with the
-simulated joints (body_q, motor order), base_quat and planner_reference_active, and logs per tick.
+simulated joints (body_q, motor order), base_quat, planner_reference_active and body_q_target (the frame it follows), and logs per tick.
 SIGUSR1 pushes the pelvis sideways (--push-n newtons along +y for --push-s seconds): a measured
 pose away from the reference, for the takeover's deviation case. --no-hand-collision turns off the
 Dex3 hand links' collisions (a diagnostic, review R13). Per tick it also logs the policy's motor
@@ -46,7 +46,7 @@ from numpy.typing import NDArray
 import onnxruntime as ort  # type: ignore[import-untyped]
 import zmq
 
-from dimos.robot.unitree.g1.sonic_arm_reference import SonicEncoder
+from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR, SonicEncoder
 from dimos.robot.unitree.g1.sonic_sim_peer import (
     MOTOR_FROM_ISAAC,
     Decoder,
@@ -245,17 +245,17 @@ def main() -> None:
             sat = robot.step(target, band=pushing)
             q2, dq2, quat2, _ = robot.state()
             index += 1
-            pub.send(
-                b"g1_debug"
-                + msgpack.packb(
-                    {
-                        "index": index,
-                        "planner_reference_active": [int(flag)],
-                        "body_q": q2.tolist(),
-                        "base_quat": quat2.tolist(),
-                    }
-                )
-            )
+            fb: dict[str, Any] = {
+                "index": index,
+                "planner_reference_active": [int(flag)],
+                "body_q": q2.tolist(),
+                "base_quat": quat2.tolist(),
+            }
+            if valid:  # the frame the encoder follows, as the deploy's body_q_target (motor order)
+                followed = np.empty(29)
+                followed[ISAAC_FROM_MOTOR] = jp[0]
+                fb["body_q_target"] = followed.tolist()
+            pub.send(b"g1_debug" + msgpack.packb(fb))
             body = robot.body_log()
             log["t"].append(started)
             log["flag"].append(int(flag))

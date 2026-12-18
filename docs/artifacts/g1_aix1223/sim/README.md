@@ -1,8 +1,11 @@
 # Event two-robot sync: offline process sim (event sync plan Task 5)
 
 `run-event-sync.sh <scratch> <out> [cases]` builds the controller stand-in from each robot's deploy
-source (222: e182107 with `--harness-planner-hold`; 224: a9d20b2), read from the GR00T repo with
-`git archive`, then runs `event_cases.py` in a user + network namespace with only lo. Each robot is
+source, every run (`out/standins.txt` names the sources): 224 a9d20b2, read from the GR00T repo with
+`git archive`; 222 the controller it dances with, sonic-telemetry-20261001 (a read-only source copy
+in `/mnt/data/jihun/g1-aix1223/sonic-telemetry-20261001-src`, GR00T 7f14429 plus telemetry
+output; `SRC_222=e182107` builds the bottle deploy instead). 224 plays `bad_hit` (b2f795506d45),
+222 its robot-checked `bad_hit_dex3` (48d3a49e14a7) with closed fists. It then runs `event_cases.py` in a user + network namespace with only lo. Each robot is
 a stand-in plus an Executor process with the event endpoint (`event_executor.py`); the coordinator
 (`EventFleet`) runs in the case process (in a child process for `coordinator_kill`). Both robots
 share the host clock, so the true start skew is known; a robot clock offset is injected with the
@@ -33,6 +36,13 @@ The first runs (before the fixes) are not kept: a 3 s lead was too short for the
 Not shown: real robots, real Wi-Fi (the netem cases use loopback with delay), music timing on the
 speaker, the show loop (plan Part B), applied (controller-side) start skew.
 
+Results 2026-12-18, after the merge of PR #55 (222 on sonic-telemetry-20261001, fists, the
+robot-checked Dex3 motions; also the release of 12-17): all 14 pass (`out/results.json`). True start
+skew at most 0.2 ms over 10 starts; local stop: 224 stopping after 64 ms; coordinator SIGKILL: both
+stopping by the lease 0.96 s after; Wi-Fi cut and executor kill of 222: 224 stopping after 0.78 s;
+deploy kill of 222: 222 0.50 s, 224 0.57 s; release lost, 222 not ready at its hold and a
+coordinator stall before the release: neither robot plays.
+
 # Two robots wave together in MuJoCo (2026-12-17)
 
 `run-wave.sh` runs `wave_cases.py`: two floor-standing MuJoCo G1s (`physics_peer.py`, from the #48
@@ -56,10 +66,17 @@ holds, and the right elbow reaches 10.1 rad/s in the first 0.02 s (the wave itse
 This code has no start blend (PR #52 has it). The sim's planner holds its idle pose; the real
 planner's pose, and so the size of the jump, may differ.
 
+Rerun 2026-12-18 with the start blend, the release, 222's stand-in from sonic-telemetry-20261001,
+222's robot-checked `wave_x3_dex3` (8d39090e8889) with fists, and the table pinning the hands (224
+open, 222 fist): full, stop_222 and stop_all pass. Start skew at most 4.4 ms, arms 4 ms apart;
+stop_222: 222 stopping after 0.01 s, 224 after 0.09 s; stop_all 0.015 s each. No fall (tilt at most
+5.9 deg). Arm speed in the first second of the play at most 1.2 rad/s: the blend removed the jump
+above.
+
 Not shown:
 
-- Hand contact. The fingers hang loose here. 222's motion passed the Dex3 dance check (#51) with a
-  closed fist only, and this player has no `hand_pose` option yet, so it would send the open hand.
+- Hand contact. The fingers hang loose in this model; 222's motion passed the Dex3 dance check (#51)
+  with closed fists only, which this player now sends (`hand_pose=fist`).
 - Wi-Fi (one host clock, loopback), real motors and hardware timing.
 - The handover to the planner in real time: the sim computes the planner's pose inside the tick
   there, a pause of 70-120 ms (`handover_gap_ms`); the deploy does it in its own thread.

@@ -28,6 +28,24 @@ from typing import Any, Literal
 # time read in its handler.
 Probe = tuple[float, float, float]
 
+DEX3_SUFFIX = "_dex3"  # a motion checked with closed fists at speed 1.0 only (Dex3 dance check)
+
+
+def dex3_problem(motion: str, conditions: Any) -> str | None:
+    """Why a prepared `motion` must not play with these conditions, or None. A _dex3 motion needs
+    a reply that says hand_pose "fist" and speed 1.0: a player without hand_pose (older than the
+    Dex3 rule) sends open hands, so it is refused too."""
+    if not motion.endswith(DEX3_SUFFIX):
+        return None
+    cond = conditions if isinstance(conditions, dict) else {}
+    if cond.get("hand_pose") != "fist" or cond.get("speed") != 1.0:
+        return (
+            f"{motion} plays only with closed fists at speed 1.0; the robot reports hand_pose "
+            f"{cond.get('hand_pose')!r}, speed {cond.get('speed')!r}"
+        )
+    return None
+
+
 # A sync run's hold must fit the release: pose mode confirmed (about 0.4 s), a status read, the
 # release and its answer (calls of up to 0.3 s on slow Wi-Fi), 0.3 s before T.
 MIN_SYNC_HOLD_S = 1.5

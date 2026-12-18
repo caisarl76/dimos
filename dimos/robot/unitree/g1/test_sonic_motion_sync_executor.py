@@ -29,12 +29,14 @@ import time
 from typing import Any
 import uuid
 
+import msgpack  # type: ignore[import-untyped]
 import numpy as np
 import pytest
 import requests
 
 from dimos.core.global_config import GlobalConfig
 from dimos.robot.unitree.g1 import sonic_motion_player
+from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
 from dimos.robot.unitree.g1.sonic_event_rules import Approved, check_prepared
 from dimos.robot.unitree.g1.sonic_motion_core import load_motion
 from dimos.robot.unitree.g1.sonic_motion_player import SYNC_PAUSE, SonicMotionExecutor
@@ -719,3 +721,84 @@ def test_a_dex3_motion_prepares_only_with_fists(
         else:
             assert reply["ok"] and reply["conditions"]["hand_pose"] == "fist", reply
             executor.sync_cancel(executor._slot.run_id)
+
+
+# ---------------------------------------------------------------- the play check (Codex 12/18)
+
+
+class TargetDeploy(FakeDeploy):
+    """Also reports body_q_target: row 0 of the last pose window it received (motor order), as
+    the real deploy reports the frame it follows. With `frozen` set it keeps the last one: its
+    pose input failed while commands and feedback still work."""
+
+    def __init__(self) -> None:
+        self.frozen = threading.Event()
+        self._target: list[float] | None = None
+        super().__init__()
+
+    def _publish(self, index: int) -> None:
+        with self.lock:
+            active = self.active
+            poses = [p for _, p in self.log[-5:] if _kind(p) == "pose"]
+        if poses and not self.frozen.is_set():
+            motor = np.empty(29)
+            motor[ISAAC_FROM_MOTOR] = _joint_pos(poses[-1])[0]
+            self._target = motor.tolist()
+        payload: dict[str, Any] = {"index": index, "planner_reference_active": [active]}
+        if self._target is not None:
+            payload["body_q_target"] = self._target
+        self._pub.send(b"g1_debug" + msgpack.packb(payload))
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_a_deploy_that_follows_the_windows_plays_to_the_end(kit: Path, sync: bool) -> None:
+    deploy = TargetDeploy()
+    try:
+        with _sync_executor(kit, deploy) as (executor, _):
+            if sync:
+                run_id, _t = _prepare_commit(executor, name="lean", lead=1.6)
+                _keep_alive(
+                    executor, run_id, lambda: executor._run is None and executor._pending is None
+                )
+            else:
+                assert executor.play("lean", music=False)["ok"]
+            last = _last(executor)
+        assert last["end_reason"] == "completed", last
+    finally:
+        deploy.close()
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_a_deploy_that_stops_taking_windows_ends_the_play(kit: Path, sync: bool) -> None:
+    deploy = TargetDeploy()
+    try:
+        with _sync_executor(kit, deploy) as (executor, _):
+            if sync:
+                run_id, _t = _prepare_commit(executor, name="lean", lead=1.6)
+                _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+            else:
+                assert executor.play("lean", music=False)["ok"]
+                wait_until(lambda: _phase_is(executor, "play"))
+            leaving = lambda: executor.get_motion_status()["leaving"] != ""  # noqa: E731
+            t_play = time.monotonic()
+            if sync:  # the fleet keeps renewing: only the play check may end this run
+                _keep_alive(executor, run_id, lambda: time.monotonic() - t_play > 0.3)
+            else:
+                time.sleep(0.3)
+            deploy.frozen.set()
+            t0 = time.monotonic()
+            if sync:
+                _keep_alive(executor, run_id, lambda: leaving() or time.monotonic() - t0 > 3.0)
+            else:
+                wait_until(leaving, 3.0)
+            left = time.monotonic() - t0
+            assert executor.get_motion_status()["leaving"] == "reference_not_followed"
+            if sync:
+                _keep_alive(executor, run_id, lambda: executor._run is None)
+            last = _last(executor)
+        # The test motion is a sine of 2 s: the frozen frame (0.3 s) comes back at 0.7 s, so it
+        # is out of the checked frames (0.5 s back) after about 1.2 s, then 0.2 s of misses.
+        assert left < 2.0, left
+        assert last["end_reason"] == "reference_not_followed", last
+    finally:
+        deploy.close()

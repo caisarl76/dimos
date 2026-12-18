@@ -37,6 +37,7 @@ while no motion runs. See "Operator walking" below for its limits.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import functools
@@ -88,6 +89,7 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
     _nlerp,
     load_motion,
 )
+from dimos.robot.unitree.g1.sonic_motion_fleet_core import DEX3_SUFFIX
 from dimos.robot.unitree.g1.sonic_motion_local_control import serve as serve_local_control
 from dimos.robot.unitree.g1.sonic_motion_sync import SyncSlot
 from dimos.robot.unitree.g1.sonic_navigation import (
@@ -111,7 +113,15 @@ R_OPEN = np.array([0.0, 0.724, 0.0, 0.4, 0.0, 0.4, 0.0], np.float32)
 L_OPEN = -R_OPEN  # Keeps the kit's -0.0 entries: the bytes match the kit's.
 TOOL = "play_motion"
 _PAUSED = "A motion is paused"  # the start of play_motion's reply then
-DEX3_SUFFIX = "_dex3"  # a motion checked with closed fists at speed 1.0 only
+# The play check: the deploy's reference frame must equal (within FOLLOW_TOL_RAD, float32 and
+# the merger's rounding) one of the first FOLLOW_AHEAD_ROWS rows of the last FOLLOW_WINDOWS pose
+# windows sent: the frames from 0.5 s ago to 0.3 s ahead. The deploy holds its frame `reserve`
+# (46) frames before the end of the streamed buffer, so with look 60 it is at most 14 frames
+# ahead of the newest window's row 0. FOLLOW_MISS_S of misses in a row ends the run.
+FOLLOW_TOL_RAD = 0.05
+FOLLOW_WINDOWS = 25
+FOLLOW_AHEAD_ROWS = 16
+FOLLOW_MISS_S = 0.2
 FRESH_S = 0.5  # Feedback older than this counts as lost; a flag older than this is stale.
 _COMMAND_REPEATS = 5
 _COMMAND_GAP_S = 0.1
@@ -287,10 +297,11 @@ def _planner_seen(count: int) -> bool:
     return count >= PLANNER_SEEN_N
 
 
-def _measured_joints(payload: dict[str, Any]) -> NDArray[np.float64] | None:
+def _measured_joints(payload: dict[str, Any], key: str = "body_q") -> NDArray[np.float64] | None:
     """One state message's measured joint positions (body_q: 29 values, motor order), or None
-    when they are missing or bad."""
-    q = payload.get("body_q")
+    when they are missing or bad. key="body_q_target": the joints of the reference frame the
+    deploy follows now (the same order)."""
+    q = payload.get(key)
     if not isinstance(q, list) or len(q) != 29:
         return None
     if not all(type(v) in (int, float) for v in q):
@@ -425,6 +436,12 @@ class _Run:
     posture: Literal["returned", "skipped", "none"] | None = None  # what the error path did
     last_sent: Rows | None = None  # row 0 of the last pose window that was sent
     pose_mode_t: float | None = None  # when the first pose-mode command was sent
+    # Play check (_check_followed): pose windows sent lately, and since when the deploy's
+    # reference frame matches none of them.
+    sent_windows: deque[NDArray[np.float64]] = field(
+        default_factory=lambda: deque(maxlen=FOLLOW_WINDOWS)
+    )
+    miss_t0: float | None = None
     pose_fail_t0: float | None = None  # the first of the pose sends failing now in a row
     pose_gave_up: bool = False  # pose sends failed past their bound: handed back
     emergency_from: Rows | None = None  # the emergency return's first row
@@ -611,6 +628,10 @@ class SonicMotionExecutor(Module):
         # The receive thread's last measured joints (motor order), one assignment: the pose a
         # motion's hold starts its blend from.
         self._body: tuple[float, NDArray[np.float64] | None] = (-math.inf, None)
+        # The deploy's reference frame joints (body_q_target) and when they came; none from a
+        # deploy that does not report them (then the play check below is off).
+        self._target: tuple[float, NDArray[np.float64] | None] = (-math.inf, None)
+        self._window_joints: NDArray[np.float64] | None = None  # the last pose window made
         self._planner_command = encode_command(start=True, stop=False, planner=True)
         self._ctx: zmq.Context[Any] | None = None
         self._pub: zmq.Socket[bytes] | None = None
@@ -1828,6 +1849,8 @@ class SonicMotionExecutor(Module):
             self._flag = (now, int(active), _ones(self._flag[2], active))
             if (joints := _measured_joints(payload)) is not None:
                 self._body = (now, joints)
+            if (target := _measured_joints(payload, "body_q_target")) is not None:
+                self._target = (now, target)
             if self.config.walk_enabled:
                 # The deploy out of planner control: its planner starts a new frame. Latched
                 # here, as the transmit thread sees only the last message.
@@ -1916,6 +1939,7 @@ class SonicMotionExecutor(Module):
             run.pose_mode_t = time.monotonic()  # After the send: only later flags count.
         if run is not None and "pose" in sent:
             if sent["pose"]:
+                self._check_followed(run, now)
                 self._track_lag(run, now)
                 self._tick += 1
                 run.last_sent = row0
@@ -2162,6 +2186,7 @@ class SonicMotionExecutor(Module):
         return [("pose", window)], (rows_j[0], rows_q[0])
 
     def _pose_window(self, joints: NDArray[np.float64], quat: NDArray[np.float64]) -> bytes:
+        self._window_joints = joints
         velocity = np.gradient(joints, 1.0 / RATE, axis=0)
         return encode_pose_window(
             joints[:, ISAAC_FROM_MOTOR],
@@ -2247,6 +2272,30 @@ class SonicMotionExecutor(Module):
         if self._switch("drop_answers"):
             raise RuntimeError("test switch: the answer was dropped")
         return out
+
+    def _check_followed(self, run: _Run, now: float) -> None:
+        """Play only: the deploy's reference frame (body_q_target) must be a row of a pose window
+        sent in the last FOLLOW_WINDOWS ticks. When it is not for FOLLOW_MISS_S in a row (the
+        deploy stopped taking pose windows, e.g. its pose input failed while commands still
+        arrive), the run leaves: in a sync run the fleet then stops the others. Off when the
+        deploy sends no body_q_target. Transmit thread, under _lock."""
+        if run.mode != "session" or run.session.phase != "play" or run.stop_requested.is_set():
+            run.sent_windows.clear()
+            run.miss_t0 = None
+            return
+        if self._window_joints is not None:
+            run.sent_windows.append(self._window_joints[:FOLLOW_AHEAD_ROWS])
+        t_target, target = self._target
+        if target is None or run.play_t0 is None or t_target <= run.play_t0:
+            return
+        rows = np.concatenate(run.sent_windows)
+        if np.abs(rows - target).max(axis=1).min() <= FOLLOW_TOL_RAD:
+            run.miss_t0 = None
+        elif run.miss_t0 is None:
+            run.miss_t0 = now
+        elif now - run.miss_t0 >= FOLLOW_MISS_S:
+            logger.error("The deploy does not follow the pose windows", motion=run.name)
+            self._request_stop(run, "reference_not_followed")
 
     def _hold_ready(self, run: _Run) -> bool:
         """`run` holds its start pose and the deploy reports pose mode since its first command."""

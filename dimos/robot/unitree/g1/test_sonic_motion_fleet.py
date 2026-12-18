@@ -45,6 +45,7 @@ class FakeExecutor:
         self.holds = True  # reaches its start pose; False: stays committed
         self.takes_release = True
         self.hold_s = 2.0
+        self.hand_pose: str | None = "open"
         self.new = True  # False: an older player that needs no release
         self.status: dict[str, Any] = {
             "state": "idle",
@@ -91,7 +92,11 @@ class FakeExecutor:
                     "ok": True,
                     "text": "prepared",
                     "needs_release": self.new,
-                    "conditions": {"speed": 1.0, "hold_s": self.hold_s},
+                    "conditions": {
+                        "speed": 1.0,
+                        "hold_s": self.hold_s,
+                        "hand_pose": self.hand_pose,
+                    },
                 }
             if method == "sync_commit":
                 ok = s["run_id"] == args[0]
@@ -459,3 +464,18 @@ def test_a_hold_too_short_for_the_release_is_refused(
         fake.hold_s = 1.0
     assert "too short for the release" in fleet.play_motion_all("wave", "", False)
     assert all("sync_commit" not in f.methods() for f in fakes.values())
+
+
+@pytest.mark.parametrize("hand_pose", [None, "open"])
+def test_a_dex3_motion_is_refused_before_the_commit_without_fists(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor], hand_pose: str | None
+) -> None:
+    """A member that does not report fists (an older player has no hand_pose) is refused."""
+    fakes["222"].hand_pose = hand_pose
+    reply = fleet.play_motion_all("wave_dex3", "", False)
+    assert "wave_dex3 plays only with closed fists" in reply, reply
+    assert all("sync_commit" not in f.methods() for f in fakes.values())
+    fakes["222"].hand_pose = "fist"
+    fakes["224"].hand_pose = "fist"
+    assert "starts in" in fleet.play_motion_all("wave_dex3", "", False)
+    fleet.stop_motion_all()

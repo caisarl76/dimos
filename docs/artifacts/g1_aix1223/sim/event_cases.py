@@ -501,6 +501,25 @@ def case_executor_kill_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
             and (report.get("results") or {}).get("224") == "confirmed"}  # fmt: skip
 
 
+def case_pose_input_lost_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """222's pose input fails in the play (commands and feedback go on): its reference frame
+    stops following the windows. 222 leaves by the play check; the fleet stops 224 (review
+    Codex 12/18). The stand-in fakes only the feedback of that fault (SIGUSR1)."""
+    with stack(out, st, "pose_input_lost_222", correct_clock=False) as s:
+        s.fleet.play_song("bad")
+        _both_play(s)
+        time.sleep(1.0)
+        t0 = time.monotonic()
+        s.kill("standin_222", signal.SIGUSR1)
+        stops = s.stop_times(ROBOTS, t0, 5.0)
+        report = s.done(30.0)
+    ends = report.get("end_reasons") or {}
+    return {"stop_s": stops, "results": report.get("results"), "end_reasons": ends,
+            "pass": stops["222"] is not None and stops["222"] <= 2.0
+            and stops["224"] is not None and stops["224"] - stops["222"] <= 0.5
+            and ends.get("222") == "reference_not_followed"}  # fmt: skip
+
+
 def case_deploy_kill_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
     with stack(out, st, "deploy_kill_222", correct_clock=False) as s:
         s.fleet.play_song("bad")
@@ -533,6 +552,7 @@ CASES = {
     "wifi_cut_222": case_wifi_cut_222,
     "executor_kill_222": case_executor_kill_222,
     "deploy_kill_222": case_deploy_kill_222,
+    "pose_input_lost_222": case_pose_input_lost_222,
     "release_lost_222": case_release_lost_222,
     "not_ready_at_hold_222": case_not_ready_at_hold_222,
     "coordinator_stalls_before_release": case_coordinator_stalls_before_release,
