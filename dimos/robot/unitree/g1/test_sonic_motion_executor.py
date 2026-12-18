@@ -164,6 +164,8 @@ def test_two_runs_have_different_play_ids(kit: Path, deploy: FakeDeploy) -> None
 
 STATUS_KEYS = {
     "state",
+    "hold_ready",
+    "released",
     "run_id",
     "name",
     "music",
