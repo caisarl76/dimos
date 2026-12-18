@@ -122,6 +122,8 @@ FOLLOW_TOL_RAD = 0.05
 FOLLOW_WINDOWS = 25
 FOLLOW_AHEAD_ROWS = 16
 FOLLOW_MISS_S = 0.2
+# the dance check runner's non-final files (<name>.candidate.npz, <name>.previous.npz)
+_NOT_FINAL = (".candidate", ".previous")
 FRESH_S = 0.5  # Feedback older than this counts as lost; a flag older than this is stale.
 _COMMAND_REPEATS = 5
 _COMMAND_GAP_S = 0.1
@@ -959,9 +961,10 @@ class SonicMotionExecutor(Module):
 
     @rpc
     def list_motions(self) -> list[str]:
-        """The motion names play_motion accepts: the stems of kit_dir/motion/*.npz, sorted."""
+        """The motion names play_motion accepts: the stems of kit_dir/motion/*.npz, sorted,
+        without the dance check's non-final files."""
         motion_dir = Path(self.config.kit_dir).expanduser() / "motion"
-        return sorted(p.stem for p in motion_dir.glob("*.npz"))
+        return sorted(p.stem for p in motion_dir.glob("*.npz") if not p.stem.endswith(_NOT_FINAL))
 
     @rpc
     def list_music(self) -> list[str]:
@@ -1129,7 +1132,7 @@ class SonicMotionExecutor(Module):
                 "Nothing started."
             )
         c = self.config
-        if name.endswith(DEX3_SUFFIX) and (c.hand_pose != "fist" or c.speed != 1.0):
+        if DEX3_SUFFIX in name.lower() and (c.hand_pose != "fist" or c.speed != 1.0):
             return (
                 f"{name} was checked with closed fists at speed 1.0 only; with open hands or "
                 "another speed the hands can touch the body. Set "

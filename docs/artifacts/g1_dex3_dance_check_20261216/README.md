@@ -59,8 +59,17 @@ own arm; the fingers of one hand against each other; hand against the floor (the
 reported only); the start-up before the session; the pause and the emergency return; playback
 speeds other than 1.0. A case is INVALID (never judged by its numbers, so it cannot excuse another)
 when a recorded contact of a counted kind lies in no stretch, or when a counted hand distance is a
-0.0 that nothing certified. The player refuses a `_dex3` motion unless the hand pose is `fist` and
-the speed 1.0.
+0.0 that nothing certified. The player refuses a motion whose name holds `_dex3` (in any case)
+unless the hand pose is `fist` and the speed 1.0, and it does not list the runner's
+`.candidate.npz` and `.previous.npz` files.
+
+From the start-blend change on (PR #55 review), the check includes the start blend: each case reads
+the joints its robot stands in after the start-up and the hold blends from them into the start
+pose, as the player does (`enter_blend`). A run whose entered joints differ by more than 0.05 rad
+from the joints of its first hold tick is invalid. The saved results (`check`, `check2`,
+`check2_m50`, `half_m50`) were made before this change, without the blend. For bad_hit, catch_long
+and wave_x3 the hand gaps along the blend path from the recorded standing pose of robot 222 only
+grow (the hands move away from the hips).
 
 ## The state of one output directory (`verdict.json`)
 

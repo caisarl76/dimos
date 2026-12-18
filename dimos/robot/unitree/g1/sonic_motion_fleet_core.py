@@ -28,14 +28,16 @@ from typing import Any, Literal
 # time read in its handler.
 Probe = tuple[float, float, float]
 
-DEX3_SUFFIX = "_dex3"  # a motion checked with closed fists at speed 1.0 only (Dex3 dance check)
+# A motion checked with closed fists at speed 1.0 only (Dex3 dance check): any name that holds it,
+# in any case.
+DEX3_SUFFIX = "_dex3"
 
 
 def dex3_problem(motion: str, conditions: Any) -> str | None:
     """Why a prepared `motion` must not play with these conditions, or None. A _dex3 motion needs
     a reply that says hand_pose "fist" and speed 1.0: a player without hand_pose (older than the
     Dex3 rule) sends open hands, so it is refused too."""
-    if not motion.endswith(DEX3_SUFFIX):
+    if DEX3_SUFFIX not in motion.lower():
         return None
     cond = conditions if isinstance(conditions, dict) else {}
     if cond.get("hand_pose") != "fist" or cond.get("speed") != 1.0:
