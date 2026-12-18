@@ -14,7 +14,6 @@
 
 from collections.abc import Iterator
 import json
-import os
 from pathlib import Path
 import socket
 import threading
@@ -24,12 +23,7 @@ from typing import Any
 import pytest
 import requests
 
-from dimos.robot.unitree.g1.sonic_event_endpoint import (
-    _start_ticks,
-    read_show_state,
-    serve_event,
-    write_show_state,
-)
+from dimos.robot.unitree.g1.sonic_event_endpoint import serve_event
 from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor
 from dimos.robot.unitree.g1.sonic_test_support import wait_until
 from dimos.robot.unitree.g1.test_sonic_motion_player import (
@@ -59,6 +53,9 @@ class FakeExecutor:
     def _status(self) -> dict[str, Any]:
         return {"state": "idle"}
 
+    def _show_status(self) -> dict[str, str]:
+        return {"state": "SHOW_WAITING", "why": ""}
+
     def sync_prepare(self, run_id: str, name: str, music: bool, start_wall_s: float) -> Any:
         return self._record("sync_prepare", run_id, name, music, start_wall_s)
 
@@ -78,12 +75,10 @@ class FakeExecutor:
         return self._record("stop_run", run_id)
 
 
-def _serve(
-    allowed: str = "127.0.0.1", show: Path | None = None
-) -> Iterator[tuple[FakeExecutor, str]]:
+def _serve(allowed: str = "127.0.0.1") -> Iterator[tuple[FakeExecutor, str]]:
     ex = FakeExecutor()
     port = _free_port()
-    close = serve_event(ex, "127.0.0.1", port, allowed, show)  # type: ignore[arg-type]
+    close = serve_event(ex, "127.0.0.1", port, allowed)  # type: ignore[arg-type]
     try:
         yield ex, f"http://127.0.0.1:{port}"
     finally:
@@ -120,7 +115,7 @@ def test_clock_and_status(served: tuple[FakeExecutor, str]) -> None:
     assert requests.get(url + "/clock", timeout=5).json() == {"wall_s": 1.0, "mono_s": 2.0}
     status = requests.get(url + "/status", timeout=5).json()
     assert status["state"] == "idle"
-    assert status["show"]["state"] == "SHOW_UNKNOWN"  # no show state file configured
+    assert status["show"]["state"] == "SHOW_WAITING"  # the show console's, from the player
 
 
 def test_other_address_is_refused() -> None:
@@ -179,56 +174,6 @@ def test_an_executor_error_is_a_500(served: tuple[FakeExecutor, str]) -> None:
     assert reply.status_code == 500 and "dropped" in reply.json()["text"]
 
 
-def _raw(path: Path, **over: Any) -> None:
-    body = {"state": "SHOW_WAITING", "pid": os.getpid(), "pid_start": _start_ticks(os.getpid()),
-            "mono_s": time.monotonic()}  # fmt: skip
-    body.update(over)
-    path.write_text(json.dumps(body))
-
-
-def test_read_show_state(tmp_path: Path) -> None:
-    path = tmp_path / "show.json"
-    assert read_show_state(None)["state"] == "SHOW_UNKNOWN"
-    assert read_show_state(path)["state"] == "SHOW_UNKNOWN"  # no file
-    path.write_text("{")
-    assert read_show_state(path)["state"] == "SHOW_UNKNOWN"  # broken
-    write_show_state(path, "SHOW_WAITING")
-    assert read_show_state(path) == {"state": "SHOW_WAITING", "why": ""}
-    write_show_state(path, "SHOW_RUNNING")
-    assert read_show_state(path)["state"] == "SHOW_RUNNING"
-    with pytest.raises(ValueError):
-        write_show_state(path, "SHOW_DANCING")
-
-
-@pytest.mark.parametrize(
-    "over",
-    [
-        {"mono_s": time.monotonic() - 5.0},  # stale
-        {"mono_s": time.monotonic() + 60.0},  # from the future
-        {"mono_s": float("nan")},
-        {"mono_s": "1"},
-        {"pid": 0},
-        {"pid": -5},
-        {"pid": True},
-        {"pid": 2**22 + 12345},  # no such process
-        {"pid_start": 1},  # same pid, another process (reused pid)
-        {"state": "SHOW_DANCING"},
-    ],
-)
-def test_read_show_state_refuses(tmp_path: Path, over: dict[str, Any]) -> None:
-    path = tmp_path / "show.json"
-    _raw(path, **over)
-    assert read_show_state(path)["state"] == "SHOW_UNKNOWN"
-
-
-def test_status_reports_the_show_file(tmp_path: Path) -> None:
-    path = tmp_path / "show.json"
-    write_show_state(path, "SHOW_WAIT_REQUESTED")
-    for _, url in _serve(show=path):
-        status = requests.get(url + "/status", timeout=5).json()
-        assert status["show"]["state"] == "SHOW_WAIT_REQUESTED"
-
-
 @pytest.mark.parametrize(
     ("bind", "allowed"),
     [("0.0.0.0", "127.0.0.1"), ("::", "127.0.0.1"), ("", "127.0.0.1"), ("*", "127.0.0.1"),
@@ -236,13 +181,13 @@ def test_status_reports_the_show_file(tmp_path: Path) -> None:
 )  # fmt: skip
 def test_addresses_must_be_one_host(bind: str, allowed: str) -> None:
     with pytest.raises(ValueError):
-        serve_event(FakeExecutor(), bind, _free_port(), allowed, None)  # type: ignore[arg-type]
+        serve_event(FakeExecutor(), bind, _free_port(), allowed)  # type: ignore[arg-type]
 
 
 def test_a_stalled_client_is_dropped_and_others_go_on() -> None:
     ex = FakeExecutor()
     port = _free_port()
-    close = serve_event(ex, "127.0.0.1", port, "127.0.0.1", None, request_timeout_s=0.5)  # type: ignore[arg-type]
+    close = serve_event(ex, "127.0.0.1", port, "127.0.0.1", request_timeout_s=0.5)  # type: ignore[arg-type]
     try:
         stalled = socket.create_connection(("127.0.0.1", port), timeout=5)
         stalled.sendall(b"POST /commit HTTP/1.1\r\nContent-Length: 100\r\n\r\n{")
@@ -294,6 +239,22 @@ def test_executor_serves_the_event_endpoint(tmp_path: Path) -> None:
         deploy.close()
     with pytest.raises(OSError):  # closed with the module
         socket.create_connection(("127.0.0.1", port), timeout=1).close()
+
+
+def test_without_its_wifi_address_the_player_starts_without_the_event_endpoint(
+    tmp_path: Path,
+) -> None:
+    deploy = FakeDeploy()
+    config = _config(tmp_path, deploy, _free_port()) | {"event_bind": "192.0.2.1"}
+    executor = SonicMotionExecutor(**config)
+    executor.start()
+    try:
+        wait_until(executor._fresh)
+        wait_until(lambda: executor._engage().startswith("Engaged"))
+        assert executor.play("wave", music=False)["ok"]  # the robot's own show goes on
+    finally:
+        executor.stop()
+        deploy.close()
 
 
 def test_event_endpoint_needs_an_allowed_address(tmp_path: Path) -> None:

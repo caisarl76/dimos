@@ -47,6 +47,13 @@ stopping by the lease 0.96 s after; Wi-Fi cut and executor kill of 222: 224 stop
 deploy kill of 222: 222 0.50 s, 224 0.57 s; release lost, 222 not ready at its hold and a
 coordinator stall before the release: neither robot plays.
 
+`show_224` (2026-12-18) runs 224 as at the show: the real blueprint with its MCP server and the real
+show console (`sonic_show.py --sync`) on a terminal of its own; 222 as in the other cases. Order: the
+show, `w`, the dance from the workstation, `p` at 224, `s`. A start during the show's line or dance is
+refused; `s`, `e` and a walk key during the two-robot dance start nothing then or later; `p` stops
+both robots; the show goes on only with `s`. Then the console is killed during its line: a new
+console is accepted only after the line's end, and without a console no dance starts.
+
 # Two robots wave together in MuJoCo (2026-12-17)
 
 `run-wave.sh` runs `wave_cases.py`: two floor-standing MuJoCo G1s (`physics_peer.py`, from the #48

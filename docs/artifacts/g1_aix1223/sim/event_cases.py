@@ -34,6 +34,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
 import signal
 import subprocess
@@ -45,6 +46,7 @@ import requests
 
 import dimos
 from dimos.robot.unitree.g1.event_sync import EventFleet
+from dimos.robot.unitree.g1.sonic_show_link import SHOW_PORT
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
@@ -73,7 +75,8 @@ def _sh(*cmd: str) -> None:
 class Stack:
     def __init__(self, out: Path, standins: dict[str, Path], correct_clock: bool,
                  offsets: dict[str, float] | None = None,
-                 switches: dict[str, dict[str, Any]] | None = None) -> None:  # fmt: skip
+                 switches: dict[str, dict[str, Any]] | None = None,
+                 show: bool = False) -> None:  # fmt: skip
         self.out = out
         self.procs: dict[str, subprocess.Popen[bytes]] = {}
         self.offsets = offsets or {}
@@ -112,6 +115,9 @@ class Stack:
         env = {**os.environ, "PYTHONPATH": str(REPO)}
         for robot in ROBOTS:
             p, d = BASE[robot], out / robot
+            if show and robot == "224":
+                self._show_player(d, p, env)
+                continue
             cmd = [sys.executable, str(HERE / "event_executor.py"), "--kit", str(d / "kit"),
                    "--port", str(p), "--feedback-port", str(p + 1), "--event-port", str(p + 2),
                    "--local-port", str(p + 3), "--switches", str(d / "switches.json")]  # fmt: skip
@@ -119,12 +125,69 @@ class Stack:
                 cmd += ["--hand-pose", "fist"]
             self._spawn(f"executor_{robot}", cmd, d, env)
         for robot in ROBOTS:
-            self.wait_event(f"executor_{robot}", "engaged", 30)
+            if not (show and robot == "224"):
+                self.wait_event(f"executor_{robot}", "engaged", 30)
         self.urls = {r: f"http://127.0.0.1:{BASE[r] + 2}" for r in ROBOTS}
         self.correct_clock = correct_clock
         self.fleet = EventFleet(urls=self.urls, pairs_file=self.pairs, correct_clock=correct_clock,
-                                show_robot=None, lost_give_up_s=3.0)  # fmt: skip
+                                show_robot="224" if show else None,
+                                lost_give_up_s=3.0)  # fmt: skip
         self.fleet.start()
+        if show:
+            self._engage_show_player(env)
+
+    # 224 as at the show: the real blueprint (its MCP server too) and the real show console.
+
+    def _show_player(self, d: Path, p: int, env: dict[str, str]) -> None:
+        sys.path.insert(0, str(REPO))
+        from dimos.robot.unitree.g1.test_sonic_motion_player import _write_motion
+
+        _write_motion(d / "kit" / "motion" / "wave.npz")  # the show's act: a short motion
+        (d / "fake_audio.py").write_text(
+            "import sys, time\n"
+            f"log = open({str(d / 'voice.log')!r}, 'a', buffering=1)\n"
+            "log.write(f'start {time.monotonic()}\\n'); time.sleep(2.0)\n"
+            "log.write(f'end {time.monotonic()}\\n')\n"
+        )
+        options = {"kit-dir": d / "kit", "reference-port": p, "event-bind": "127.0.0.1",
+                   "feedback-endpoint": f"tcp://127.0.0.1:{p + 1}", "event-port": p + 2,
+                   "event-allowed-ip": "127.0.0.1", "show-port": SHOW_PORT}  # fmt: skip
+        cmd = [sys.executable, "-m", "dimos.cli.entry", "--viewer", "none", "run",
+               "unitree-g1-sonic-dance", "--mcpserver.host=127.0.0.1",
+               "--sonicdancepage.host=127.0.0.1",
+               *(f"--sonicmotionplayer.{k}={v}" for k, v in options.items())]  # fmt: skip
+        env["XDG_STATE_HOME"] = str(d / "state")  # not the user's run registry
+        self._spawn("executor_224", cmd, d, env)
+
+    def _engage_show_player(self, env: dict[str, str]) -> None:
+        if self.wait(lambda: bool((self.status("224") or {}).get("feedback_fresh")), 60) is None:
+            raise TimeoutError("224's blueprint did not start")
+        code = ("from dimos.porcelain.dimos import Dimos\na = Dimos.connect()\n"
+                "try:\n    print(a.SonicMotionPlayer.engage())\nfinally:\n    a.stop()")  # fmt: skip
+        end = time.monotonic() + 30
+        while not (self.status("224") or {}).get("approved") and time.monotonic() < end:
+            subprocess.run([sys.executable, "-c", code], env=env, cwd=REPO, timeout=30,
+                           capture_output=True)  # fmt: skip
+
+    def show_console(self, name: str) -> Callable[[str], None]:
+        """Start a show console on its own terminal; returns what presses a key there."""
+        d = self.out / "224"
+        master, slave = pty.openpty()
+        cmd = [sys.executable, "-m", "dimos.robot.unitree.g1.sonic_show", "wave:line", "--no-music",
+               "--sync", "--duration-s", "600", "--lines-dir", str(d),
+               "--voice-command", f"{sys.executable} {d / 'fake_audio.py'}"]  # fmt: skip
+        self.procs[name] = subprocess.Popen(
+            cmd, stdin=slave, stdout=(d / f"{name}.out").open("wb"), stderr=subprocess.STDOUT,
+            env={**os.environ, "PYTHONPATH": str(REPO), "PYTHONUNBUFFERED": "1"}, cwd=REPO,
+        )  # fmt: skip
+        os.close(slave)
+        return lambda key: (os.write(master, key.encode()), None)[1]
+
+    def show_text(self, name: str) -> str:
+        return (self.out / "224" / f"{name}.out").read_text(errors="replace")
+
+    def show_state(self) -> str | None:
+        return ((self.status("224") or {}).get("show") or {}).get("state")
 
     def _spawn(self, name: str, cmd: list[str], d: Path, env: dict[str, str] | None = None) -> None:
         self.procs[name] = subprocess.Popen(
@@ -540,7 +603,75 @@ def case_deploy_kill_222(out: Path, st: dict[str, Path]) -> dict[str, Any]:
             and "Nothing started" in again}  # fmt: skip
 
 
+def case_show_224(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """The whole show order with 224's real blueprint and show console: the show, w, the
+    two-robot dance from the workstation, p at 224, s; then a console killed during its line."""
+    got: dict[str, Any] = {}
+    with stack(out, st, "show_224", correct_clock=False, show=True) as s:
+        voice = s.out / "224" / "voice.log"
+        lines = lambda what: voice.read_text().count(what) if voice.exists() else 0  # noqa: E731
+        waiting = lambda: s.show_state() == "SHOW_WAITING"  # noqa: E731
+        key = s.show_console("console_a")
+        got["ready"] = s.wait(waiting, 20) is not None
+        key("s")
+        got["line"] = s.wait(lambda: lines("start") == 1, 5) is not None
+        got["start_in_the_line"] = s.fleet.play_song("bad")
+        s.wait(lambda: s.playing("224"), 10)
+        got["start_in_the_show_dance"] = s.fleet.play_song("bad")
+        key("w")
+        got["waiting_after_w"] = s.wait(waiting, 15) is not None
+        got["idle_then"] = (s.status("224") or {}).get("state")
+        time.sleep(0.5)  # the console's own thread says it
+        got["ready_said"] = s.show_text("console_a").count("READY for the two-robot dance")
+        before = lines("start")
+        got["start"] = s.fleet.play_song("bad")
+        for k in ("s", "e", "8"):  # in the reservation, the hold and the play
+            key(k)
+            time.sleep(0.7)
+        _both_play(s)
+        for k in ("s", "e", "8"):
+            key(k)
+            time.sleep(0.5)
+        got["lines_in_the_sync_dance"] = lines("start") - before
+        t0 = time.monotonic()
+        key("p")
+        got["stopping_after_p_s"] = s.stop_times(ROBOTS, t0, 5.0)
+        got["report"] = s.done()
+        time.sleep(3.0)
+        got["lines_before_s"] = lines("start") - before
+        got["state_before_s"] = s.show_state()
+        key("s")
+        got["show_goes_on"] = s.wait(lambda: lines("start") == before + 1, 5) is not None
+        # The console dies while its line is heard; a new one is started at once.
+        s.kill("console_a")
+        s.show_console("console_b")
+        got["b_ready_after_line_end"] = s.wait(waiting, 20) is not None and lines("end") == lines(
+            "start"
+        )
+        s.kill("console_b")
+        time.sleep(0.5)
+        got["start_without_a_console"] = s.fleet.play_song("bad")
+        text = s.show_text("console_a")
+        got["refusals_said"] = text.count("a two-robot dance is prepared or runs")
+        got["sync_result_in_console"] = "bad_hit" in text
+    stops = got["stopping_after_p_s"]
+    got["pass"] = bool(
+        all(got[k] for k in ("ready", "line", "waiting_after_w", "show_goes_on",
+                             "b_ready_after_line_end"))
+        and "starts in" in got["start"] and got["idle_then"] == "idle"
+        and all(got[k].endswith("Nothing started.")
+                for k in ("start_in_the_line", "start_in_the_show_dance", "start_without_a_console"))
+        and got["lines_in_the_sync_dance"] == got["lines_before_s"] == 0
+        and got["ready_said"] == 2  # at the start and after w
+        and got["state_before_s"] == "SHOW_WAITING"
+        and all(v is not None and v < 1.0 for v in stops.values())
+        and got["refusals_said"] >= 4 and not got["sync_result_in_console"]
+    )  # fmt: skip
+    return got
+
+
 CASES = {
+    "show_224": case_show_224,
     "start_x10": case_start_x10,
     "clock_refuse": case_clock_refuse,
     "clock_corrected_netem": case_clock_corrected_netem,

@@ -21,7 +21,7 @@ and the two PC2s and staff control who joins, so there is no token (user, 2026-1
 checks are there against bugs, not attackers.
 
     GET  /clock                                 -> clock_probe()
-    GET  /status                                -> the Executor's status + {"show": ...}
+    GET  /status                                -> the Executor's status, its show console's state in "show"
     POST /prepare {run_id, name, music, start_wall_s}
     POST /commit | /cancel | /keepalive | /stop_run {run_id}
 
@@ -35,79 +35,16 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import json
 import math
-import os
-from pathlib import Path
 import re
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor
 
 MAX_BODY = 4096
-SHOW_STATES = ("SHOW_RUNNING", "SHOW_WAIT_REQUESTED", "SHOW_WAITING")
 _RUN_ID = re.compile(r"^[0-9a-f]{32}$")
 _NAME = re.compile(r"^[A-Za-z0-9_]{1,64}$")
-
-
-def _start_ticks(pid: int) -> int | None:
-    """The process start time in clock ticks (/proc/<pid>/stat field 22); None if gone."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except OSError:
-        return None
-    return int(stat[stat.rindex(")") + 2 :].split()[19])
-
-
-def write_show_state(path: Path, state: str) -> None:
-    """For the show loop: write its state atomically, with what read_show_state checks (this
-    process and its start time, so a reused pid does not count; this host's monotonic clock, so a
-    wall clock change does not make it fresh or stale)."""
-    if state not in SHOW_STATES:
-        raise ValueError(f"unknown show state {state!r}")
-    pid = os.getpid()
-    body = {"state": state, "pid": pid, "pid_start": _start_ticks(pid), "mono_s": time.monotonic()}
-    tmp = path.with_name(f".{path.name}.{pid}.tmp")
-    tmp.write_text(json.dumps(body))
-    os.replace(tmp, path)
-
-
-def read_show_state(path: Path | None, fresh_s: float = 2.0) -> dict[str, Any]:
-    """The show loop's state from its file (write_show_state); SHOW_UNKNOWN when the file is
-    missing or broken, names an unknown state, is older than fresh_s or from the future on this
-    host's monotonic clock, or its process is gone or is another process with the same pid."""
-
-    def unknown(why: str) -> dict[str, Any]:
-        return {"state": "SHOW_UNKNOWN", "why": why}
-
-    if path is None:
-        return unknown("no show state file configured")
-    try:
-        data = json.loads(path.read_text())
-        state, pid, start, mono = data["state"], data["pid"], data["pid_start"], data["mono_s"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return unknown(f"no readable show state in {path}")
-    if (
-        state not in SHOW_STATES
-        or isinstance(pid, bool)
-        or not isinstance(pid, int)
-        or pid <= 0
-        or isinstance(start, bool)
-        or not isinstance(start, int)
-        or isinstance(mono, bool)
-        or not isinstance(mono, (int, float))
-        or not math.isfinite(mono)
-    ):
-        return unknown(f"bad show state in {path}")
-    age = time.monotonic() - mono
-    if age < -0.1:
-        return unknown("show state is from the future (another boot?)")
-    if age > fresh_s:
-        return unknown(f"show state is {age:.1f} s old")
-    if _start_ticks(pid) != start:
-        return unknown(f"show process {pid} is gone")
-    return {"state": state, "why": ""}
 
 
 def _run_id(body: dict[str, Any]) -> str:
@@ -153,7 +90,6 @@ def serve_event(
     bind: str,
     port: int,
     allowed_ip: str,
-    show_state_file: Path | None,
     request_timeout_s: float = 5.0,
 ) -> Callable[[], None]:
     """Serve the event endpoint on bind:port from a daemon thread; returns its closer. A client
@@ -169,10 +105,7 @@ def serve_event(
     }
     gets: dict[str, Callable[[], Any]] = {
         "/clock": executor.clock_probe,
-        "/status": lambda: {
-            **executor._status(),
-            "show": read_show_state(show_state_file),
-        },
+        "/status": lambda: {**executor._status(), "show": executor._show_status()},
     }
 
     class Handler(BaseHTTPRequestHandler):

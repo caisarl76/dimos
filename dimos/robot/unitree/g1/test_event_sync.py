@@ -54,6 +54,7 @@ class FakeRobot:
         self.play_check = True  # False: the player of eed33a108d (release, no play check)
         self.prepared_music: bool | None = None
         self.start_wall: float | None = None
+        self.show = "SHOW_RUNNING"
         self.status: dict[str, Any] = {
             "state": "idle", "run_id": None, "leaving": "", "detached": False, "last": None,
             "lag_s": 0.0, "lag_max_s": 0.0, "start_error_s": None, "engaged": True,
@@ -72,6 +73,9 @@ class FakeRobot:
     def _status(self) -> dict[str, Any]:
         with self.lock:
             return dict(self.status)
+
+    def _show_status(self) -> dict[str, str]:
+        return {"state": self.show, "why": ""}
 
     def sync_prepare(self, run_id: str, name: str, music: bool, start_wall_s: float) -> Any:
         self._note("sync_prepare")
@@ -304,6 +308,8 @@ def test_the_show_robot_must_be_waiting(pairs_file: Path) -> None:
         reply = rig.fleet.play_song("bad")
         assert "224" in reply and "show loop is not waiting" in reply
         assert "sync_prepare" not in rig.robots["224"].methods()
+        rig.robots["224"].show = "SHOW_WAITING"  # 222 has no show and is not asked for one
+        assert "starts in" in rig.fleet.play_song("bad")
     finally:
         rig.close()
 

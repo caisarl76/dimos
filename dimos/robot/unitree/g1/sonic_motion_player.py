@@ -40,6 +40,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import errno
 import functools
 import hashlib
 import json
@@ -91,7 +92,7 @@ from dimos.robot.unitree.g1.sonic_motion_core import (
 )
 from dimos.robot.unitree.g1.sonic_motion_fleet_core import DEX3_SUFFIX
 from dimos.robot.unitree.g1.sonic_motion_local_control import serve as serve_local_control
-from dimos.robot.unitree.g1.sonic_motion_sync import SyncSlot
+from dimos.robot.unitree.g1.sonic_motion_sync import SyncSlot, Verdict
 from dimos.robot.unitree.g1.sonic_navigation import (
     NavigationLimits,
     PlannerIntent,
@@ -105,6 +106,7 @@ from dimos.robot.unitree.g1.sonic_reference import (
     encode_planner_motion,
     encode_pose_window,
 )
+from dimos.robot.unitree.g1.sonic_show_link import USE, WAITING, Link, ShowServer
 from dimos.utils.logging_config import setup_logger
 
 logger = setup_logger()
@@ -185,7 +187,7 @@ PLANNER_SEEN_N = 3
 _SHUTDOWN_MARGIN_S = 0.1
 _LINGER_MS = 100  # PUB LINGER; never longer than the time left
 _LEFT_POSE_MODE = "the deploy left pose mode by itself"
-SYNC_PAUSE = "A synchronized run cannot be paused from the workstation."
+SYNC_BUSY = "A synchronized run is prepared or runs on this robot; nothing started."
 _T = TypeVar("_T")
 # Operator walking. One walk call is in force for config.walk_burst_s at most; the deploy itself
 # goes to idle 1 s after its last planner message (zmq_manager.hpp, PLANNER_TIMEOUT), which covers
@@ -198,6 +200,7 @@ _WALKS: dict[str, tuple[int, int]] = {
     "left": (0, 1),
     "right": (0, -1),
 }
+_SHOW_ACCEPT_S = 0.5  # the show console's request waits at most this long for the same
 _WALK_ACCEPT_S = 0.2  # walk waits at most this long for a play or operator call in progress
 # A walk call older than this when it arrives is refused. So is one stamped ahead of this
 # process's clock: on one host time.monotonic() is one clock, so that is no key console.
@@ -247,7 +250,9 @@ class SonicMotionExecutorConfig(ModuleConfig):
     event_bind: str | None = None
     event_port: int = 7793
     event_allowed_ip: str | None = None
-    show_state_file: Path | None = None  # the show loop's state, reported in the event status
+    # The show console's link on 127.0.0.1 (sonic_show_link.py). With it, a sync run is taken only
+    # while a console is connected and waiting. None: no link and no such condition.
+    show_port: int | None = None
     # Sync runs (design 6.5-6.7): the fleet's keepalive lease, and the music start trim.
     fleet_contact_expiry_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     music_trim_s: float = 0.0
@@ -655,6 +660,11 @@ class SonicMotionExecutor(Module):
         self._unsubscribe_heartbeat: Any = None
         self._close_local_control: Any = None
         self._close_event: Any = None
+        self._show: ShowServer | None = None
+        self._plays: set[object] = set()  # the play requests being answered (see _decide_show)
+        # A new object at every stop or pause a person asks for here: sync_prepare reserves
+        # nothing when it changed meanwhile, as that stop found nothing to stop.
+        self._stop_mark = object()
         # Sync runs: the slot (pure state), the run prepared for it, its prepare reply, and the
         # hold time the transmit loop aligns one tick to (all under _lock but the reply).
         self._slot = SyncSlot(c.fleet_contact_expiry_s)
@@ -688,12 +698,24 @@ class SonicMotionExecutor(Module):
                     self, self.config.local_control_port
                 )
             c = self.config
+            if c.show_port is not None:
+                self._show = ShowServer(c.show_port, self._decide_show)
             if c.event_bind is not None:
                 if c.event_allowed_ip is None:
                     raise ValueError("the event endpoint needs event_allowed_ip (the workstation)")
-                self._close_event = serve_event(
-                    self, c.event_bind, c.event_port, c.event_allowed_ip, c.show_state_file
-                )
+                try:
+                    self._close_event = serve_event(
+                        self, c.event_bind, c.event_port, c.event_allowed_ip
+                    )
+                except OSError as exc:
+                    if exc.errno != errno.EADDRNOTAVAIL:
+                        raise  # e.g. the port is taken: another player runs
+                    # No such address now (no Wi-Fi): the robot's own show goes on without it.
+                    logger.error(
+                        "No synchronized dances: the event endpoint cannot open",
+                        address=f"{c.event_bind}:{c.event_port}",
+                        error=str(exc),
+                    )
         except Exception:
             self._release_start()
             raise
@@ -722,8 +744,10 @@ class SonicMotionExecutor(Module):
         self._tx.start()
 
     def _release_start(self) -> None:
-        """A start that failed before the link's threads: close the endpoint, drop the
+        """A start that failed before the link's threads: close the endpoints, drop the
         heartbeat subscription. (Nothing was sent: the threads never ran.)"""
+        if self._show is not None:
+            self._show.close()
         closers = (self._close_event, self._close_local_control)
         self._close_event = self._close_local_control = None
         for close in closers:
@@ -746,6 +770,8 @@ class SonicMotionExecutor(Module):
         # tick, and every admission or operator call refuses from now on.
         self._shutdown_t = entry
         self._shutdown.set()
+        if self._show is not None:
+            self._show.close()  # The show console stops its loop now.
         # Let an admission in progress finish (it checks _shutdown under _lock before it sets
         # _run), so a motion it started is seen below. All _lifecycle holders are bounded.
         if self._lifecycle.acquire(timeout=_LIFECYCLE_WAIT_S):
@@ -1038,10 +1064,21 @@ class SonicMotionExecutor(Module):
 
     def _play(self, name: str, music: bool) -> tuple[str, _Run | None]:
         """play_motion's admission and start: its reply text, and the run it started (or None)."""
+        request = object()
+        self._plays.add(request)  # Until it is answered, also while it waits for the interface.
+        try:
+            return self._admit_play(name, music)
+        finally:
+            self._plays.discard(request)
+
+    def _admit_play(self, name: str, music: bool) -> tuple[str, _Run | None]:
         if self._shutdown.is_set():
             return "The motion player is shutting down; nothing started.", None
         iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
         with self._lifecycle:
+            pending, running = self._current()
+            if pending is not None or (running is not None and running.sync):
+                return SYNC_BUSY, None  # No tool stream belongs to it: nothing to rebind.
             if self._run is not None:
                 if self._run.session.phase in ("pausing", "paused") and not self._run.reporting:
                     self._on_rebind()  # The live stream takes over this call's hold.
@@ -1056,8 +1093,6 @@ class SonicMotionExecutor(Module):
                     f"play_motion is already running ({self._run.name}); its result will follow "
                     "as a tool update. Call stop_motion to stop it."
                 ), None
-            if self._pending is not None:
-                return "A synchronized run is prepared on this robot; nothing started.", None
             refused = self._refusal(name)
             if refused is not None:
                 return refused, None
@@ -1211,16 +1246,20 @@ class SonicMotionExecutor(Module):
         the motion and music bytes this run will use, the timing settings and the code revision.
         A retry of the same prepare gives the same reply.
         """
+        stop_mark = self._stop_mark  # First: a stop from here on finds nothing to stop yet.
         if self._shutdown.is_set():
             return _refused("The motion player is shutting down; nothing prepared.")
         iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
         with self._lifecycle:
-            pending = self._pending
+            pending, running = self._current()
             if pending is not None and pending.play_id == run_id and self._prepared_reply:
                 return self._prepared_reply
-            if self._run is not None or pending is not None:
-                busy = self._run.name if self._run is not None else f"sync run {self._slot.run_id}"
+            if running is not None or pending is not None:
+                busy = running.name if running is not None else f"sync run {self._slot.run_id}"
                 return _refused(f"This robot is busy ({busy}); nothing prepared.")
+            console = None if self._show is None else self._show.current()
+            if self._show is not None and (console is None or console.state != WAITING):
+                return _refused(f"{self._show_status()['why']}; nothing prepared.")
             refused = self._refusal(name)
             if refused is not None:
                 return _refused(refused.replace("nothing started", "nothing prepared"))
@@ -1252,6 +1291,16 @@ class SonicMotionExecutor(Module):
                         made.play_id, made.sync, made.private_dir = run_id, True, private
                         made.start_mono = self._slot.start_mono
                         self._pending = made
+                        # After it is public: an earlier stop changed the mark, a later one
+                        # finds the reservation (_stop_any).
+                        gone = None
+                        if self._stop_mark is not stop_mark:
+                            gone = "a stop came while this robot prepared"
+                        elif self._show is not None and self._show.current() is not console:
+                            gone = "the show console went away while this robot prepared"
+                        if gone is not None:
+                            self._drop_pending("stopped_by_request", gone)
+                            verdict = Verdict(False, f"{gone}; nothing prepared.")
                 if not verdict.ok:
                     raise ValueError(verdict.text)
             except (OSError, ValueError) as error:
@@ -1283,6 +1332,51 @@ class SonicMotionExecutor(Module):
             }
             logger.info("Sync run prepared", run_id=run_id, motion=name, music=music)
             return self._prepared_reply
+
+    def _current(self) -> tuple[_Run | None, _Run | None]:
+        """(the prepared sync run, the running motion). The prepared one is read first:
+        _install_pending sets _run before it clears _pending, so a sync run passing from one to
+        the other is seen at least once, with no lock."""
+        pending = self._pending
+        return pending, self._run
+
+    def _decide_show(self, link: Link, want: str) -> str | None:
+        """The show console asks for the robot (USE) or gives it back (WAITING): None when it is
+        so now, else why not. Under _lifecycle, as sync_prepare: never both."""
+        if not self._lifecycle.acquire(timeout=_SHOW_ACCEPT_S):
+            return "the robot is busy with a start or an operator call"
+        try:
+            if self._shutdown.is_set():
+                return "the motion player is shutting down"
+            if not link.alive():
+                return "the link is closed"
+            pending, run = self._current()
+            if pending is not None or (run is not None and run.sync):
+                return "a two-robot dance is prepared or runs"
+            if want == USE:
+                if not link.state:
+                    return "this console has not been waiting yet"
+            elif run is not None:
+                return f"{run.name} still runs"
+            elif self._plays:  # e.g. of a console that died meanwhile
+                return "a play request is being answered"
+            elif self._walk_wait() > 0:
+                return "the robot walks or has just walked"
+            link.state = want
+            return None
+        finally:
+            self._lifecycle.release()
+
+    def _show_status(self) -> dict[str, str]:
+        """The show console's state for the event status (event_ready reads it)."""
+        if self._show is None:
+            return {"state": "SHOW_UNKNOWN", "why": "this player has no show link (show_port)"}
+        link = self._show.current()
+        if link is None or not link.state:
+            return {"state": "SHOW_UNKNOWN", "why": "no show console is connected and waiting"}
+        if link.state == WAITING:
+            return {"state": "SHOW_WAITING", "why": ""}
+        return {"state": "SHOW_RUNNING", "why": "the show console uses the robot"}
 
     @rpc
     def sync_commit(self, run_id: str) -> dict[str, Any]:
@@ -1511,14 +1605,15 @@ class SonicMotionExecutor(Module):
         (dropped before it moves; nothing was sent for it). No lock, as every stop request: a
         stalled transmit thread holds _lock; it applies the drop at its next tick, before any
         start."""
-        # _pending first, then _run: _install_pending sets _run before it clears _pending, so a
-        # run passing from scheduled to running is always seen as one or the other.
-        pending = self._pending
-        run = self._run
+        self._stop_mark = object()  # First: a prepare that is not yet public sees it.
+        pending, run = self._current()
         if run is not None:
             return stop(run, reason)
         if pending is None:
             return "No motion is running."
+        # Also on the run itself: a transmit thread that is just making it the running one no
+        # longer looks at _drop_asked; the run then ends in the tick it starts (_apply_stop).
+        self._request_stop(pending, reason)
         self._drop_asked = (pending.play_id, reason)  # One assignment: read by the tx thread.
         deadline = time.monotonic() + _STOP_REPLY_WAIT_S
         while self._pending is pending and time.monotonic() < deadline:
@@ -1564,7 +1659,7 @@ class SonicMotionExecutor(Module):
 
         For odd or dangerous motion. The motion's tool update reports where it stopped.
         """
-        return self._freeze("stopped_by_request")
+        return self._stop_any("stopped_by_request", lambda run, reason: self._freeze(reason))
 
     def _freeze(self, reason: str) -> str:
         """freeze_motion's request and reply, with the reason it ends the run."""
@@ -1604,11 +1699,13 @@ class SonicMotionExecutor(Module):
     @rpc
     def pause_motion(self) -> str:
         """Pause the running motion: it slows to a stop where both feet are level and holds that pose. Use stop_motion to return to the start pose."""
-        run = self._run
+        self._stop_mark = object()  # As in _stop_any.
+        pending, run = self._current()
+        if pending is not None or (run is not None and run.sync and not self._slot.detached):
+            # A synchronized dance cannot wait for one robot: pause is the stop, for all robots.
+            return self._stop_any("stopped_by_request", self._stop)
         if run is None:
             return "No motion is running."
-        if run.sync and not self._slot.detached:
-            return SYNC_PAUSE
         return self._pause(run)
 
     def _pause(self, run: _Run) -> str:
@@ -2253,12 +2350,19 @@ class SonicMotionExecutor(Module):
         finally:
             try:
                 self._stop_music(run)
-                logger.info("Motion result", tool=TOOL, result=text)
+                logger.info(
+                    "Motion result",
+                    tool=TOOL,
+                    result=text,
+                    sync=run.sync,
+                    play_check=run.target_seen,  # the deploy reported its frame in this run
+                )
                 run.reported_t = time.monotonic()
                 run.reported.set()  # stop() waits on this, never on the tool stream below.
                 with self._lifecycle:
                     run.reporting = True  # A same-tool retry no longer rebinds the stream.
-                    key = self._detach_result(run)
+                    # A sync run has no tool stream: its result goes to the fleet's status.
+                    key = None if run.sync else self._detach_result(run)
                 with self._lock:
                     if self._run is run:
                         self._run = None  # The motion is over: operator calls work again.
@@ -2268,7 +2372,8 @@ class SonicMotionExecutor(Module):
                 if run.private_dir is not None:
                     shutil.rmtree(run.private_dir, ignore_errors=True)
                 # Only this run's own (detached) stream from here: a new run has its own.
-                self._deliver_result(key, text)  # May block: no lock held.
+                if not run.sync:
+                    self._deliver_result(key, text)  # May block: no lock held.
             finally:
                 run.reported.set()
 
@@ -2335,8 +2440,7 @@ class SonicMotionExecutor(Module):
 
     def _status(self) -> dict[str, Any]:
         """get_motion_status without the switches (the local endpoint's read)."""
-        run = self._run
-        pending = self._pending
+        pending, run = self._current()
         slot = self._slot
         sync = (run is not None and run.sync) or pending is not None
         status: dict[str, Any] = {
@@ -2788,9 +2892,10 @@ class SonicMotionPlayer(SonicMotionExecutor):
         try:
             if self._shutdown.is_set():
                 return "Shutting down; nothing sent."
-            if self._run is not None:
+            pending, run = self._current()
+            if run is not None:
                 return "A motion is running; nothing sent."
-            if self._pending is not None:
+            if pending is not None:
                 return "A synchronized run is prepared on this robot; nothing sent."
             if not self._engaged:
                 return "SONIC control is not engaged (the operator engages it); nothing sent."

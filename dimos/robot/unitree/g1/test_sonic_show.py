@@ -14,7 +14,10 @@
 
 import argparse
 from collections.abc import Callable
+import contextlib
 import math
+import os
+import pty
 import sys
 import threading
 import time
@@ -22,6 +25,8 @@ from typing import Any
 
 import pytest
 
+from dimos.robot.unitree.g1 import sonic_show
+from dimos.robot.unitree.g1.sonic_dance_keys import run
 from dimos.robot.unitree.g1.sonic_show import (
     CLEAN,
     STARTED,
@@ -32,6 +37,8 @@ from dimos.robot.unitree.g1.sonic_show import (
     parse_act,
     speaker,
 )
+from dimos.robot.unitree.g1.sonic_show_link import Link, ShowClient, ShowServer
+from dimos.robot.unitree.g1.test_sonic_motion_player import _free_port
 
 ACTS = [("bad_hit", "12_bad"), ("catch_long", "13_catch")]
 
@@ -810,3 +817,215 @@ def test_every_walk_call_of_a_press_names_the_time_limit() -> None:
     thread.join(5)
     calls = [c["arguments"] for c in posted if c["arguments"]["direction"] == "forward"]
     assert calls and all(c["max_s"] == 0.5 for c in calls)
+
+
+# ------------------------------------------------------------- --sync: the link to the player
+
+
+class _Link:
+    """The player's yes or no (`why`: the reason of a no)."""
+
+    def __init__(self) -> None:
+        self.why: str | None = None
+        self.state = "use"
+        self.users: set[str] = set()
+        self.log: list[str] = []
+
+    def claim(self, who: str) -> str | None:
+        self.log.append(f"claim {who.split()[0]}")
+        if self.why is None:
+            self.users.add(who)
+        return self.why
+
+    def add(self, who: str) -> None:
+        self.users.add(who)
+
+    def free(self, who: str) -> None:
+        if who in self.users:
+            self.log.append(f"free {who.split()[0]}")
+        self.users.discard(who)
+
+
+@pytest.mark.parametrize("key", ["s", "e"])
+def test_s_and_e_during_the_two_robot_dance_start_nothing_then_or_later(key: str) -> None:
+    robot, link = _Robot(), _Link()
+    link.why = "a two-robot dance is prepared or runs"
+    show = robot.show(link=link, closing=("closing_talk", "14_closing"))
+    show.resume() if key == "s" else show.finish()
+    _until(lambda: any("two-robot dance" in text for text in robot.said))
+    link.why = None  # the dance is over
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events == [] and not show.go.is_set() and not show.end.is_set()
+
+
+@pytest.mark.parametrize("key", ["s", "e"])
+def test_s_and_e_ask_the_player_at_once(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
+    """Not at the loop's next poll: the two-robot dance could end before it."""
+    monkeypatch.setattr(sonic_show, "_POLL_S", 5.0)
+    robot, link = _Robot(), _Link()
+    link.why = "a two-robot dance is prepared or runs"
+    show = robot.show(link=link, closing=("closing_talk", "14_closing"))
+    time.sleep(0.2)  # the loop waits
+    show.resume() if key == "s" else show.finish()
+    _until(lambda: link.log == ["claim show"], timeout=0.2)
+    show.quit.set()
+
+
+def test_the_loop_keeps_the_robot_between_acts_and_gives_it_back_after_w() -> None:
+    robot, link = _Robot(), _Link()
+    show = robot.show(link=link)
+    show.resume()
+    _until(lambda: "dance catch_long" in robot.events)
+    assert "free show" not in link.log
+    show.hold("w")
+    _until(lambda: not link.users)
+    show.quit.set()
+    assert robot.stream.ended.is_set()  # not before the dance's end
+
+
+def test_a_line_with_a_dance_keeps_the_robot_until_it_has_ended() -> None:
+    robot, link = _Robot(), _Link()
+    speaking, done = threading.Event(), threading.Event()
+
+    def speak(line: str) -> None:
+        speaking.set()
+        done.wait(5.0)
+
+    robot.speak = speak  # type: ignore[method-assign,assignment]
+    robot.dance_s = 0.3
+    show = robot.show(link=link, line_with_dance=True)
+    show.resume()
+    assert speaking.wait(2.0)
+    show.hold("w")
+    _until(lambda: "free show" in link.log)
+    assert len(link.users) == 1 and next(iter(link.users)).startswith("line")
+    done.set()
+    _until(lambda: not link.users)
+    show.quit.set()
+
+
+@pytest.mark.parametrize("sync", [True, False])
+def test_s_after_the_show_time_starts_the_new_show_at_once_only_with_sync(sync: bool) -> None:
+    robot = _Robot()
+    show = robot.show(link=_Link() if sync else None, duration_s=1.0, act_s=0.5)
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.hold("w")
+    time.sleep(1.0)  # the two-robot dance
+    robot.events.clear()
+    show.resume()
+    time.sleep(0.5)
+    show.quit.set()
+    assert robot.events[:1] == (["line 12_bad"] if sync else [])
+
+
+def test_a_walk_key_during_the_two_robot_dance_sends_no_walk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    robot, link = _Robot(), _Link()
+    link.why = "a two-robot dance is prepared or runs"
+    show = robot.show(link=link)
+    console = ShowConsole("http://127.0.0.1:1/mcp", show)
+    sent: list[str] = []
+    monkeypatch.setattr(
+        console, "_send_walk", lambda direction, *a: sent.append(direction) or "Walk stopped"
+    )
+    thread = console.walk("forward")
+    assert thread is not None
+    thread.join(2.0)
+    show.quit.set()
+    assert sent == ["stop"] and not console.walking
+
+
+@pytest.mark.parametrize("key", ["s", "e", "8"])
+def test_a_start_key_before_the_player_confirmed_the_console_is_dropped(key: str) -> None:
+    robot, link = _Robot(), _Link()
+    link.state = ""
+    show = robot.show(link=link, closing=("closing_talk", "14_closing"))
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    assert console.press(key) is None
+    link.state = "waiting"  # right after the key
+    time.sleep(0.5)
+    show.quit.set()
+    assert robot.events == [] and link.log == [] and not console.walking
+    assert any("press the key again" in text for text in robot.said)
+
+
+def test_a_lost_link_stops_the_walk(monkeypatch: pytest.MonkeyPatch) -> None:
+    robot, link = _Robot(), _Link()
+    console = ShowConsole("http://127.0.0.1:1/mcp", robot.show(link=link), walk_max_s=20.0)
+    sent: list[str] = []
+
+    def send(direction: str, *args: Any) -> str:
+        sent.append(direction)
+        return f"Walking {direction} at 0.3 m/s for up to 0.8 s"
+
+    monkeypatch.setattr(console, "_send_walk", send)
+    walk = console.walk("forward")
+    assert walk is not None
+    _until(lambda: sent.count("forward") >= 2)
+    console.link_lost()
+    walk.join(2.0)
+    console.show.quit.set()
+    _until(lambda: sent[-1] == "stop")
+    assert not console.walking and not walk.is_alive() and not link.users
+
+
+def test_s_in_the_two_robot_dance_is_refused_also_while_the_mcp_stream_is_down() -> None:
+    robot, link = _Robot(), _Link()
+    link.why = "a two-robot dance is prepared or runs"
+    robot.stream.up.clear()
+    show = robot.show(link=link)
+    show.resume()
+    _until(lambda: any("two-robot dance" in text for text in robot.said), timeout=1.0)
+    link.why = None  # the dance ends
+    robot.stream.up.set()  # and the stream is back
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events == [] and not show.go.is_set()
+
+
+def test_start_keys_typed_before_the_console_was_up_start_nothing() -> None:
+    def decide(link: Link, want: str) -> None:
+        link.state = want
+
+    robot, port = _Robot(), _free_port()
+    server = ShowServer(port, decide)
+    client = ShowClient(port, say=robot.said.append)
+    show = robot.show(link=client)
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    master, slave = pty.openpty()
+    os.write(master, b"s8\n")
+    reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+    try:
+        reader.start()
+        _until(lambda: client.state == "waiting")
+        time.sleep(0.5)
+        assert robot.events == [] and not console.walking
+        os.write(master, b"s")  # a fresh press
+        _until(lambda: "dance bad_hit" in robot.events)
+    finally:
+        os.write(master, b"q")
+        reader.join(5.0)
+        show.quit.set()
+        client.close()
+        server.close()
+        os.close(master)
+        os.close(slave)
+
+
+def test_the_playing_process_holds_the_link(tmp_path: Any) -> None:
+    class Held:
+        @contextlib.contextmanager
+        def held(self) -> Any:
+            with open(tmp_path / "fd", "w") as f:
+                yield f.fileno()
+
+    with open(tmp_path / "probe.py", "w") as f:
+        f.write("import os,sys\n[os.write(int(d), b'x') for d in os.listdir('/proc/self/fd')")
+        f.write(" if os.path.exists(f'/proc/self/fd/{d}') and int(d) > 2")
+        f.write(" and os.readlink(f'/proc/self/fd/{d}').endswith('/fd')]\n")
+    speak = speaker(f"{sys.executable} {tmp_path / 'probe.py'}", str(tmp_path), 50, Held())  # type: ignore[arg-type]
+    assert speak("x") is None
+    assert (tmp_path / "fd").read_text() == "x"

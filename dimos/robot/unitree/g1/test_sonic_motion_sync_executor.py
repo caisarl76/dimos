@@ -39,7 +39,7 @@ from dimos.robot.unitree.g1 import sonic_motion_player
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
 from dimos.robot.unitree.g1.sonic_event_rules import Approved, check_prepared
 from dimos.robot.unitree.g1.sonic_motion_core import load_motion
-from dimos.robot.unitree.g1.sonic_motion_player import SYNC_PAUSE, SonicMotionExecutor
+from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor
 from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
 from dimos.robot.unitree.g1.test_sonic_motion_executor import _phase_is
 from dimos.robot.unitree.g1.test_sonic_motion_player import (
@@ -306,15 +306,15 @@ def test_contact_lost_in_play_ends_with_fleet_lost(kit: Path, deploy: FakeDeploy
     _assert_safe_ending(deploy.log)
 
 
-def test_executor_refuses_rpc_pause_of_a_sync_member(kit: Path, deploy: FakeDeploy) -> None:
+def test_pause_at_the_robot_stops_a_sync_run(kit: Path, deploy: FakeDeploy) -> None:
+    """p at one robot is its stop: it leaves the dance, and the fleet then stops the others."""
     with _sync_executor(kit, deploy) as (executor, _):
-        run_id, _ = _prepare_commit(executor, name="lean", lead=1.6)
+        run_id, _ = _prepare_commit(executor, name="wave", lead=1.6)
         _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
-        assert executor.pause_motion() == SYNC_PAUSE
-        status = executor.get_motion_status()
-        assert status["leaving"] == "" and not status["detached"] and _phase_is(executor, "play")
-        executor.stop_run(run_id)
-        _keep_alive(executor, run_id, lambda: executor._run is None)
+        assert "returns to the start pose" in executor.pause_motion()
+        last = _last(executor)
+    assert last["end_reason"] == "stopped_by_request" and last["confirmed"], last
+    _assert_safe_ending(deploy.log)
 
 
 def test_local_pause_detaches(kit: Path, deploy: FakeDeploy) -> None:
