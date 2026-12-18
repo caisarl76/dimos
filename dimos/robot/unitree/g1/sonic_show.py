@@ -70,6 +70,7 @@ import sys
 import threading
 import time
 from typing import Any, Protocol
+import unicodedata
 
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT
 from dimos.agents.mcp.mcp_adapter import McpAdapter
@@ -111,6 +112,12 @@ def parse_act(text: str) -> Act:
     motion, _, line = text.partition(":")
     if not motion:
         raise argparse.ArgumentTypeError(f"bad act {text!r}: want <motion>[:<line>]")
+    # An option typed with a dash argparse does not know (an editor's em dash for --) would
+    # become an act, and the loop would stop when it reaches it.
+    if unicodedata.category(motion[0]) == "Pd":
+        raise argparse.ArgumentTypeError(
+            f"bad act {text!r}: a motion name does not start with a dash; an option needs --"
+        )
     return motion, line
 
 
