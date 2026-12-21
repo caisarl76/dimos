@@ -156,6 +156,20 @@ class Stack:
             pairs["clap"][robot] = {"motion": "clap", "motion_sha256": _sha(clap),
                                     "music_sha256": None, "hand_pose": HANDS[robot]}  # fmt: skip
 
+        # The closing: the show's own motion and line, played as that motion's music; 222 stands.
+        show_kit = Path(os.environ.get("KIT_224", "/mnt/data/jihun/aix-1223-show-kit"))
+        voice = Path(
+            os.environ.get("CLOSING_WAV", "/home/jihun/aix-1223/lines/one_voice/14_closing.wav")
+        )
+        motion, music = (
+            d / "kit" / "motion" / "closing_talk.npz",
+            d / "kit" / "music" / "closing_talk_x1.wav",
+        )
+        shutil.copy(show_kit / "motion" / "closing_talk.npz", motion)
+        shutil.copy(voice, music)
+        pairs["bye"] = {"222": None, "224": {"motion": "closing_talk", "motion_sha256": _sha(motion),
+                                             "music_sha256": _sha(music), "hand_pose": "open"}}  # fmt: skip
+
     # 224 as at the show: the real blueprint (its MCP server too) and the real show console.
 
     def _show_player(self, d: Path, p: int, env: dict[str, str]) -> None:
@@ -691,14 +705,16 @@ def case_show_224(out: Path, st: dict[str, Path]) -> dict[str, Any]:
 
 
 def case_loop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
-    """The dance loop with 224's real blueprint and show console: line, dance, applause, the next
-    line; then i at 224 between two acts, when nothing runs."""
+    """The two-robot show with 224's real blueprint and show console, once: line, dance, applause,
+    224's closing, the end. Then again, with i at 224 between two acts, when nothing runs."""
     got: dict[str, Any] = {}
     with stack(out, st, "loop", correct_clock=False, show=True) as s:
         key = s.show_console("console_a")
         s.wait(lambda: s.show_state() == "SHOW_WAITING", 20)
         said: list[tuple[float, str]] = []
-        console = Console(s.fleet, lambda x: said.append((time.monotonic(), x)), ["bad"], "clap")
+        console = Console(
+            s.fleet, lambda x: said.append((time.monotonic(), x)), ["bad"], "clap", "bye"
+        )
         sound = s.out / "224" / "music.log"
         sounds = lambda: sound.read_text().splitlines() if sound.exists() else []  # noqa: E731
         s.wait(lambda: s.fleet.stop_counts() is not None, 5)
@@ -707,7 +723,7 @@ def case_loop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
 
         def watch() -> None:
             old = ""
-            while console.loop is not None and time.monotonic() - t0 < 150:
+            while console.loop is not None and time.monotonic() - t0 < 220:
                 a, b = s.status("224") or {}, s.status("222") or {}
                 new = f"{a.get('state')} {a.get('name')} {b.get('state')} {b.get('name')}"
                 if new != old:
@@ -717,8 +733,13 @@ def case_loop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
 
         threading.Thread(target=watch, daemon=True).start()
         console.key("l")
-        # line+music, applause (quiet), then line+music of the second round
-        got["second_dance"] = s.wait(lambda: len(sounds()) >= 4, 110, 0.05) is not None
+        # line and music, applause (quiet), the closing's voice; then nothing by itself
+        got["show_over"] = s.wait(lambda: not console.loop.going(), 110, 0.05) is not None  # type: ignore[union-attr]
+        got["last_said"] = said[-1][1]
+        time.sleep(3.0)
+        got["sounds_once"] = len(sounds())
+        console.key("l")
+        got["second_dance"] = s.wait(lambda: len(sounds()) >= 5, 40, 0.05) is not None
         got["sounds"] = [f"{x.split()[2].rsplit('/', 1)[-1]} {x.split()[3]}" for x in sounds()]
         s.wait(lambda: s.fleet.event_report()["phase"] == "done", 60, 0.01)
         key("i")  # 224's console, in the gap before the applause
@@ -730,9 +751,11 @@ def case_loop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
         got["said"] = [(round(t - t0, 2), x) for t, x in said]
         console.close()
     got["pass"] = bool(
-        got["second_dance"] and got["loop_waits"] and got["idle_after_i"] == ["idle", "idle"]
+        got["show_over"] and "THE SHOW IS OVER" in got["last_said"] and got["sounds_once"] == 3
+        and got["second_dance"] and got["loop_waits"] and got["idle_after_i"] == ["idle", "idle"]
         and not got["222_sounds"]
-        and [x.split()[0] for x in got["sounds"][:4]] == ["line.wav", "music.wav"] * 2
+        and [x.split()[0] for x in got["sounds"][:5]]
+        == ["line.wav", "music.wav", "music.wav", "line.wav", "music.wav"]
         and any("pressed at the robot" in x for _, x in got["said"])
     )  # fmt: skip
     return got

@@ -21,11 +21,12 @@ SSH link does not end it), from the checkout whose code it should run:
     cd ~/work/dimos-g1-aix1223 && python -m dimos.robot.unitree.g1.demo_event_sync \\
         --robot 224=http://<224 PC2 IP>:7793 --robot 222=http://<222 PC2 IP>:7793 \\
         --pairs ~/aix-1223/sync-pairs.json [--correct-clock] \\
-        [--loop bad catch kiss --after applause]
+        [--loop bad catch kiss --after applause --closing closing]
 
 Keys: p <song>  start the song on both robots;  s  stop both;  r  report;  q  quit (stops a
-run first). With --loop also: l  start the loop (announcement, dance, applause), or go on with its
-next dance;  w  the running dance plays to its end, then the loop waits. The robots stop by their lease 1 s after this console ends without stopping them.
+run first). With --loop also: l  play the show once (each song's announcement, dance and applause,
+then the closing), or go on with its next act;  w  the running dance plays to its end, then the show
+waits. The robots stop by their lease 1 s after this console ends without stopping them.
 """
 
 from __future__ import annotations
@@ -64,17 +65,18 @@ class Console:
         say: Callable[[str], None] = print,
         songs: list[str] | None = None,
         applause: str | None = None,
+        closing: str | None = None,
     ) -> None:
         self.fleet, self.say = fleet, say
-        self.loop = DanceLoop(fleet, songs, applause, say) if songs else None
-        self.legend = ("l (loop) | w (wait) | " if songs else "") + "p <song> | s | r | q"
+        self.loop = DanceLoop(fleet, songs, applause, say, closing) if songs else None
+        self.legend = ("l (show) | w (wait) | " if songs else "") + "p <song> | s | r | q"
         self.starting: threading.Thread | None = None
 
     def key(self, line: str) -> bool:
         """Handle one line; False means quit."""
         if line.startswith("p "):
             if self.loop is not None and self.loop.going():
-                self.say("The loop is running; press w and wait for its dance to end.")
+                self.say("The show is running; press w and wait for its dance to end.")
             elif self.starting is not None and self.starting.is_alive():
                 self.say("A start is being set up; press s to cancel it.")
             elif (counts := self.fleet.stop_counts()) is None:
@@ -121,6 +123,7 @@ def main() -> None:
     parser.add_argument("--robot", action="append", required=True, help="NAME=http://IP:7793")
     parser.add_argument("--pairs", type=Path, required=True, help="the approved table (JSON)")
     parser.add_argument("--loop", nargs="+", default=[], metavar="SONG", help="the l key's songs")
+    parser.add_argument("--closing", help="a table entry played once after the last loop song")
     parser.add_argument("--after", help="the applause: a table entry played after each loop song")
     parser.add_argument("--correct-clock", action="store_true", help="no chrony: correct per robot")
     parser.add_argument("--show-robot", default="224", help="the robot whose show loop must wait")
@@ -132,8 +135,8 @@ def main() -> None:
     print(f"code: {Path(dimos.__file__).parent.parent}")
     if args.no_show_check:
         print("WARNING: the show loop's state is not checked before a start")
-    if args.after and not args.loop:
-        parser.error("--after goes with --loop")
+    if (args.after or args.closing) and not args.loop:
+        parser.error("--after and --closing go with --loop")
     console = Console(
         EventFleet(
             urls=_robots(args.robot),
@@ -143,11 +146,13 @@ def main() -> None:
         ),
         songs=args.loop,
         applause=args.after,
+        closing=args.closing,
     )
     console.fleet.start()
     if args.loop:
         after = f", each with {args.after}" if args.after else ""
-        print(f"loop: {' -> '.join(args.loop)}{after}")
+        end = f" -> {args.closing}" if args.closing else ""
+        print(f"show (l), once: {' -> '.join(args.loop)}{after}{end}")
     print(f"songs: {', '.join(console.fleet.pairs)}.  {console.legend}")
     try:
         while console.key(input("> ").strip()):

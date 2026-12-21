@@ -31,6 +31,7 @@ from typing import Any
 import requests
 
 from dimos.robot.unitree.g1.sonic_event_rules import (
+    EVENT_ROBOTS,
     WALL_JUMP_S,
     ClockPlan,
     ClockSample,
@@ -46,6 +47,7 @@ from dimos.robot.unitree.g1.sonic_motion_fleet import SonicMotionFleet, _SyncRun
 CLOCK_PROBES = 30  # per robot; Wi-Fi: more probes for one short round trip (design 4.3)
 STOPS_FRESH_S = 1.0  # the polls run at 5 Hz
 STARTED = "Synchronized run"  # how a play_song reply begins when a run was started
+STOPPED = "Stopped during the setup; nothing started."
 CLOCK_FAILED = "Clock check failed"  # and when only the clock check refused it
 LINE_LEAD_S = 8.0  # from the prepare to the dance with an announcement before it
 APPLAUSE_LEAD_S = 4.5  # from the prepare to the applause: its hold, 1 s and the calls
@@ -91,7 +93,7 @@ class EventFleet(SonicMotionFleet):
         self.pairs = load_pairs(pairs_file, music_robot=music_robot)
         # Review R21: a wrong setup fails here, before anything runs.
         for song, robots in self.pairs.items():
-            if set(robots) != set(urls):
+            if set(urls) != set(EVENT_ROBOTS) or not set(robots) <= set(urls):
                 raise ValueError(
                     f"robots {sorted(urls)} do not match the table's {song!r}: {sorted(robots)}"
                 )
@@ -109,11 +111,14 @@ class EventFleet(SonicMotionFleet):
         # Review R23: operator stops counted, so a stop that comes after a start was asked for
         # but before its run is registered still cancels it.
         self._stops = 0
+        self._stopped_at = ""  # the robot where the last stop was pressed; "": here
+        self._seen_stops: dict[str, int] = {}  # each robot's own count, from its last answer
         self._start_after = 0
         # The current play_song's options (under _setup).
         self._announce = False
         self._want_stops: dict[str, int] | None = None
         self._unwanted: Callable[[], bool] = lambda: False
+        self._run_stops: dict[str, int] | None = None  # _want_stops of the run that was taken
         self._lead_s = self.config.lead_s
 
     # ------------------------------------------------------------------ transport
@@ -139,7 +144,20 @@ class EventFleet(SonicMotionFleet):
             raise LookupError(f"{method} is not on the event endpoint")
         if reply.status_code != 200:
             raise RuntimeError(f"robot {robot} {method}: HTTP {reply.status_code} {reply.text}")
-        return reply.json()
+        answer = reply.json()
+        self._note_stops(robot, answer)
+        return answer
+
+    def _note_stops(self, robot: str, answer: Any) -> None:
+        """A stop pressed at a robot, first told by any of its answers, counts as one pressed here:
+        no start asked for before it goes on, also when that answer was the robot's last."""
+        stops = answer.get("stops") if isinstance(answer, dict) else None
+        if isinstance(stops, int):
+            with self._lock:
+                if self._seen_stops.setdefault(robot, stops) != stops:
+                    self._seen_stops[robot] = stops
+                    self._stops += 1
+                    self._stopped_at = robot
 
     def _stop_robots(self, robots: list[str]) -> dict[str, str]:
         """The event endpoint stops only the sync run (stop_run of the current run id)."""
@@ -191,6 +209,7 @@ class EventFleet(SonicMotionFleet):
     def _halt_run(self, why: str) -> list[str]:
         with self._lock:
             self._stops += 1
+            self._stopped_at = ""
         return super()._halt_run(why)
 
     def play_song(
@@ -216,19 +235,43 @@ class EventFleet(SonicMotionFleet):
                 self._start_after = self._stops if after is None else after
             self._announce, self._want_stops, self._unwanted = announce, stops, unwanted
             self._lead_s = self.config.lead_s if lead_s is None else lead_s
-            return self._play_all(song, self.music_robot, self._has_music(song))
+            reply = self._play_all(song, self.music_robot, self._has_music(song))
+            if reply == STOPPED and self._stopped_at:
+                reply += f" A stop or pause was pressed at the robot {self._stopped_at}."
+            return reply
         finally:
+            self._want_stops = None  # this start's only; the run keeps _run_stops
             self._setup.release()
+
+    def _members(self, name: str) -> list[str]:
+        # An unknown song: every robot; _set_up refuses it. A robot with a null entry stands.
+        return [r for r in self._robots if r in self.pairs.get(name, self._robots)]
+
+    def _coordinate_once(self, now: float) -> None:
+        """Also: a stop pressed at a robot that only stands in this run (224's closing) finds no
+        motion there; its count ends the others' run. A standing robot that does not answer ends
+        nothing: its player may be switched off already."""
+        with self._lock:
+            run, want = self._run, self._run_stops
+            if run is not None and run.phase == "active" and want is not None:
+                for robot in set(self._robots) - set(run.members):
+                    stops = (self._robots[robot].status or {}).get("stops")
+                    if isinstance(stops, int) and stops != want[robot]:
+                        run.keep.clear()  # as for a member that left the plan
+                        run.phase = "stopping"
+                        run.why = f"robot {robot}: a stop or pause was pressed"
+        super()._coordinate_once(now)
 
     def _has_music(self, song: str) -> bool:
         return any(a.music_sha256 is not None for a in self.pairs.get(song, {}).values())
 
     def _set_up(self, run: _SyncRun, name: str, music_robot: str, music: bool) -> str:
         members, run_id = run.members, run.run_id
-        stopped = "Stopped during the setup; nothing started."
+        stopped = STOPPED
         with self._lock:  # the run is registered now, so a later stop reaches it directly
             if self._stops != self._start_after:
                 return stopped
+            self._run_stops = self._want_stops  # a start refused later does not change it
         approved = self.pairs.get(name)
         if approved is None:
             return f"Song {name!r} is not in the approved table; nothing started."
@@ -237,6 +280,9 @@ class EventFleet(SonicMotionFleet):
         if music_robot != self.music_robot or music != self._has_music(name):
             # The inherited play_motion_all takes its own music arguments; the table decides.
             return f"The music of {name!r} is set by the approved table; nothing started."
+        everyone = set(self._robots)
+        if set(members) != everyone and set(self._want_stops or {}) != everyone:
+            return f"{name!r} needs the robots' stop counts (stops); nothing started."
         # 1. Both ready, from a fresh read; the show loop on its robot must wait (design 4.5b).
         for robot in members:
             try:

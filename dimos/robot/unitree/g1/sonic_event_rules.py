@@ -91,7 +91,8 @@ def load_pairs(
     Every entry must name music_sha256 itself: a song plays no music only when all of them are an
     explicit null (a quiet motion, such as a wave), never because the field was left out. Such a
     motion must have no music file in any kit: the robots report the file they have, played or
-    not, and check_prepared refuses it."""
+    not, and check_prepared refuses it. A robot whose whole entry is an explicit null stands while
+    the others play (224's closing); it is left out of the result. The music robot always plays."""
     try:
         data = json.loads(path.read_text())
     except (OSError, ValueError) as error:
@@ -104,6 +105,8 @@ def load_pairs(
             raise ValueError(f"song {song!r}: expected exactly the robots {list(robots)}")
         out[song] = {}
         for robot, entry in entries.items():
+            if entry is None and robot != music_robot:
+                continue
             name = entry.get("motion") if isinstance(entry, dict) else None
             if not isinstance(name, str) or not _NAME.match(name):
                 raise ValueError(f"{song}/{robot}: motion must be a kit motion name")

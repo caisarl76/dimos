@@ -508,3 +508,14 @@ def test_a_bad_line_entry_is_refused(tmp_path: Path, tables: tuple[dict[str, Any
     path.write_text(_line_table(*tables))
     with pytest.raises(ValueError):
         load_pairs(path)
+
+
+def test_a_robot_may_stand_but_not_the_music_robot(tmp_path: Path) -> None:
+    path = tmp_path / "pairs.json"
+    plays = {"motion": "m", "motion_sha256": A224, "music_sha256": MUSIC}
+    path.write_text(json.dumps({"bye": {"224": plays, "222": None}}))
+    assert set(load_pairs(path)["bye"]) == {"224"}
+    for bad in ({"224": None, "222": {**plays, "music_sha256": None}}, {"224": plays}):
+        path.write_text(json.dumps({"bye": bad}))
+        with pytest.raises(ValueError):
+            load_pairs(path)

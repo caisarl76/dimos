@@ -12,12 +12,12 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The two-robot dance loop (sync-test/loop-plan.md): 224's solo show order on both robots.
+"""The two-robot show (sync-test/loop-plan.md): 224's solo show order on both robots, once.
 
-[224 says which dance comes -> both dance -> both do the applause motion], song after song, again
-and again, until the operator waits or stops. The loop never goes on by itself after a stop, a
-robot's own stop, a refused start or an unclean ending: `go` is needed again, and the next song
-follows. A dance that no robot has played yet comes again.
+[224 says which dance comes -> both dance -> both do the applause motion] for every song, then the
+closing (224 speaks and moves, 222 stands), then the show is over. It never goes on by itself after
+a stop, a robot's own stop, a refused start or an unclean ending: `go` is needed again, and the
+next act follows. An act that no robot has played yet comes again.
 """
 
 from __future__ import annotations
@@ -45,9 +45,14 @@ _POLL_S = 0.05
 
 class DanceLoop:
     def __init__(
-        self, fleet: EventFleet, songs: list[str], applause: str | None, say: Callable[[str], None]
+        self,
+        fleet: EventFleet,
+        songs: list[str],
+        applause: str | None,
+        say: Callable[[str], None],
+        closing: str | None = None,
     ) -> None:
-        for song in [*songs, *([applause] if applause else [])]:
+        for song in [*songs, *(s for s in (applause, closing) if s)]:
             if song not in fleet.pairs:
                 raise ValueError(f"{song!r} is not in the approved table")
         for song in songs:
@@ -56,9 +61,11 @@ class DanceLoop:
         if not songs:
             raise ValueError("the loop needs a song")
         self.fleet, self.songs, self.applause, self.say = fleet, songs, applause, say
+        self.closing = closing
+        self.acts = [*songs, *([closing] if closing else [])]
         self._lock = threading.Lock()  # going and waiting change together
         self._going = self._waiting = False
-        self._next = 0  # the song that starts next
+        self._next = 0  # the act that starts next
         self._thread: threading.Thread | None = None
 
     def going(self) -> bool:
@@ -71,12 +78,12 @@ class DanceLoop:
         counts = self.fleet.stop_counts()
         with self._lock:
             if self._going:
-                said = "The loop goes on." if self._waiting else "The loop is running."
+                said = "The show goes on." if self._waiting else "The show is running."
                 self._waiting = False
             elif counts is None:
                 said = NO_COUNTS
             else:
-                said = f"The loop goes on with {self.songs[self._next]!r}."
+                said = f"The show goes on with {self.acts[self._next]!r}."
                 self._going, self._waiting = True, False
                 self._thread = threading.Thread(
                     target=self._run, args=counts, name="dance-loop", daemon=True
@@ -90,9 +97,9 @@ class DanceLoop:
         with self._lock:
             self._waiting = self._going
             said = (
-                "The running dance plays to its end, then the loop waits."
+                "The running dance plays to its end, then the show waits."
                 if self._going
-                else "The loop is waiting already."
+                else "The show is waiting already."
             )
         self.say(said)
 
@@ -109,34 +116,41 @@ class DanceLoop:
         try:
             why = self._acts(after, stops)
         except Exception as error:
-            logger.exception("The dance loop failed")
+            logger.exception("The two-robot show failed")
             why = f"{type(error).__name__}: {error}"
         with self._lock:
             if self._thread is threading.current_thread():  # else: l has started the next one
                 self._going = self._waiting = False
-        self.say(f"WAITING ({why}); l goes on with {self.songs[self._next]!r}")
+        self.say(
+            f"THE SHOW IS OVER; l starts it again with {self.acts[0]!r}"
+            if why is None
+            else f"WAITING ({why}); l goes on with {self.acts[self._next]!r}"
+        )
 
-    def _acts(self, after: int, stops: dict[str, int]) -> str:
-        """Act after act; returns why the loop waits now."""
+    def _acts(self, after: int, stops: dict[str, int]) -> str | None:
+        """Act after act; returns why the show waits now, None at its end."""
         while not self._ends():
-            song = self.songs[self._next]
-            if not self._start(song, after, stops, True, LINE_LEAD_S):
-                return "w" if self._wanted() else f"{song} did not start"
+            act = self.acts[self._next]
+            dance = act != self.closing
+            lead_s = LINE_LEAD_S if dance else APPLAUSE_LEAD_S  # the closing speaks as it moves
+            if not self._start(act, after, stops, dance, lead_s).startswith(STARTED):
+                return "w" if self._wanted() else f"{act} did not start"
             why = self._over()
             if self.fleet.event_report()["played"]:
-                self._next = (self._next + 1) % len(self.songs)
+                self._next = (self._next + 1) % len(self.acts)
             if why is not None:
-                return f"{song} did not end clean: {why}"
-            if self.applause is None or self._wanted():
-                continue
-            # An applause that cannot start is left out; after a stop the next dance is refused
-            # for the same reason, as `after` and `stops` stay those of the l key.
-            if self._start(self.applause, after, stops, False, APPLAUSE_LEAD_S):
-                why = self._over()
-                if why is not None:
-                    return f"{self.applause} did not end clean: {why}"
-            else:
-                self._settle()  # a prepare or commit that failed on one robot is taken back
+                return f"{act} did not end clean: {why}"
+            if dance and self.applause is not None and not self._wanted():
+                reply = self._start(self.applause, after, stops, False, APPLAUSE_LEAD_S)
+                if reply.startswith(STARTED):
+                    why = self._over()
+                    if why is not None:
+                        return f"{self.applause} did not end clean: {why}"
+                elif not reply.startswith(CLOCK_FAILED):
+                    # Only the clock check leaves an applause out: anything else may be a stop.
+                    return "w" if self._wanted() else f"{self.applause} did not start"
+            if self._next == 0:
+                return None
         return "w"
 
     def _wanted(self) -> bool:
@@ -153,17 +167,18 @@ class DanceLoop:
 
     def _start(
         self, song: str, after: int, stops: dict[str, int], announce: bool, lead_s: float
-    ) -> bool:
+    ) -> str:
+        """play_song's reply; a refused clock check is tried again."""
         reply = ""
         for _ in range(CLOCK_TRIES):
             reply = self.fleet.play_song(song, after, announce, stops, lead_s, self._wanted)
             self.say(reply)
             if not reply.startswith(CLOCK_FAILED) or self._wanted():
                 break
-        return reply.startswith(STARTED)
+        return reply
 
     def _over(self) -> str | None:
-        """Wait for the run's end. None: both robots finished it and stand; else what happened."""
+        """Wait for the run's end. None: its robots finished it and stand; else what happened."""
         while (report := self.fleet.event_report())["phase"] != "done":
             time.sleep(_POLL_S)
         reasons = {**report["results"], **report["end_reasons"]}

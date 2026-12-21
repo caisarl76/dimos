@@ -458,8 +458,12 @@ class SonicMotionFleet(Module):
         finally:
             self._setup.release()
 
+    def _members(self, name: str) -> list[str]:
+        """The robots that take part in a synchronized run of `name`."""
+        return list(self._robots)
+
     def _play_all(self, name: str, music_robot: str, music: bool) -> str:
-        members = list(self._robots)
+        members = self._members(name)
         if not members:
             return "No robots in this fleet; nothing started."
         music_robot = music_robot or members[0]
