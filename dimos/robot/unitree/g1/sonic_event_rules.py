@@ -79,6 +79,8 @@ class Approved:
     music_sha256: str | None
     motion: str = ""
     hand_pose: str | None = None
+    line: str | None = None  # the announcement before this song in the loop (the music robot)
+    line_sha256: str | None = None
 
 
 def load_pairs(
@@ -118,15 +120,30 @@ def load_pairs(
             hand = entry.get("hand_pose")
             if hand not in (None, "open", "fist"):
                 raise ValueError(f"{song}/{robot}: hand_pose must be open or fist")
-            out[song][robot] = Approved(motion, music, name, hand)
+            line, line_sha = entry.get("line"), entry.get("line_sha256")
+            if (line is None) != (line_sha is None):
+                raise ValueError(f"{song}/{robot}: line and line_sha256 go together")
+            if line is not None and robot != music_robot:
+                raise ValueError(f"{song}/{robot}: only {music_robot} speaks")
+            if line is not None and not (isinstance(line, str) and _NAME.match(line)):
+                raise ValueError(f"{song}/{robot}: line must be a name")
+            if line_sha is not None and not (isinstance(line_sha, str) and _SHA.match(line_sha)):
+                raise ValueError(f"{song}/{robot}: line_sha256 must be 64 hex digits")
+            out[song][robot] = Approved(motion, music, name, hand, line, line_sha)
     return out
 
 
 def check_prepared(
-    song: str, replies: dict[str, dict[str, Any]], pairs: dict[str, dict[str, Approved]]
+    song: str,
+    replies: dict[str, dict[str, Any]],
+    pairs: dict[str, dict[str, Approved]],
+    announce: bool = False,
+    stops: dict[str, int] | None = None,
 ) -> list[str]:
     """Problems with the robots' prepare replies (empty: all good): the pair fields must agree
-    between the robots, each motion must be the approved one, the music must be as approved."""
+    between the robots, each motion must be the approved one, the music must be as approved, and
+    with `announce` the announcement too. `stops`: each robot's count of operator stops when the
+    loop was started; another count now means that a person stopped it since."""
     approved = pairs.get(song)
     if approved is None:
         return [f"song {song!r} is not in the approved table"]
@@ -138,6 +155,8 @@ def check_prepared(
             text = reply.get("text") if isinstance(reply, dict) else None
             problems.append(f"{robot}: not prepared ({text or 'bad reply'})")
             continue
+        if stops is not None and reply.get("stops") != stops.get(robot):
+            problems.append(f"{robot}: a stop or pause was pressed at the robot")
         if reply.get("needs_release") is not True or reply.get("play_check") is not True:
             # it would play on the keepalives alone, or on with a dead pose input
             problems.append(f"{robot}: runs an older player without the release or the play check")
@@ -161,6 +180,8 @@ def check_prepared(
             )
         if cond.get("motion_sha256") != want.motion_sha256:
             problems.append(f"{robot}: motion is not the approved file")
+        if announce and cond.get("line_sha256") != want.line_sha256:
+            problems.append(f"{robot}: the line is not the approved line")
         if "music_sha256" not in cond:  # left out is not "no music file"
             problems.append(f"{robot}: does not report its music file")
         elif cond["music_sha256"] != want.music_sha256:

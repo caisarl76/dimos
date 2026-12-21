@@ -23,6 +23,7 @@ motion and only 224 plays music). Run it from demo_event_sync.py.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 import time
 from typing import Any
@@ -43,6 +44,11 @@ from dimos.robot.unitree.g1.sonic_event_rules import (
 from dimos.robot.unitree.g1.sonic_motion_fleet import SonicMotionFleet, _SyncRun
 
 CLOCK_PROBES = 30  # per robot; Wi-Fi: more probes for one short round trip (design 4.3)
+STOPS_FRESH_S = 1.0  # the polls run at 5 Hz
+STARTED = "Synchronized run"  # how a play_song reply begins when a run was started
+CLOCK_FAILED = "Clock check failed"  # and when only the clock check refused it
+LINE_LEAD_S = 8.0  # from the prepare to the dance with an announcement before it
+APPLAUSE_LEAD_S = 4.5  # from the prepare to the applause: its hold, 1 s and the calls
 CLOCK_BUDGET_S = 6.0  # the whole clock check, both robots (review R17)
 CLOCK_CALL_S = 0.5
 
@@ -104,6 +110,11 @@ class EventFleet(SonicMotionFleet):
         # but before its run is registered still cancels it.
         self._stops = 0
         self._start_after = 0
+        # The current play_song's options (under _setup).
+        self._announce = False
+        self._want_stops: dict[str, int] | None = None
+        self._unwanted: Callable[[], bool] = lambda: False
+        self._lead_s = self.config.lead_s
 
     # ------------------------------------------------------------------ transport
 
@@ -117,8 +128,10 @@ class EventFleet(SonicMotionFleet):
         elif method == "clock_probe":
             reply = requests.get(url + "/clock", timeout=t)
         elif method == "sync_prepare":
-            run_id, name, music, start = args
+            run_id, name, music, start, line = args
             body = {"run_id": run_id, "name": name, "music": music, "start_wall_s": start}
+            if line:
+                body["line"] = line
             reply = requests.post(url + "/prepare", json=body, timeout=t)
         elif method in _POSTS:
             reply = requests.post(url + _POSTS[method], json={"run_id": args[0]}, timeout=t)
@@ -151,20 +164,58 @@ class EventFleet(SonicMotionFleet):
         with self._lock:
             return self._stops
 
+    def stop_counts(self) -> tuple[int, dict[str, int]] | None:
+        """stop_count() and each robot's own count of operator stops, as last polled, at one moment
+        (no request: a stop pressed after this call is never in it). None: a robot has no fresh
+        status, or an older player."""
+        now, out = time.monotonic(), {}
+        with self._lock:
+            for robot in self._robots.values():
+                stops = (robot.status or {}).get("stops")
+                if not isinstance(stops, int) or now - robot.status_t > STOPS_FRESH_S:
+                    return None
+                out[robot.id] = stops
+            return self._stops, out
+
+    def _stopped(self, run: _SyncRun, phase: str) -> bool:
+        return super()._stopped(run, phase) or (phase == "setup" and self._unwanted())
+
+    def idle_since(self, t_mono: float) -> bool:
+        """Every robot said it is idle in a status asked for after `t_mono`."""
+        with self._lock:
+            return all(
+                r.status_t >= t_mono and (r.status or {}).get("state") == "idle"
+                for r in self._robots.values()
+            )
+
     def _halt_run(self, why: str) -> list[str]:
         with self._lock:
             self._stops += 1
         return super()._halt_run(why)
 
-    def play_song(self, song: str, after: int | None = None) -> str:
+    def play_song(
+        self,
+        song: str,
+        after: int | None = None,
+        announce: bool = False,
+        stops: dict[str, int] | None = None,
+        lead_s: float | None = None,
+        unwanted: Callable[[], bool] = lambda: False,
+    ) -> str:
         """Start `song` on both robots at the same time (the approved table names each robot's
         motion and the music robot). Returns once the start time is set, or why nothing started.
-        `after` is stop_count() when the start was asked for: a stop since then cancels it."""
+        `after` is stop_count() when the start was asked for: a stop since then cancels it.
+        `announce`: the music robot says the song's line first. `stops`: the robots' counts at
+        the same moment as `after`: a stop pressed at a robot since then cancels the start too.
+        `unwanted`: asked until the commit; once true, nothing starts (it must not use the
+        fleet)."""
         if not self._setup.acquire(blocking=False):
             return "A synchronized run is being set up; nothing started."
         try:
             with self._lock:
                 self._start_after = self._stops if after is None else after
+            self._announce, self._want_stops, self._unwanted = announce, stops, unwanted
+            self._lead_s = self.config.lead_s if lead_s is None else lead_s
             return self._play_all(song, self.music_robot, self._has_music(song))
         finally:
             self._setup.release()
@@ -219,7 +270,7 @@ class EventFleet(SonicMotionFleet):
                 samples[robot].append(ClockSample(t0w, time.time(), wall, t0m, time.monotonic()))
         plan = plan_clock(samples, self.correct_clock, tried)
         if plan.verdict == "refuse":
-            return f"Clock check failed: {plan.text}. Nothing started."
+            return f"{CLOCK_FAILED}: {plan.text}. Nothing started."
         with self._lock:
             self._clock[run_id] = plan
         if self._stopped(run, "setup"):
@@ -232,7 +283,7 @@ class EventFleet(SonicMotionFleet):
             return (
                 "The workstation clock was set during the clock check; nothing started. Try again."
             )
-        t_wall = t_now + self.config.lead_s
+        t_wall = t_now + self._lead_s
         starts = {robot: start_for(robot, t_wall, plan, self.correct_clock) for robot in members}
         with self._lock:
             self._starts[run_id] = starts
@@ -245,6 +296,7 @@ class EventFleet(SonicMotionFleet):
                 approved[robot].motion,
                 approved[robot].music_sha256 is not None,
                 starts[robot],
+                (approved[robot].line or "") if self._announce else "",
                 timeout=self.config.prepare_timeout_s,
             ),
         )
@@ -257,13 +309,13 @@ class EventFleet(SonicMotionFleet):
             else {"ok": False, "text": f"no answer ({type(reply).__name__})"}
             for robot, reply in replies.items()
         }  # fmt: skip
-        problems = check_prepared(name, answers, self.pairs)
+        problems = check_prepared(name, answers, self.pairs, self._announce, self._want_stops)
         if problems:
             self._cancel_all(members, run_id)
             return f"{'; '.join(problems)}. Nothing started."
         # 5. Commit, as the fleet: leases only once every commit succeeded.
         with self._lock:
-            stop_before_commit = run.phase != "setup"
+            stop_before_commit = run.phase != "setup" or self._unwanted()
             if not stop_before_commit:
                 run.phase, run.since = "committing", time.monotonic()
                 # The earliest T of any robot's own clock: the release is judged before that.
@@ -295,9 +347,9 @@ class EventFleet(SonicMotionFleet):
             return (
                 f"Commit failed on robot {', '.join(bad)}; the run was cancelled. Nothing started."
             )
-        lead = self.config.lead_s - (time.monotonic() - t_mono)
+        lead = self._lead_s - (time.monotonic() - t_mono)
         sound = f"music from {music_robot}" if music else "no music"
-        return f"Synchronized run {run_id[:8]} of {name!r} starts in {lead:.1f} s ({sound}); {plan.text}."
+        return f"{STARTED} {run_id[:8]} of {name!r} starts in {lead:.1f} s ({sound}); {plan.text}."
 
     # ------------------------------------------------------------------ the report
 
@@ -312,6 +364,7 @@ class EventFleet(SonicMotionFleet):
             starts = dict(self._starts.get(run.run_id, {}))
             results = dict(run.results)
             phase, why, alarm = run.phase, run.why, run.alarm
+            released = set(run.released_t)
         errors = {
             m: float(r["start_error_s"])
             for m, r in results.items()
@@ -332,6 +385,9 @@ class EventFleet(SonicMotionFleet):
             "clock_offsets_s": dict(plan.offsets) if plan else None,
             "starts_sent_wall_s": starts,
             "start_error_s": errors,
+            # A robot played: it says so, or it had the go and its result is lost.
+            "played": bool(errors)
+            or any(m in released and _result(r) == "unknown" for m, r in results.items()),
             "skew_s": skew[0] if skew else None,
             "skew": skew[1] if skew else None,
         }

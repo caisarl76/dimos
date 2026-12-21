@@ -59,8 +59,11 @@ class FakeRobot:
             "state": "idle", "run_id": None, "leaving": "", "detached": False, "last": None,
             "lag_s": 0.0, "lag_max_s": 0.0, "start_error_s": None, "engaged": True,
             "approved": True, "feedback_fresh": True, "planner_active": True,
-            "heartbeat_fresh": None,
+            "heartbeat_fresh": None, "stops": 0,
         }  # fmt: skip
+        self.line_sha: str | None = None  # of the line file it has
+        self.prepared: list[tuple[str, str]] = []  # (motion, line) of every prepare
+        self.auto = False  # every run ends clean by itself, shortly after its start
 
     def _note(self, method: str) -> None:
         with self.lock:
@@ -77,8 +80,11 @@ class FakeRobot:
     def _show_status(self) -> dict[str, str]:
         return {"state": self.show, "why": ""}
 
-    def sync_prepare(self, run_id: str, name: str, music: bool, start_wall_s: float) -> Any:
+    def sync_prepare(
+        self, run_id: str, name: str, music: bool, start_wall_s: float, line: str = ""
+    ) -> Any:
         self._note("sync_prepare")
+        self.prepared.append((name, line))
         if "sync_prepare" in self.fail:
             return {"ok": False, "text": "busy"}
         with self.lock:
@@ -86,8 +92,9 @@ class FakeRobot:
             self.status.update(state="prepared", run_id=run_id, hold_ready=False, released=False)
         # As the player: the hash of the music file it has, played or not.
         cond = {**COND, "motion_sha256": self.motion_sha, "music_sha256": self.music_sha,
+                "line_sha256": self.line_sha if line else None,
                 "hand_pose": "fist" if self.name == "222" else "open"}  # fmt: skip
-        return {"ok": True, "text": "prepared", "conditions": cond, "needs_release": self.new,
+        return {"stops": self.status["stops"], "ok": True, "text": "prepared", "conditions": cond, "needs_release": self.new,
                 "play_check": self.new and self.play_check}  # fmt: skip
 
     def sync_commit(self, run_id: str) -> Any:
@@ -113,6 +120,8 @@ class FakeRobot:
                     state="play", hold_ready=False, released=True,
                     start_error_s=0.004 if self.name == "224" else 0.001,
                 )  # fmt: skip
+                if self.auto:
+                    threading.Timer(0.15, self._end, ("completed",)).start()
             return {**self.status, "renewed": True}
 
     def _end(self, reason: str, confirmed: bool = True) -> None:
@@ -370,6 +379,7 @@ def test_the_console_takes_s_and_q_while_a_start_is_set_up(rig: Rig) -> None:
         robot.clock_delay = 0.05
     said: list[str] = []
     console = Console(rig.fleet, said.append)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
     assert console.key("p bad")
     time.sleep(0.2)
     assert console.key("p bad")  # a second start is refused while the first is set up
@@ -402,6 +412,7 @@ def test_a_stop_before_the_run_is_registered_still_cancels_it(
     monkeypatch.setattr(rig.fleet, where, late)
     said: list[str] = []
     console = Console(rig.fleet, said.append)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
     assert console.key("p bad")
     assert held.wait(1.0)
     if key == "s":

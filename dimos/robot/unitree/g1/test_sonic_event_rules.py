@@ -476,3 +476,35 @@ def test_check_prepared_refuses_a_player_without_the_play_check() -> None:
     assert check_prepared("bad", replies, PAIRS) == [
         "222: runs an older player without the release or the play check"
     ]
+
+
+LINE = "e" * 64
+
+
+def _line_table(e224: dict[str, Any], e222: dict[str, Any] | None = None) -> str:
+    return _table({"224": {"motion_sha256": A224, "music_sha256": MUSIC, **e224},
+                   "222": {"motion_sha256": A222, "music_sha256": None, **(e222 or {})}})  # fmt: skip
+
+
+def test_a_line_is_in_the_table_with_its_hash(tmp_path: Path) -> None:
+    path = tmp_path / "pairs.json"
+    path.write_text(_line_table({"line": "12_dance_bad", "line_sha256": LINE}))
+    assert load_pairs(path)["bad"]["224"].line == "12_dance_bad"
+    assert load_pairs(path)["bad"]["222"].line is None
+
+
+@pytest.mark.parametrize(
+    "tables",
+    [
+        ({"line": "x"},),
+        ({"line_sha256": LINE},),
+        ({"line": "../x", "line_sha256": LINE},),
+        ({"line": "x", "line_sha256": "e"},),
+        ({}, {"line": "x", "line_sha256": LINE}),
+    ],
+)
+def test_a_bad_line_entry_is_refused(tmp_path: Path, tables: tuple[dict[str, Any], ...]) -> None:
+    path = tmp_path / "pairs.json"
+    path.write_text(_line_table(*tables))
+    with pytest.raises(ValueError):
+        load_pairs(path)

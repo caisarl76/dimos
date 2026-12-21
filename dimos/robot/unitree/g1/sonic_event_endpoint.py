@@ -22,7 +22,7 @@ checks are there against bugs, not attackers.
 
     GET  /clock                                 -> clock_probe()
     GET  /status                                -> the Executor's status, its show console's state in "show"
-    POST /prepare {run_id, name, music, start_wall_s}
+    POST /prepare {run_id, name, music, start_wall_s[, line]}
     POST /commit | /cancel | /keepalive | /stop_run {run_id}
 
 Nothing else: engage, disengage, a solo play, walking and SONIC's shutdown are never here.
@@ -55,9 +55,9 @@ def _run_id(body: dict[str, Any]) -> str:
     return body["run_id"]
 
 
-def _prepare(body: dict[str, Any]) -> tuple[str, str, bool, float]:
-    if set(body) != {"run_id", "name", "music", "start_wall_s"}:
-        raise ValueError("expected exactly {run_id, name, music, start_wall_s}")
+def _prepare(body: dict[str, Any]) -> tuple[str, str, bool, float, str]:
+    if set(body) - {"line"} != {"run_id", "name", "music", "start_wall_s"}:
+        raise ValueError("expected exactly {run_id, name, music, start_wall_s[, line]}")
     run_id = _run_id({"run_id": body["run_id"]})
     name, music, start = body["name"], body["music"], body["start_wall_s"]
     if not isinstance(name, str) or not _NAME.match(name):
@@ -71,7 +71,10 @@ def _prepare(body: dict[str, Any]) -> tuple[str, str, bool, float]:
         or start <= 0
     ):
         raise ValueError("start_wall_s must be a finite number above 0")
-    return run_id, name, music, float(start)
+    line = body.get("line", "")
+    if not isinstance(line, str) or ("line" in body and not _NAME.match(line)):
+        raise ValueError("line must be 1-64 of A-Z a-z 0-9 _")
+    return run_id, name, music, float(start), line
 
 
 def check_addresses(bind: str, allowed_ip: str) -> None:

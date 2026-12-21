@@ -39,10 +39,12 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable
+import contextlib
 from dataclasses import dataclass, field
 import errno
 import functools
 import hashlib
+import io
 import json
 import math
 import os
@@ -54,6 +56,7 @@ import threading
 import time
 from typing import IO, Any, ClassVar, Literal, TypeVar
 import uuid
+import wave
 
 import msgpack  # type: ignore[import-untyped]
 import numpy as np
@@ -200,6 +203,12 @@ _WALKS: dict[str, tuple[int, int]] = {
     "left": (0, 1),
     "right": (0, -1),
 }
+# A sync run's announcement: said this long after the commit at the earliest (the helper's own
+# start-up), over this long before the hold, and ended this long before the dance at the latest.
+_LINE_LEAD_S = 1.0
+_LINE_GAP_S = 0.5
+_LINE_CLEAR_S = 1.0
+_LINE_KILL_S = 0.8  # under _LINE_CLEAR_S
 _SHOW_ACCEPT_S = 0.5  # the show console's request waits at most this long for the same
 _WALK_ACCEPT_S = 0.2  # walk waits at most this long for a play or operator call in progress
 # A walk call older than this when it arrives is refused. So is one stamped ahead of this
@@ -253,6 +262,8 @@ class SonicMotionExecutorConfig(ModuleConfig):
     # The show console's link on 127.0.0.1 (sonic_show_link.py). With it, a sync run is taken only
     # while a console is connected and waiting. None: no link and no such condition.
     show_port: int | None = None
+    # The folder of the announcements (<line>.wav) a sync run may ask for before its dance.
+    lines_dir: Path | None = None
     # Sync runs (design 6.5-6.7): the fleet's keepalive lease, and the music start trim.
     fleet_contact_expiry_s: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     music_trim_s: float = 0.0
@@ -433,6 +444,9 @@ class _Run:
     start_mono: float | None = None
     start_error_s: float | None = None
     private_dir: Path | None = None
+    line: tuple[Path, Path, str] | None = None  # the announcement: helper, wav, interface
+    line_length_s: float = 0.0
+    line_asked: bool = False  # under _lock: the commit started it, once
     lag_s: float = 0.0
     lag_max_s: float = 0.0
     # Fields below without a note belong to the transmit thread and change under _lock.
@@ -497,6 +511,31 @@ class _Run:
     reported: threading.Event = field(default_factory=threading.Event)
     reported_t: float | None = None  # when the result was logged
     reporting: bool = False  # under _lifecycle: its stream was detached; no same-tool rebind
+
+
+def _line_length(data: bytes) -> float:
+    """Seconds of an announcement; ValueError when the music helper cannot play it."""
+    try:
+        with wave.open(io.BytesIO(data)) as wav:
+            form = (wav.getframerate(), wav.getnchannels(), wav.getsampwidth())
+            if form != (16000, 1, 2):
+                raise ValueError(f"the line must be 16 kHz mono 16 bit, not {form}")
+            return float(wav.getnframes() / 16000)
+    except (wave.Error, EOFError) as error:
+        raise ValueError(f"the line is no wav file ({error})") from error
+
+
+def _mind_line(proc: subprocess.Popen[bytes], end: threading.Event) -> None:
+    """An announcement helper's own thread: once `end` is set the helper is asked to end (it then
+    stops the speaker) and killed after _LINE_KILL_S, so its last act never comes after the
+    dance's music has started."""
+    end.wait()
+    proc.terminate()
+    try:
+        proc.wait(_LINE_KILL_S)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
 
 
 def _leave(run: _Run, reason: str) -> None:
@@ -662,13 +701,16 @@ class SonicMotionExecutor(Module):
         self._close_event: Any = None
         self._show: ShowServer | None = None
         self._plays: set[object] = set()  # the play requests being answered (see _decide_show)
-        # A new object at every stop or pause a person asks for here: sync_prepare reserves
-        # nothing when it changed meanwhile, as that stop found nothing to stop.
-        self._stop_mark = object()
+        # Goes up at every stop or pause a person asks for here, also when nothing runs:
+        # sync_prepare reserves nothing when it changed meanwhile, and the two-robot loop
+        # (event_loop.py) starts no further act.
+        self._stop_mark = 0  # operator stops and pauses, counted
         # Sync runs: the slot (pure state), the run prepared for it, its prepare reply, and the
         # hold time the transmit loop aligns one tick to (all under _lock but the reply).
         self._slot = SyncSlot(c.fleet_contact_expiry_s)
         self._pending: _Run | None = None
+        self._line_end: threading.Event | None = None  # set: the announcement ends (_mind_line)
+        self._line_proc: subprocess.Popen[bytes] | None = None  # the last announcement's process
         self._prepared_reply: dict[str, Any] | None = None
         self._align_to: float | None = None
         self._drop_asked: tuple[str, str] | None = None  # (run id, reason) from _stop_any
@@ -822,6 +864,9 @@ class SonicMotionExecutor(Module):
         def left() -> float:
             return deadline - time.monotonic()
 
+        self._end_line()
+        if self._line_proc is not None:
+            self._line_proc.kill()  # As the music below; nothing when it has ended.
         reaped: float | None = None
         proc = run.music_proc if run is not None else None
         if run is not None:
@@ -1238,9 +1283,10 @@ class SonicMotionExecutor(Module):
 
     @rpc
     def sync_prepare(
-        self, run_id: str, name: str, music: bool, start_wall_s: float
+        self, run_id: str, name: str, music: bool, start_wall_s: float, line: str = ""
     ) -> dict[str, Any]:
         """Reserve this robot for sync run `run_id` starting at wall time `start_wall_s`.
+        `line`: the announcement (<lines_dir>/<line>.wav) this robot says before its hold.
 
         Nothing moves. The reply carries the play conditions of what was loaded: the hashes of
         the motion and music bytes this run will use, the timing settings and the code revision.
@@ -1249,7 +1295,7 @@ class SonicMotionExecutor(Module):
         stop_mark = self._stop_mark  # First: a stop from here on finds nothing to stop yet.
         if self._shutdown.is_set():
             return _refused("The motion player is shutting down; nothing prepared.")
-        iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
+        iface = self._music_iface() if music or line else ""  # Up to 2 s: never under _lifecycle.
         with self._lifecycle:
             pending, running = self._current()
             if pending is not None and pending.play_id == run_id and self._prepared_reply:
@@ -1269,7 +1315,9 @@ class SonicMotionExecutor(Module):
             helper = kit / "music_helper" / "build" / "dance_music"
             if music and not wav.is_file():
                 return _refused(f"No music file {wav}; nothing prepared.")
-            if music and not os.access(helper, os.X_OK):
+            if line and c.lines_dir is None:
+                return _refused("This player has no lines folder (lines_dir); nothing prepared.")
+            if (music or line) and not os.access(helper, os.X_OK):
                 return _refused(f"No music helper {helper} (dance_music); nothing prepared.")
             private = Path(tempfile.mkdtemp(prefix="motion-sync-"))
             try:
@@ -1283,6 +1331,17 @@ class SonicMotionExecutor(Module):
                 made = self._new_run(name, private / "motion.npz", tune)
                 if isinstance(made, str):
                     raise ValueError(made.replace("Nothing started", "Nothing prepared"))
+                line_bytes = None
+                if line and c.lines_dir is not None:
+                    line_bytes = (Path(c.lines_dir).expanduser() / f"{line}.wav").read_bytes()
+                    made.line_length_s = _line_length(line_bytes)
+                    room = start_wall_s - self._wall() - c.hold_s
+                    if made.line_length_s + _LINE_LEAD_S > room:
+                        raise ValueError(
+                            f"the line takes {made.line_length_s:.1f} s, but the hold begins in {room:.1f} s"
+                        )
+                    (private / "line.wav").write_bytes(line_bytes)
+                    made.line = (helper, private / "line.wav", iface)
                 with self._lock:
                     verdict = self._slot.prepare(
                         run_id, self._wall(), time.monotonic(), start_wall_s, c.hold_s, busy=False
@@ -1294,7 +1353,7 @@ class SonicMotionExecutor(Module):
                         # After it is public: an earlier stop changed the mark, a later one
                         # finds the reservation (_stop_any).
                         gone = None
-                        if self._stop_mark is not stop_mark:
+                        if self._stop_mark != stop_mark:
                             gone = "a stop came while this robot prepared"
                         elif self._show is not None and self._show.current() is not console:
                             gone = "the show console went away while this robot prepared"
@@ -1310,6 +1369,9 @@ class SonicMotionExecutor(Module):
                 "motion_sha256": hashlib.sha256(motion_bytes).hexdigest(),
                 "music_sha256": (
                     None if music_bytes is None else hashlib.sha256(music_bytes).hexdigest()
+                ),
+                "line_sha256": (
+                    None if line_bytes is None else hashlib.sha256(line_bytes).hexdigest()
                 ),
                 "frames": len(made.motion.level),
                 "duration_s": made.motion.duration_s,
@@ -1328,6 +1390,7 @@ class SonicMotionExecutor(Module):
                 "text": verdict.text,
                 "needs_release": True,  # this version does not play without the release
                 "play_check": True,  # it ends a play whose frame stops following (reference)
+                "stops": stop_mark,  # the operator stops here before this prepare
                 "conditions": conditions,
             }
             logger.info("Sync run prepared", run_id=run_id, motion=name, music=music)
@@ -1385,8 +1448,15 @@ class SonicMotionExecutor(Module):
             raise RuntimeError("test switch: the commit was dropped")
         with self._lock:
             verdict = self._slot.commit(run_id, time.monotonic())
+            run = self._pending
             if verdict.ok:
                 self._align_to = self._slot.hold_begin_mono
+            if not verdict.ok or run is None or run.line is None or run.line_asked:
+                run = None
+            else:
+                run.line_asked = True
+        if run is not None:
+            self._start_line(run)
         return {"ok": verdict.ok, "text": verdict.text}
 
     @rpc
@@ -1547,6 +1617,7 @@ class SonicMotionExecutor(Module):
             self._slot.finish(run_id)
         self._align_to = None
         self._prepared_reply = None
+        self._end_line()
         if run is None:
             return
         self._last = {
@@ -1605,7 +1676,7 @@ class SonicMotionExecutor(Module):
         (dropped before it moves; nothing was sent for it). No lock, as every stop request: a
         stalled transmit thread holds _lock; it applies the drop at its next tick, before any
         start."""
-        self._stop_mark = object()  # First: a prepare that is not yet public sees it.
+        self._stop_mark += 1  # First: a prepare that is not yet public sees it.
         pending, run = self._current()
         if run is not None:
             return stop(run, reason)
@@ -1629,6 +1700,7 @@ class SonicMotionExecutor(Module):
         return f"Synchronized run {pending.play_id[:8]} dropped before the start."
 
     def _local_pause(self) -> str:
+        self._stop_mark += 1  # As in _stop_any: no further act of a two-robot loop.
         run = self._run
         return "No motion is running." if run is None else self._pause(run)
 
@@ -1699,7 +1771,7 @@ class SonicMotionExecutor(Module):
     @rpc
     def pause_motion(self) -> str:
         """Pause the running motion: it slows to a stop where both feet are level and holds that pose. Use stop_motion to return to the start pose."""
-        self._stop_mark = object()  # As in _stop_any.
+        self._stop_mark += 1  # As in _stop_any.
         pending, run = self._current()
         if pending is not None or (run is not None and run.sync and not self._slot.detached):
             # A synchronized dance cannot wait for one robot: pause is the stop, for all robots.
@@ -2349,6 +2421,7 @@ class SonicMotionExecutor(Module):
             logger.exception("Motion end reason failed", motion=run.name)
         finally:
             try:
+                self._end_line()
                 self._stop_music(run)
                 logger.info(
                     "Motion result",
@@ -2472,6 +2545,7 @@ class SonicMotionExecutor(Module):
             "max_tick_gap_s": 0.0,
             "leaving": "",
             "last": self._last,
+            "stops": self._stop_mark,  # operator stops and pauses here, also with no motion
             "sampled_wall_s": time.time(),
         }
         if run is not None:
@@ -2594,6 +2668,13 @@ class SonicMotionExecutor(Module):
             with self._lock:
                 playing = run.player.state == "play" and run.mode == "session" and not run.lost
                 cursor = run.player.cursor
+            if self._line_end is not None and (
+                run.stop_requested.is_set()
+                or run.lost
+                or run.start_mono is None
+                or time.monotonic() >= run.start_mono - _LINE_CLEAR_S
+            ):
+                self._end_line()
             if playing and run.music is not None and check_music_at is None:
                 self._start_music(run, cursor)
                 check_music_at = time.monotonic() + _MUSIC_EARLY_EXIT_S
@@ -2750,6 +2831,54 @@ class SonicMotionExecutor(Module):
             return
         run.music_out = out
         logger.info("Music started", motion=run.name, offset_s=round(offset, 3))
+
+    def _start_line(self, run: _Run) -> None:
+        """Say the committed run's announcement, so that it ends _LINE_GAP_S before the hold. The
+        music helper waits out a negative start, so its own start-up cuts no words. No lock held:
+        making a process takes time. The process waits for its start time on its input: a stop
+        that comes before the helper is registered here leaves it silent."""
+        assert run.line is not None and run.start_mono is not None
+        helper, wav, iface = run.line
+        gate = 'read at && exec "$1" "$2" "$3" "$at" "$4"'
+        cmd = ["/bin/sh", "-c", gate, "line", str(helper), iface, str(wav)]
+        try:
+            proc = subprocess.Popen(
+                [*cmd, str(self.get_music_volume())],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except OSError as exc:
+            logger.warning("The line did not start; the dance goes on", error=str(exc))
+            return
+        end = threading.Event()
+        threading.Thread(target=_mind_line, args=(proc, end), name="line", daemon=True).start()
+        assert proc.stdin is not None
+        latest = run.start_mono - self.config.hold_s - run.line_length_s - _LINE_GAP_S
+        with self._lock:
+            stays = (
+                (self._pending is run or self._run is run)
+                and not run.stop_requested.is_set()
+                and not self._shutdown.is_set()
+            )
+            if stays:
+                self._line_end, self._line_proc = end, proc
+                wait = max(_LINE_LEAD_S, latest - time.monotonic())
+                with contextlib.suppress(OSError):  # the process is gone: nothing is said
+                    proc.stdin.write(f"{-wait:.3f}\n".encode())
+                    proc.stdin.flush()
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+        if stays:
+            logger.info("Line started", run_id=run.play_id, motion=run.name, in_s=round(wait, 2))
+        else:
+            end.set()
+
+    def _end_line(self) -> None:
+        """End the announcement, if one is there. Never waits (the transmit thread calls it)."""
+        end, self._line_end = self._line_end, None
+        if end is not None:
+            end.set()
 
     def _warn_if_music_exited(self, run: _Run) -> None:
         proc, out = run.music_proc, run.music_out

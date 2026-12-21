@@ -20,10 +20,12 @@ SSH link does not end it), from the checkout whose code it should run:
     tmux new -s aix-sync
     cd ~/work/dimos-g1-aix1223 && python -m dimos.robot.unitree.g1.demo_event_sync \\
         --robot 224=http://<224 PC2 IP>:7793 --robot 222=http://<222 PC2 IP>:7793 \\
-        --pairs ~/aix-1223/sync-pairs.json [--correct-clock]
+        --pairs ~/aix-1223/sync-pairs.json [--correct-clock] \\
+        [--loop bad catch kiss --after applause]
 
 Keys: p <song>  start the song on both robots;  s  stop both;  r  report;  q  quit (stops a
-run first). The robots stop by their lease 1 s after this console ends without stopping them.
+run first). With --loop also: l  start the loop (announcement, dance, applause), or go on with its
+next dance;  w  the running dance plays to its end, then the loop waits. The robots stop by their lease 1 s after this console ends without stopping them.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from pathlib import Path
 import threading
 
 import dimos
+from dimos.robot.unitree.g1.event_loop import NO_COUNTS, DanceLoop
 from dimos.robot.unitree.g1.event_sync import EventFleet
 
 
@@ -55,29 +58,50 @@ class Console:
     """The console's keys. A start runs in its own thread, so `s` and `q` work while the
     clocks are measured and the robots prepare (review R17)."""
 
-    def __init__(self, fleet: EventFleet, say: Callable[[str], None] = print) -> None:
+    def __init__(
+        self,
+        fleet: EventFleet,
+        say: Callable[[str], None] = print,
+        songs: list[str] | None = None,
+        applause: str | None = None,
+    ) -> None:
         self.fleet, self.say = fleet, say
+        self.loop = DanceLoop(fleet, songs, applause, say) if songs else None
+        self.legend = ("l (loop) | w (wait) | " if songs else "") + "p <song> | s | r | q"
         self.starting: threading.Thread | None = None
 
     def key(self, line: str) -> bool:
         """Handle one line; False means quit."""
         if line.startswith("p "):
-            if self.starting is not None and self.starting.is_alive():
+            if self.loop is not None and self.loop.going():
+                self.say("The loop is running; press w and wait for its dance to end.")
+            elif self.starting is not None and self.starting.is_alive():
                 self.say("A start is being set up; press s to cancel it.")
+            elif (counts := self.fleet.stop_counts()) is None:
+                self.say(NO_COUNTS)
             else:
-                song, after = line[2:].strip(), self.fleet.stop_count()  # review R23
+                # Review R23, and a stop pressed at a robot during the setup.
+                song, (after, stops) = line[2:].strip(), counts
                 self.starting = threading.Thread(
-                    target=lambda: self.say(self.fleet.play_song(song, after)), name="event-start"
+                    target=lambda: self.say(self.fleet.play_song(song, after, False, stops)),
+                    name="event-start",
                 )
                 self.starting.start()
         elif line == "s":
             self.say(self.fleet.stop_motion_all())
+        elif line == "l" and self.loop is not None:
+            if self.starting is not None and self.starting.is_alive():
+                self.say("A start is being set up; press s to cancel it.")
+            else:
+                self.loop.go()
+        elif line == "w" and self.loop is not None:
+            self.loop.wait()
         elif line == "r":
             self.say(json.dumps(self.fleet.event_report(), indent=1))
         elif line == "q":
             return False
         elif line:
-            self.say("p <song> | s | r | q")
+            self.say(self.legend)
         return True
 
     def close(self) -> None:
@@ -87,6 +111,8 @@ class Console:
             self.say(self.fleet.stop_motion_all())
         if self.starting is not None:
             self.starting.join(timeout=15.0)
+        if self.loop is not None:
+            self.loop.close()
         self.fleet.stop()
 
 
@@ -94,6 +120,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--robot", action="append", required=True, help="NAME=http://IP:7793")
     parser.add_argument("--pairs", type=Path, required=True, help="the approved table (JSON)")
+    parser.add_argument("--loop", nargs="+", default=[], metavar="SONG", help="the l key's songs")
+    parser.add_argument("--after", help="the applause: a table entry played after each loop song")
     parser.add_argument("--correct-clock", action="store_true", help="no chrony: correct per robot")
     parser.add_argument("--show-robot", default="224", help="the robot whose show loop must wait")
     parser.add_argument(
@@ -104,16 +132,23 @@ def main() -> None:
     print(f"code: {Path(dimos.__file__).parent.parent}")
     if args.no_show_check:
         print("WARNING: the show loop's state is not checked before a start")
+    if args.after and not args.loop:
+        parser.error("--after goes with --loop")
     console = Console(
         EventFleet(
             urls=_robots(args.robot),
             pairs_file=args.pairs.expanduser(),
             correct_clock=args.correct_clock,
             show_robot=None if args.no_show_check else args.show_robot,
-        )
+        ),
+        songs=args.loop,
+        applause=args.after,
     )
     console.fleet.start()
-    print(f"songs: {', '.join(console.fleet.pairs)}.  p <song> | s | r | q")
+    if args.loop:
+        after = f", each with {args.after}" if args.after else ""
+        print(f"loop: {' -> '.join(args.loop)}{after}")
+    print(f"songs: {', '.join(console.fleet.pairs)}.  {console.legend}")
     try:
         while console.key(input("> ").strip()):
             pass

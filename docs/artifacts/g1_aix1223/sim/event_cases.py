@@ -39,12 +39,15 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from typing import Any
+import wave
 
 import requests
 
 import dimos
+from dimos.robot.unitree.g1.demo_event_sync import Console
 from dimos.robot.unitree.g1.event_sync import EventFleet
 from dimos.robot.unitree.g1.sonic_show_link import SHOW_PORT
 
@@ -110,6 +113,8 @@ class Stack:
             if robot == "222":
                 cmd += ["--harness-planner-hold", "1"]
             self._spawn(f"standin_{robot}", cmd, d)
+        if show:
+            self._loop_pairs(pairs)
         self.pairs = out / "pairs.json"
         self.pairs.write_text(json.dumps(pairs))
         env = {**os.environ, "PYTHONPATH": str(REPO)}
@@ -136,6 +141,21 @@ class Stack:
         if show:
             self._engage_show_player(env)
 
+    def _loop_pairs(self, pairs: dict[str, Any]) -> None:
+        from dimos.robot.unitree.g1.test_sonic_motion_player import _write_motion
+
+        d = self.out / "224"
+        with wave.open(str(d / "line_bad.wav"), "wb") as w:
+            w.setparams((1, 2, 16000, 0, "NONE", ""))
+            w.writeframes(bytes(2 * 16000 * 3))
+        pairs["bad"]["224"] |= {"line": "line_bad", "line_sha256": _sha(d / "line_bad.wav")}
+        pairs["clap"] = {}
+        for robot in ROBOTS:
+            clap = self.out / robot / "kit" / "motion" / "clap.npz"
+            _write_motion(clap)
+            pairs["clap"][robot] = {"motion": "clap", "motion_sha256": _sha(clap),
+                                    "music_sha256": None, "hand_pose": HANDS[robot]}  # fmt: skip
+
     # 224 as at the show: the real blueprint (its MCP server too) and the real show console.
 
     def _show_player(self, d: Path, p: int, env: dict[str, str]) -> None:
@@ -149,7 +169,7 @@ class Stack:
             "log.write(f'start {time.monotonic()}\\n'); time.sleep(2.0)\n"
             "log.write(f'end {time.monotonic()}\\n')\n"
         )
-        options = {"kit-dir": d / "kit", "reference-port": p, "event-bind": "127.0.0.1",
+        options = {"lines-dir": d, "kit-dir": d / "kit", "reference-port": p, "event-bind": "127.0.0.1",
                    "feedback-endpoint": f"tcp://127.0.0.1:{p + 1}", "event-port": p + 2,
                    "event-allowed-ip": "127.0.0.1", "show-port": SHOW_PORT}  # fmt: skip
         cmd = [sys.executable, "-m", "dimos.cli.entry", "--viewer", "none", "run",
@@ -670,7 +690,56 @@ def case_show_224(out: Path, st: dict[str, Path]) -> dict[str, Any]:
     return got
 
 
+def case_loop(out: Path, st: dict[str, Path]) -> dict[str, Any]:
+    """The dance loop with 224's real blueprint and show console: line, dance, applause, the next
+    line; then i at 224 between two acts, when nothing runs."""
+    got: dict[str, Any] = {}
+    with stack(out, st, "loop", correct_clock=False, show=True) as s:
+        key = s.show_console("console_a")
+        s.wait(lambda: s.show_state() == "SHOW_WAITING", 20)
+        said: list[tuple[float, str]] = []
+        console = Console(s.fleet, lambda x: said.append((time.monotonic(), x)), ["bad"], "clap")
+        sound = s.out / "224" / "music.log"
+        sounds = lambda: sound.read_text().splitlines() if sound.exists() else []  # noqa: E731
+        s.wait(lambda: s.fleet.stop_counts() is not None, 5)
+        t0 = time.monotonic()
+        marks: list[tuple[float, str, str, str]] = []
+
+        def watch() -> None:
+            old = ""
+            while console.loop is not None and time.monotonic() - t0 < 150:
+                a, b = s.status("224") or {}, s.status("222") or {}
+                new = f"{a.get('state')} {a.get('name')} {b.get('state')} {b.get('name')}"
+                if new != old:
+                    marks.append((round(time.monotonic() - t0, 2), *new.split(" ", 2)))
+                    old = new
+                time.sleep(0.05)
+
+        threading.Thread(target=watch, daemon=True).start()
+        console.key("l")
+        # line+music, applause (quiet), then line+music of the second round
+        got["second_dance"] = s.wait(lambda: len(sounds()) >= 4, 110, 0.05) is not None
+        got["sounds"] = [f"{x.split()[2].rsplit('/', 1)[-1]} {x.split()[3]}" for x in sounds()]
+        s.wait(lambda: s.fleet.event_report()["phase"] == "done", 60, 0.01)
+        key("i")  # 224's console, in the gap before the applause
+        got["loop_waits"] = s.wait(lambda: not console.loop.going(), 15) is not None  # type: ignore[union-attr]
+        time.sleep(3.0)
+        got["idle_after_i"] = [(s.status(r) or {}).get("state") for r in ROBOTS]
+        got["222_sounds"] = (s.out / "222" / "music.log").exists()
+        got["marks"] = marks
+        got["said"] = [(round(t - t0, 2), x) for t, x in said]
+        console.close()
+    got["pass"] = bool(
+        got["second_dance"] and got["loop_waits"] and got["idle_after_i"] == ["idle", "idle"]
+        and not got["222_sounds"]
+        and [x.split()[0] for x in got["sounds"][:4]] == ["line.wav", "music.wav"] * 2
+        and any("pressed at the robot" in x for _, x in got["said"])
+    )  # fmt: skip
+    return got
+
+
 CASES = {
+    "loop": case_loop,
     "show_224": case_show_224,
     "start_x10": case_start_x10,
     "clock_refuse": case_clock_refuse,

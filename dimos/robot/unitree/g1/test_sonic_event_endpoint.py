@@ -56,8 +56,10 @@ class FakeExecutor:
     def _show_status(self) -> dict[str, str]:
         return {"state": "SHOW_WAITING", "why": ""}
 
-    def sync_prepare(self, run_id: str, name: str, music: bool, start_wall_s: float) -> Any:
-        return self._record("sync_prepare", run_id, name, music, start_wall_s)
+    def sync_prepare(
+        self, run_id: str, name: str, music: bool, start_wall_s: float, line: str
+    ) -> Any:
+        return self._record("sync_prepare", run_id, name, music, start_wall_s, line)
 
     def sync_commit(self, run_id: str) -> Any:
         return self._record("sync_commit", run_id)
@@ -95,7 +97,9 @@ def test_prepare_passes_the_arguments(served: tuple[FakeExecutor, str]) -> None:
     body = {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": 1234.5}
     reply = requests.post(url + "/prepare", json=body, timeout=5)
     assert reply.status_code == 200 and reply.json()["text"] == "sync_prepare"
-    assert ex.calls == [("sync_prepare", (RUN, "bad_hit", True, 1234.5))]
+    assert ex.calls == [("sync_prepare", (RUN, "bad_hit", True, 1234.5, ""))]
+    requests.post(url + "/prepare", json={**body, "line": "12_dance_bad"}, timeout=5)
+    assert ex.calls[1][1][-1] == "12_dance_bad"
 
 
 @pytest.mark.parametrize(
@@ -145,6 +149,9 @@ def test_only_the_event_paths(served: tuple[FakeExecutor, str], path: str) -> No
         {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": 1.0, "x": 1},
         {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": -1.0},
         {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": 0},
+        {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": 1.0, "line": "../x"},
+        {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": 1.0, "line": ""},
+        {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": 1.0, "line": None},
         {"run_id": RUN, "name": "bad_hit", "music": True, "start_wall_s": float("inf")},
     ],
 )
