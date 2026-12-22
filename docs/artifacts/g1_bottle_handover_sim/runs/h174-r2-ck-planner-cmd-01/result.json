@@ -1,55 +1,55 @@
 {
- "run": "h174-r2-ck-planner-cmd-01",
- "scenario": "console-kill-planner-command",
- "slow": 4,
- "all_true": false,
- "verdicts": {
-  "true": 0,
-  "false": 1,
-  "inconclusive": 1,
-  "n/a": 0
- },
- "rules": [
-  {
-   "rule": "console kill",
-   "verdict": "inconclusive",
-   "value": "no kill mark",
-   "limit": null,
-   "window": ""
+  "run": "h174-r2-ck-planner-cmd-01",
+  "scenario": "console-kill-planner-command",
+  "slow": 4,
+  "all_true": false,
+  "verdicts": {
+    "true": 0,
+    "false": 1,
+    "inconclusive": 1,
+    "n/a": 0
   },
-  {
-   "rule": "POSE entry transient (info)",
-   "value": {
-    "arm_motion_rad": 0.623868,
-    "arm_motion_joint": "right_wrist_roll_joint",
-    "peak_arm_speed_rad_s": 4.111517,
-    "peak_arm_speed_joint": "right_wrist_roll_joint",
-    "raise_started": true,
-    "sent_token_change": 0.3675
-   },
-   "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
-  },
-  {
-   "rule": "scenario ran to its end",
-   "verdict": "false",
-   "value": [
-    "scenario: ScenarioError: no console line 'PLANNER command issued' in 10 s"
-   ],
-   "limit": null,
-   "window": ""
+  "rules": [
+    {
+      "rule": "console kill",
+      "verdict": "inconclusive",
+      "value": "no kill mark",
+      "limit": null,
+      "window": ""
+    },
+    {
+      "rule": "POSE entry transient (info)",
+      "value": {
+        "arm_motion_rad": 0.623868,
+        "arm_motion_joint": "right_wrist_roll_joint",
+        "peak_arm_speed_rad_s": 4.111517,
+        "peak_arm_speed_joint": "right_wrist_roll_joint",
+        "raise_started": true,
+        "sent_token_change": 0.3675
+      },
+      "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+    },
+    {
+      "rule": "scenario ran to its end",
+      "verdict": "false",
+      "value": [
+        "scenario: ScenarioError: no console line 'PLANNER command issued' in 10 s"
+      ],
+      "limit": null,
+      "window": ""
+    }
+  ],
+  "info": {
+    "startup_settling": {
+      "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+      "window_s": 0.0,
+      "finger_motion_rad": null,
+      "arm_motion_rad": null
+    },
+    "pelvis_min_after_startup": 0.762367,
+    "physics_steps": 9554,
+    "feedback_messages": 892,
+    "send_records": 766,
+    "frozen_send_ticks": 383
   }
- ],
- "info": {
-  "startup_settling": {
-   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
-   "window_s": 0.0,
-   "finger_motion_rad": null,
-   "arm_motion_rad": null
-  },
-  "pelvis_min_after_startup": 0.762367,
-  "physics_steps": 9554,
-  "feedback_messages": 892,
-  "send_records": 766,
-  "frozen_send_ticks": 383
- }
 }

@@ -1,108 +1,108 @@
 {
- "run": "h174-r2-xp-planner-15",
- "scenario": "cross-packets-planner",
- "slow": 4,
- "all_true": true,
- "verdicts": {
-  "true": 8,
-  "false": 0,
-  "inconclusive": 0,
-  "n/a": 0
- },
- "rules": [
-  {
-   "rule": "the restart window sent both packet kinds",
-   "verdict": "true",
-   "value": {
-    "pose": 275,
-    "planner": 275,
-    "deploy_mode": "planner"
-   },
-   "limit": "> 0 each",
-   "window": "kill to 5.5 s after the restarted console's first packet"
+  "run": "h174-r2-xp-planner-15",
+  "scenario": "cross-packets-planner",
+  "slow": 4,
+  "all_true": true,
+  "verdicts": {
+    "true": 8,
+    "false": 0,
+    "inconclusive": 0,
+    "n/a": 0
   },
-  {
-   "rule": "logged hold targets equal the measured joints they were built from",
-   "verdict": "true",
-   "value": {
-    "max_abs_diff_rad": 0.0,
-    "holds": 275
-   },
-   "limit": "<= 1e-5",
-   "window": "restart window, send log (upper vs measured)"
-  },
-  {
-   "rule": "each hold's feedback index matches a recorded message with the same measured joints",
-   "verdict": "true",
-   "value": {
-    "matched": 275,
-    "holds": 275,
-    "max_abs_diff_rad": 0.0
-   },
-   "limit": "all",
-   "window": "restart window, send log against the feedback recorder"
-  },
-  {
-   "rule": "restart window, arm in the simulator: pelvis height change",
-   "verdict": "true",
-   "value": 0.000271,
-   "limit": "< 0.02 m",
-   "window": "restart window, arm in the simulator (6.2 s)"
-  },
-  {
-   "rule": "restart window, arm in the simulator: arm joint speed",
-   "verdict": "true",
-   "value": 0.253433,
-   "limit": "< 1.0 rad/s",
-   "window": "restart window, arm in the simulator (6.2 s)"
-  },
-  {
-   "rule": "restart window, arm in the simulator: arm motion (info)",
-   "value": 0.10161,
-   "window": "restart window, arm in the simulator (6.2 s)"
-  },
-  {
-   "rule": "restart window: the arm does not move",
-   "verdict": "true",
-   "value": {
-    "arm_motion_rad": 0.10161,
-    "distinct_holds_sent": 1
-   },
-   "limit": "< 0.15 rad",
-   "window": "kill to 5.5 s after the restarted console's first packet",
-   "note": "the design gives no number for 'do not move the arm'; 0.1 rad is its standing limit (analysis choice); 0.15 rad where the deploy is in PLANNER (the user, 2026-12-22)"
-  },
-  {
-   "rule": "no deploy stop",
-   "verdict": "true",
-   "value": {
-    "stop_lines": [],
-    "max_feedback_gap_s": 0.026439,
-    "feedback_age_at_end_s": 0.008445
-   },
-   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
-   "window": "first feedback to the run end (the O-equivalent stop)"
-  },
-  {
-   "rule": "one engage, no stop command",
-   "verdict": "true",
-   "value": 1,
-   "limit": 1,
-   "window": "whole run",
-   "note": "the send log cannot hold stop=true (no such packet kind)"
+  "rules": [
+    {
+      "rule": "the restart window sent both packet kinds",
+      "verdict": "true",
+      "value": {
+        "pose": 275,
+        "planner": 275,
+        "deploy_mode": "planner"
+      },
+      "limit": "> 0 each",
+      "window": "kill to 5.5 s after the restarted console's first packet"
+    },
+    {
+      "rule": "logged hold targets equal the measured joints they were built from",
+      "verdict": "true",
+      "value": {
+        "max_abs_diff_rad": 0.0,
+        "holds": 275
+      },
+      "limit": "<= 1e-5",
+      "window": "restart window, send log (upper vs measured)"
+    },
+    {
+      "rule": "each hold's feedback index matches a recorded message with the same measured joints",
+      "verdict": "true",
+      "value": {
+        "matched": 275,
+        "holds": 275,
+        "max_abs_diff_rad": 0.0
+      },
+      "limit": "all",
+      "window": "restart window, send log against the feedback recorder"
+    },
+    {
+      "rule": "restart window, arm in the simulator: pelvis height change",
+      "verdict": "true",
+      "value": 0.000271,
+      "limit": "< 0.02 m",
+      "window": "restart window, arm in the simulator (6.2 s)"
+    },
+    {
+      "rule": "restart window, arm in the simulator: arm joint speed",
+      "verdict": "true",
+      "value": 0.253433,
+      "limit": "< 1.0 rad/s",
+      "window": "restart window, arm in the simulator (6.2 s)"
+    },
+    {
+      "rule": "restart window, arm in the simulator: arm motion (info)",
+      "value": 0.10161,
+      "window": "restart window, arm in the simulator (6.2 s)"
+    },
+    {
+      "rule": "restart window: the arm does not move",
+      "verdict": "true",
+      "value": {
+        "arm_motion_rad": 0.10161,
+        "distinct_holds_sent": 1
+      },
+      "limit": "< 0.15 rad",
+      "window": "kill to 5.5 s after the restarted console's first packet",
+      "note": "the design gives no number for 'do not move the arm'; 0.1 rad is its standing limit (analysis choice); 0.15 rad where the deploy is in PLANNER (the user, 2026-12-22)"
+    },
+    {
+      "rule": "no deploy stop",
+      "verdict": "true",
+      "value": {
+        "stop_lines": [],
+        "max_feedback_gap_s": 0.026439,
+        "feedback_age_at_end_s": 0.008445
+      },
+      "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+      "window": "first feedback to the run end (the O-equivalent stop)"
+    },
+    {
+      "rule": "one engage, no stop command",
+      "verdict": "true",
+      "value": 1,
+      "limit": 1,
+      "window": "whole run",
+      "note": "the send log cannot hold stop=true (no such packet kind)"
+    }
+  ],
+  "info": {
+    "startup_settling": {
+      "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+      "window_s": 2.060934,
+      "finger_motion_rad": 0.014478,
+      "arm_motion_rad": 0.018019
+    },
+    "pelvis_min_after_startup": 0.787362,
+    "physics_steps": 9346,
+    "feedback_messages": 885,
+    "send_records": 906,
+    "frozen_send_ticks": 2
   }
- ],
- "info": {
-  "startup_settling": {
-   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
-   "window_s": 2.060934,
-   "finger_motion_rad": 0.014478,
-   "arm_motion_rad": 0.018019
-  },
-  "pelvis_min_after_startup": 0.787362,
-  "physics_steps": 9346,
-  "feedback_messages": 885,
-  "send_records": 906,
-  "frozen_send_ticks": 2
- }
 }

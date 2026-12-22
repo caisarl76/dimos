@@ -232,6 +232,31 @@ the `result.json` files and this table are current. The workstation false verdic
 slow factor 3 runs, `cross-packets-planner-01` (restart window arm motion 0.372 rad, before the restart-hold fix) and
 `planner-start-delayed-console-kill-01` (0.519 rad/s, before the fix).
 
+### Re-judged with the analysis rules after the Codex branch reviews (2026-12-22)
+
+All 148 stored runs were judged again with the current `analyze.py` (48 workstation runs, reference `normal-01`;
+47 `h174-*` runs before the echoed-token fix, reference `h174-fix2-normal-01`; 53 `h174-r2-*` runs, reference
+`h174-r2-normal-01`). New in the rules: the echoed-token rule now includes the PLANNER to POSE pair of a POSE entry
+and is inconclusive without that pair; the hand-back and restart-window motion rules are inconclusive when the
+recording ends before the deadline.
+
+| Set | Runs | true | false | inconclusive | n/a |
+|---|---|---|---|---|---|
+| Workstation, before | 48 | 398 | 22 | 0 | 4 |
+| Workstation, after | 48 | 398 | 22 | 0 | 4 |
+| `h174` before the echoed-token fix, before | 47 | 399 | 9 | 0 | 10 |
+| `h174` before the echoed-token fix, after | 47 | 399 | 9 | 0 | 10 |
+| `h174-r2`, before | 53 | 421 | 13 | 6 | 6 |
+| `h174-r2`, after | 53 | 421 | 13 | 6 | 6 |
+
+No verdict changed in any run: there is no new false, no new inconclusive (none because the recording ends early,
+none because the entry pair is missing) and no new true. Only 18 `result.json` files changed, all in the echoed-token
+rule: new value fields (`pose_entry_expected`, `pose_entries_recorded`, `pose_entries_not_recorded`,
+`pose_pairs_with_an_index_gap`), the pair count one higher (the entry pair), and the largest step 0.05 to 0.0625 in
+`normal-01` and `h174-fix2-normal-03` (limit 0.1, still true). Every run that expected a POSE entry recorded it.
+
+These runs were recorded with the code before the review fixes. They say nothing about the fixed code.
+
 ### Not yet run at the default slow 4
 
 Only `kill-raise-case-out`, `kill-ready-case-out`, `kill-trial-case-out` and `kill-lower-case-out` were run at slow 4

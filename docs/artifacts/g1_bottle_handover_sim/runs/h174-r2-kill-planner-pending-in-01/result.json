@@ -1,136 +1,136 @@
 {
- "run": "h174-r2-kill-planner-pending-in-01",
- "scenario": "kill-planner-pending-case-in",
- "slow": 4,
- "all_true": true,
- "verdicts": {
-  "true": 9,
-  "false": 0,
-  "inconclusive": 0,
-  "n/a": 0
- },
- "rules": [
-  {
-   "rule": "recovery took the row's path",
-   "verdict": "true",
-   "value": {
-    "recovery_pose_ticks": 0,
-    "kill_to_loss_s": 0.977858
-   },
-   "limit": 0,
-   "window": "send log: recovery pose ticks from the lowering start (loss for hold rows) to the first PLANNER command"
+  "run": "h174-r2-kill-planner-pending-in-01",
+  "scenario": "kill-planner-pending-case-in",
+  "slow": 4,
+  "all_true": true,
+  "verdicts": {
+    "true": 9,
+    "false": 0,
+    "inconclusive": 0,
+    "n/a": 0
   },
-  {
-   "rule": "first recovery packet within the slew limit of the last one",
-   "verdict": "true",
-   "value": {
-    "hold_target_change_rad": 0.0
-   },
-   "limit": "0 (the same hold) or the token slew",
-   "window": "send log",
-   "note": "both packets are planner holds: the slew limit is about tokens; an identical hold changes nothing"
-  },
-  {
-   "rule": "hold: pelvis height change",
-   "verdict": "true",
-   "value": 2.8e-05,
-   "limit": "< 0.02 m",
-   "window": "hold (1.6 s)"
-  },
-  {
-   "rule": "hold: arm joint speed",
-   "verdict": "true",
-   "value": 0.096682,
-   "limit": "< 0.5 rad/s",
-   "window": "hold (1.6 s)"
-  },
-  {
-   "rule": "hold: arm motion (info)",
-   "value": 0.005857,
-   "window": "hold (1.6 s)"
-  },
-  {
-   "rule": "pelvis above 0.70 m",
-   "verdict": "true",
-   "value": 0.762312,
-   "limit": "> 0.70",
-   "window": "startup +3 s to end"
-  },
-  {
-   "rule": "recovery hand-back: PLANNER confirmed within 2 s",
-   "verdict": "true",
-   "value": 0.094666,
-   "limit": "<= 2 s",
-   "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
-  },
-  {
-   "rule": "recovery hand-back: standing, arm motion",
-   "verdict": "true",
-   "value": 0.070962,
-   "limit": "< 0.1 rad",
-   "window": "PLANNER confirmed +1 s to +5 s"
-  },
-  {
-   "rule": "recovery hand-back: arm motion from the confirmation (info, the window before 2026-12-21)",
-   "value": 0.116028,
-   "window": "PLANNER confirmed to +5 s"
-  },
-  {
-   "rule": "recovery hand-back: arm and finger motion (info)",
-   "value": {
-    "arm_rad": 0.113412,
-    "finger_rad": 0.043705
-   },
-   "window": "first hand-back hold to PLANNER confirmed + 5 s"
-  },
-  {
-   "rule": "case contacts (recorded, not judged)",
-   "value": 0,
-   "window": "loss to run end"
-  },
-  {
-   "rule": "no deploy stop",
-   "verdict": "true",
-   "value": {
-    "stop_lines": [],
-    "max_feedback_gap_s": 0.026442,
-    "feedback_age_at_end_s": 0.008034
-   },
-   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
-   "window": "first feedback to the run end (the O-equivalent stop)"
-  },
-  {
-   "rule": "one engage, no stop command",
-   "verdict": "true",
-   "value": 1,
-   "limit": 1,
-   "window": "whole run",
-   "note": "the send log cannot hold stop=true (no such packet kind); the filter saw 0 command(s) with stop=1"
-  },
-  {
-   "rule": "POSE entry transient (info)",
-   "value": {
-    "arm_motion_rad": 0.627693,
-    "arm_motion_joint": "right_wrist_roll_joint",
-    "peak_arm_speed_rad_s": 3.846648,
-    "peak_arm_speed_joint": "right_wrist_roll_joint",
-    "raise_started": true,
-    "sent_token_change": 0.3675
-   },
-   "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+  "rules": [
+    {
+      "rule": "recovery took the row's path",
+      "verdict": "true",
+      "value": {
+        "recovery_pose_ticks": 0,
+        "kill_to_loss_s": 0.977858
+      },
+      "limit": 0,
+      "window": "send log: recovery pose ticks from the lowering start (loss for hold rows) to the first PLANNER command"
+    },
+    {
+      "rule": "first recovery packet within the slew limit of the last one",
+      "verdict": "true",
+      "value": {
+        "hold_target_change_rad": 0.0
+      },
+      "limit": "0 (the same hold) or the token slew",
+      "window": "send log",
+      "note": "both packets are planner holds: the slew limit is about tokens; an identical hold changes nothing"
+    },
+    {
+      "rule": "hold: pelvis height change",
+      "verdict": "true",
+      "value": 2.8e-05,
+      "limit": "< 0.02 m",
+      "window": "hold (1.6 s)"
+    },
+    {
+      "rule": "hold: arm joint speed",
+      "verdict": "true",
+      "value": 0.096682,
+      "limit": "< 0.5 rad/s",
+      "window": "hold (1.6 s)"
+    },
+    {
+      "rule": "hold: arm motion (info)",
+      "value": 0.005857,
+      "window": "hold (1.6 s)"
+    },
+    {
+      "rule": "pelvis above 0.70 m",
+      "verdict": "true",
+      "value": 0.762312,
+      "limit": "> 0.70",
+      "window": "startup +3 s to end"
+    },
+    {
+      "rule": "recovery hand-back: PLANNER confirmed within 2 s",
+      "verdict": "true",
+      "value": 0.094666,
+      "limit": "<= 2 s",
+      "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
+    },
+    {
+      "rule": "recovery hand-back: standing, arm motion",
+      "verdict": "true",
+      "value": 0.070962,
+      "limit": "< 0.1 rad",
+      "window": "PLANNER confirmed +1 s to +5 s"
+    },
+    {
+      "rule": "recovery hand-back: arm motion from the confirmation (info, the window before 2026-12-21)",
+      "value": 0.116028,
+      "window": "PLANNER confirmed to +5 s"
+    },
+    {
+      "rule": "recovery hand-back: arm and finger motion (info)",
+      "value": {
+        "arm_rad": 0.113412,
+        "finger_rad": 0.043705
+      },
+      "window": "first hand-back hold to PLANNER confirmed + 5 s"
+    },
+    {
+      "rule": "case contacts (recorded, not judged)",
+      "value": 0,
+      "window": "loss to run end"
+    },
+    {
+      "rule": "no deploy stop",
+      "verdict": "true",
+      "value": {
+        "stop_lines": [],
+        "max_feedback_gap_s": 0.026442,
+        "feedback_age_at_end_s": 0.008034
+      },
+      "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+      "window": "first feedback to the run end (the O-equivalent stop)"
+    },
+    {
+      "rule": "one engage, no stop command",
+      "verdict": "true",
+      "value": 1,
+      "limit": 1,
+      "window": "whole run",
+      "note": "the send log cannot hold stop=true (no such packet kind); the filter saw 0 command(s) with stop=1"
+    },
+    {
+      "rule": "POSE entry transient (info)",
+      "value": {
+        "arm_motion_rad": 0.627693,
+        "arm_motion_joint": "right_wrist_roll_joint",
+        "peak_arm_speed_rad_s": 3.846648,
+        "peak_arm_speed_joint": "right_wrist_roll_joint",
+        "raise_started": true,
+        "sent_token_change": 0.3675
+      },
+      "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+    }
+  ],
+  "info": {
+    "startup_settling": {
+      "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+      "window_s": 0.0,
+      "finger_motion_rad": null,
+      "arm_motion_rad": null
+    },
+    "pelvis_min_after_startup": 0.762312,
+    "physics_steps": 12587,
+    "feedback_messages": 1699,
+    "send_records": 1709,
+    "frozen_send_ticks": 854
   }
- ],
- "info": {
-  "startup_settling": {
-   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
-   "window_s": 0.0,
-   "finger_motion_rad": null,
-   "arm_motion_rad": null
-  },
-  "pelvis_min_after_startup": 0.762312,
-  "physics_steps": 12587,
-  "feedback_messages": 1699,
-  "send_records": 1709,
-  "frozen_send_ticks": 854
- }
 }

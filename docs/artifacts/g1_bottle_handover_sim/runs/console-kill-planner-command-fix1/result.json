@@ -1,98 +1,98 @@
 {
- "run": "console-kill-planner-command-fix1",
- "scenario": "console-kill-planner-command",
- "slow": 3,
- "all_true": true,
- "verdicts": {
-  "true": 5,
-  "false": 0,
-  "inconclusive": 0,
-  "n/a": 0
- },
- "rules": [
-  {
-   "rule": "the switch issued before the kill finishes (deploy in the new mode)",
-   "verdict": "true",
-   "value": {
-    "command_to_confirm_s": 0.062288,
-    "confirmed_before_kill": false,
-    "kill_after_command_ms": 0.306915,
-    "first_new_console_packet_after_kill_s": 0.343982,
-    "deploy_mode_at_end": "planner"
-   },
-   "limit": "feedback in PLANNER after the command",
-   "window": "feedback after the command",
-   "note": "when the deploy confirmed before the restarted console's first packet, the old console's packets finished it"
+  "run": "console-kill-planner-command-fix1",
+  "scenario": "console-kill-planner-command",
+  "slow": 3,
+  "all_true": true,
+  "verdicts": {
+    "true": 5,
+    "false": 0,
+    "inconclusive": 0,
+    "n/a": 0
   },
-  {
-   "rule": "restart window: planner holds sent (info)",
-   "value": {
-    "holds": 275,
-    "distinct": 1
-   }
-  },
-  {
-   "rule": "restart window: pelvis height change",
-   "verdict": "true",
-   "value": 0.000622,
-   "limit": "< 0.02 m",
-   "window": "restart window (5.8 s)"
-  },
-  {
-   "rule": "restart window: arm joint speed",
-   "verdict": "true",
-   "value": 0.361256,
-   "limit": "< 0.5 rad/s",
-   "window": "restart window (5.8 s)"
-  },
-  {
-   "rule": "restart window: arm motion (info)",
-   "value": 0.182007,
-   "window": "restart window (5.8 s)"
-  },
-  {
-   "rule": "no deploy stop",
-   "verdict": "true",
-   "value": {
-    "stop_lines": [],
-    "max_feedback_gap_s": 0.027302,
-    "feedback_age_at_end_s": 0.013426
-   },
-   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
-   "window": "first feedback to the run end (the O-equivalent stop)"
-  },
-  {
-   "rule": "one engage, no stop command",
-   "verdict": "true",
-   "value": 1,
-   "limit": 1,
-   "window": "whole run",
-   "note": "the send log cannot hold stop=true (no such packet kind)"
-  },
-  {
-   "rule": "POSE entry transient (info)",
-   "value": {
-    "arm_motion_rad": 0.628925,
-    "arm_motion_joint": "right_wrist_roll_joint",
-    "peak_arm_speed_rad_s": 3.955142,
-    "peak_arm_speed_joint": "right_wrist_roll_joint",
-    "raise_started": true,
-    "sent_token_change": 0.3675
-   },
-   "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+  "rules": [
+    {
+      "rule": "the switch issued before the kill finishes (deploy in the new mode)",
+      "verdict": "true",
+      "value": {
+        "command_to_confirm_s": 0.062288,
+        "confirmed_before_kill": false,
+        "kill_after_command_ms": 0.306915,
+        "first_new_console_packet_after_kill_s": 0.343982,
+        "deploy_mode_at_end": "planner"
+      },
+      "limit": "feedback in PLANNER after the command",
+      "window": "feedback after the command",
+      "note": "when the deploy confirmed before the restarted console's first packet, the old console's packets finished it"
+    },
+    {
+      "rule": "restart window: planner holds sent (info)",
+      "value": {
+        "holds": 275,
+        "distinct": 1
+      }
+    },
+    {
+      "rule": "restart window: pelvis height change",
+      "verdict": "true",
+      "value": 0.000622,
+      "limit": "< 0.02 m",
+      "window": "restart window (5.8 s)"
+    },
+    {
+      "rule": "restart window: arm joint speed",
+      "verdict": "true",
+      "value": 0.361256,
+      "limit": "< 0.5 rad/s",
+      "window": "restart window (5.8 s)"
+    },
+    {
+      "rule": "restart window: arm motion (info)",
+      "value": 0.182007,
+      "window": "restart window (5.8 s)"
+    },
+    {
+      "rule": "no deploy stop",
+      "verdict": "true",
+      "value": {
+        "stop_lines": [],
+        "max_feedback_gap_s": 0.027302,
+        "feedback_age_at_end_s": 0.013426
+      },
+      "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+      "window": "first feedback to the run end (the O-equivalent stop)"
+    },
+    {
+      "rule": "one engage, no stop command",
+      "verdict": "true",
+      "value": 1,
+      "limit": 1,
+      "window": "whole run",
+      "note": "the send log cannot hold stop=true (no such packet kind)"
+    },
+    {
+      "rule": "POSE entry transient (info)",
+      "value": {
+        "arm_motion_rad": 0.628925,
+        "arm_motion_joint": "right_wrist_roll_joint",
+        "peak_arm_speed_rad_s": 3.955142,
+        "peak_arm_speed_joint": "right_wrist_roll_joint",
+        "raise_started": true,
+        "sent_token_change": 0.3675
+      },
+      "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+    }
+  ],
+  "info": {
+    "startup_settling": {
+      "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+      "window_s": 0.0,
+      "finger_motion_rad": null,
+      "arm_motion_rad": null
+    },
+    "pelvis_min_after_startup": 0.762295,
+    "physics_steps": 11054,
+    "feedback_messages": 1385,
+    "send_records": 1520,
+    "frozen_send_ticks": 3
   }
- ],
- "info": {
-  "startup_settling": {
-   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
-   "window_s": 0.0,
-   "finger_motion_rad": null,
-   "arm_motion_rad": null
-  },
-  "pelvis_min_after_startup": 0.762295,
-  "physics_steps": 11054,
-  "feedback_messages": 1385,
-  "send_records": 1520,
-  "frozen_send_ticks": 3
- }
 }

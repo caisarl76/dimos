@@ -1,113 +1,113 @@
 {
- "run": "h174-r2-pl-drop-hb-01",
- "scenario": "planner-drop-handback",
- "slow": 4,
- "all_true": false,
- "verdicts": {
-  "true": 4,
-  "false": 2,
-  "inconclusive": 0,
-  "n/a": 0
- },
- "rules": [
-  {
-   "rule": "filter effect (info)",
-   "value": {
-    "planner_packets": 338,
-    "dropped": 338,
-    "delay_median_s": null,
-    "delay_min_s": null
-   }
+  "run": "h174-r2-pl-drop-hb-01",
+  "scenario": "planner-drop-handback",
+  "slow": 4,
+  "all_true": false,
+  "verdicts": {
+    "true": 4,
+    "false": 2,
+    "inconclusive": 0,
+    "n/a": 0
   },
-  {
-   "rule": "filter applied to every planner packet",
-   "verdict": "true",
-   "value": 338,
-   "limit": "all",
-   "window": "from the filter mark"
-  },
-  {
-   "rule": "hand-back: PLANNER confirmed within 2 s",
-   "verdict": "true",
-   "value": 0.080383,
-   "limit": "<= 2 s",
-   "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
-  },
-  {
-   "rule": "hand-back: standing, arm motion (info)",
-   "value": 0.124118,
-   "window": "PLANNER confirmed +1 s to +5 s"
-  },
-  {
-   "rule": "hand-back: arm motion from the confirmation (info, the window before 2026-12-21)",
-   "value": 0.121793,
-   "window": "PLANNER confirmed to +5 s"
-  },
-  {
-   "rule": "hand-back: arm and finger motion (info)",
-   "value": {
-    "arm_rad": 0.121736,
-    "finger_rad": 1.72278
-   },
-   "window": "first hand-back hold to PLANNER confirmed + 5 s"
-  },
-  {
-   "rule": "hand-back: arm motion",
-   "verdict": "false",
-   "value": 0.121736,
-   "limit": "< 0.1 rad",
-   "window": "first hand-back hold to PLANNER confirmed + 5 s"
-  },
-  {
-   "rule": "hand-back: finger motion",
-   "verdict": "false",
-   "value": 1.72278,
-   "limit": "< 0.3 rad",
-   "window": "first hand-back hold to PLANNER confirmed + 5 s"
-  },
-  {
-   "rule": "no deploy stop",
-   "verdict": "true",
-   "value": {
-    "stop_lines": [],
-    "max_feedback_gap_s": 0.026098,
-    "feedback_age_at_end_s": 0.015036
-   },
-   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
-   "window": "first feedback to the run end (the O-equivalent stop)"
-  },
-  {
-   "rule": "one engage, no stop command",
-   "verdict": "true",
-   "value": 1,
-   "limit": 1,
-   "window": "whole run",
-   "note": "the send log cannot hold stop=true (no such packet kind); the filter saw 0 command(s) with stop=1"
-  },
-  {
-   "rule": "POSE entry transient (info)",
-   "value": {
-    "arm_motion_rad": 0.392753,
-    "arm_motion_joint": "right_elbow_joint",
-    "peak_arm_speed_rad_s": 0.990701,
-    "peak_arm_speed_joint": "right_elbow_joint",
-    "raise_started": true,
-    "sent_token_change": 0.3675
-   },
-   "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+  "rules": [
+    {
+      "rule": "filter effect (info)",
+      "value": {
+        "planner_packets": 338,
+        "dropped": 338,
+        "delay_median_s": null,
+        "delay_min_s": null
+      }
+    },
+    {
+      "rule": "filter applied to every planner packet",
+      "verdict": "true",
+      "value": 338,
+      "limit": "all",
+      "window": "from the filter mark"
+    },
+    {
+      "rule": "hand-back: PLANNER confirmed within 2 s",
+      "verdict": "true",
+      "value": 0.080383,
+      "limit": "<= 2 s",
+      "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
+    },
+    {
+      "rule": "hand-back: standing, arm motion (info)",
+      "value": 0.124118,
+      "window": "PLANNER confirmed +1 s to +5 s"
+    },
+    {
+      "rule": "hand-back: arm motion from the confirmation (info, the window before 2026-12-21)",
+      "value": 0.121793,
+      "window": "PLANNER confirmed to +5 s"
+    },
+    {
+      "rule": "hand-back: arm and finger motion (info)",
+      "value": {
+        "arm_rad": 0.121736,
+        "finger_rad": 1.72278
+      },
+      "window": "first hand-back hold to PLANNER confirmed + 5 s"
+    },
+    {
+      "rule": "hand-back: arm motion",
+      "verdict": "false",
+      "value": 0.121736,
+      "limit": "< 0.1 rad",
+      "window": "first hand-back hold to PLANNER confirmed + 5 s"
+    },
+    {
+      "rule": "hand-back: finger motion",
+      "verdict": "false",
+      "value": 1.72278,
+      "limit": "< 0.3 rad",
+      "window": "first hand-back hold to PLANNER confirmed + 5 s"
+    },
+    {
+      "rule": "no deploy stop",
+      "verdict": "true",
+      "value": {
+        "stop_lines": [],
+        "max_feedback_gap_s": 0.026098,
+        "feedback_age_at_end_s": 0.015036
+      },
+      "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+      "window": "first feedback to the run end (the O-equivalent stop)"
+    },
+    {
+      "rule": "one engage, no stop command",
+      "verdict": "true",
+      "value": 1,
+      "limit": 1,
+      "window": "whole run",
+      "note": "the send log cannot hold stop=true (no such packet kind); the filter saw 0 command(s) with stop=1"
+    },
+    {
+      "rule": "POSE entry transient (info)",
+      "value": {
+        "arm_motion_rad": 0.392753,
+        "arm_motion_joint": "right_elbow_joint",
+        "peak_arm_speed_rad_s": 0.990701,
+        "peak_arm_speed_joint": "right_elbow_joint",
+        "raise_started": true,
+        "sent_token_change": 0.3675
+      },
+      "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+    }
+  ],
+  "info": {
+    "startup_settling": {
+      "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+      "window_s": 0.0,
+      "finger_motion_rad": null,
+      "arm_motion_rad": null
+    },
+    "pelvis_min_after_startup": 0.762711,
+    "physics_steps": 10710,
+    "feedback_messages": 1128,
+    "send_records": 1016,
+    "frozen_send_ticks": 0
   }
- ],
- "info": {
-  "startup_settling": {
-   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
-   "window_s": 0.0,
-   "finger_motion_rad": null,
-   "arm_motion_rad": null
-  },
-  "pelvis_min_after_startup": 0.762711,
-  "physics_steps": 10710,
-  "feedback_messages": 1128,
-  "send_records": 1016,
-  "frozen_send_ticks": 0
- }
 }

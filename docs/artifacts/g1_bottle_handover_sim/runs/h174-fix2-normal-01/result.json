@@ -1,224 +1,229 @@
 {
- "run": "h174-fix2-normal-01",
- "scenario": "normal",
- "slow": 4,
- "all_true": true,
- "verdicts": {
-  "true": 10,
-  "false": 0,
-  "inconclusive": 0,
-  "n/a": 0
- },
- "rules": [
-  {
-   "rule": "pace: POSE ticks the module drives that carry a new frame",
-   "verdict": "true",
-   "value": {
-    "ticks": 4758,
-    "share": 0.99979,
-    "two_misses_in_a_row": 0
-   },
-   "limit": ">= 0.99, never two misses in a row",
-   "window": "send log, ticks flagged driving in POSE (frozen ticks of the raise stop excluded)"
+  "run": "h174-fix2-normal-01",
+  "scenario": "normal",
+  "slow": 4,
+  "all_true": true,
+  "verdicts": {
+    "true": 10,
+    "false": 0,
+    "inconclusive": 0,
+    "n/a": 0
   },
-  {
-   "rule": "one pose packet per console tick in POSE",
-   "verdict": "true",
-   "value": {
-    "pose_ticks": 4836,
-    "ticks_not_one": 0
-   },
-   "limit": 0,
-   "window": "send log, ticks whose status mode is pose"
-  },
-  {
-   "rule": "send gaps: 99% <= 25 ms, none > 40 ms",
-   "verdict": "true",
-   "value": {
-    "gaps": 5237,
-    "p99_ms": 20.13892,
-    "max_ms": 20.258244,
-    "engage_to_first_packet_s": 2.499993,
-    "pose_only": {
-     "gaps": 4835,
-     "p99_ms": 20.138938,
-     "max_ms": 20.258244
+  "rules": [
+    {
+      "rule": "pace: POSE ticks the module drives that carry a new frame",
+      "verdict": "true",
+      "value": {
+        "ticks": 4758,
+        "share": 0.99979,
+        "two_misses_in_a_row": 0
+      },
+      "limit": ">= 0.99, never two misses in a row",
+      "window": "send log, ticks flagged driving in POSE (frozen ticks of the raise stop excluded)"
+    },
+    {
+      "rule": "one pose packet per console tick in POSE",
+      "verdict": "true",
+      "value": {
+        "pose_ticks": 4836,
+        "ticks_not_one": 0
+      },
+      "limit": 0,
+      "window": "send log, ticks whose status mode is pose"
+    },
+    {
+      "rule": "send gaps: 99% <= 25 ms, none > 40 ms",
+      "verdict": "true",
+      "value": {
+        "gaps": 5237,
+        "p99_ms": 20.13892,
+        "max_ms": 20.258244,
+        "engage_to_first_packet_s": 2.499993,
+        "pose_only": {
+          "gaps": 4835,
+          "p99_ms": 20.138938,
+          "max_ms": 20.258244
+        }
+      },
+      "limit": "p99 <= 25 ms, max <= 40 ms",
+      "window": "send log, consecutive ticks of one console run from the session's acceptance (all modes); before it the console has no packet to send after the engage (engage_to_first_packet_s)"
+    },
+    {
+      "rule": "every pose packet the console sends is at most one slew step from the previous one it sent",
+      "verdict": "true",
+      "value": {
+        "max_step": 0.05,
+        "pairs": 4837,
+        "exempt_planner_pairs": 51,
+        "exempt_max_step": 0.0
+      },
+      "limit": "<= 0.05",
+      "window": "send log, consecutive pose packets of one console run, from the first pose packet, to the run end",
+      "note": "pairs whose later packet was sent while the deploy's newest feedback reported PLANNER are exempt (the user, 2026-12-22): the deploy ignores pose packets there"
+    },
+    {
+      "rule": "deploy's echoed token moves at most two slew steps between consecutive feedback messages",
+      "verdict": "true",
+      "value": {
+        "max_step": 0.05,
+        "pairs": 4842,
+        "pose_entry_expected": true,
+        "pose_entries_recorded": 1,
+        "pose_entries_not_recorded": 0,
+        "pose_pairs_with_an_index_gap": 0
+      },
+      "limit": "<= 0.1",
+      "window": "feedback, consecutive indices, the later one in POSE (the PLANNER to POSE pair of a POSE entry included), from the first pose packet, to the run end",
+      "note": "inconclusive when a POSE entry's step was not recorded: its two messages are not consecutive indices, or the console sent a POSE command in the window and the feedback has no PLANNER to POSE pair"
+    },
+    {
+      "rule": "stop and resume in the raise",
+      "verdict": "true",
+      "value": {
+        "stage_at_stop": "raise",
+        "stop_call_to_first_frozen_tick_ms": 7.134728,
+        "frozen_ticks": 77,
+        "first_frozen_tick_repeats_last_packet": true,
+        "frozen_token_spread": 0.0,
+        "resume_step": 0.05,
+        "ready_after_resume": true
+      },
+      "limit": "frozen ticks repeat the last packet; resume step <= 0.05; READY reached",
+      "window": "send log, the block of frozen POSE ticks and its neighbours"
+    },
+    {
+      "rule": "3 trials run and scored",
+      "verdict": "true",
+      "value": {
+        "trials_started": 3,
+        "verdicts": [
+          [
+            0,
+            "success",
+            "",
+            "handover complete"
+          ],
+          [
+            1,
+            "success",
+            "",
+            "handover complete"
+          ],
+          [
+            2,
+            "fail",
+            "dropped the object",
+            "handover complete"
+          ]
+        ],
+        "person": [
+          [
+            "3953adf8-t0",
+            "from the hand"
+          ],
+          [
+            "3953adf8-t1",
+            "from the hand"
+          ],
+          [
+            "3953adf8-t2",
+            "after the trial (fallen)"
+          ]
+        ],
+        "scores": [
+          [
+            "3953adf8-t0",
+            "s",
+            "from the hand"
+          ],
+          [
+            "3953adf8-t1",
+            "s",
+            "from the hand"
+          ],
+          [
+            "3953adf8-t2",
+            "3",
+            "after the trial (fallen)"
+          ]
+        ]
+      },
+      "limit": 3,
+      "window": "whole run"
+    },
+    {
+      "rule": "normal lowering peak arm speed (reference for the slow lowering)",
+      "value": 2.473712,
+      "window": "finish_bottle_handover call to the first PLANNER command (7.7 s)"
+    },
+    {
+      "rule": "hand-back after finish: PLANNER confirmed within 2 s",
+      "verdict": "true",
+      "value": 0.101692,
+      "limit": "<= 2 s",
+      "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
+    },
+    {
+      "rule": "hand-back after finish: standing, arm motion (info)",
+      "value": 0.020565,
+      "window": "PLANNER confirmed +1 s to +5 s"
+    },
+    {
+      "rule": "hand-back after finish: arm motion from the confirmation (info, the window before 2026-12-21)",
+      "value": 0.104486,
+      "window": "PLANNER confirmed to +5 s"
+    },
+    {
+      "rule": "hand-back after finish: arm and finger motion (info)",
+      "value": {
+        "arm_rad": 0.10433,
+        "finger_rad": 0.022208
+      },
+      "window": "first hand-back hold to PLANNER confirmed + 5 s"
+    },
+    {
+      "rule": "no deploy stop",
+      "verdict": "true",
+      "value": {
+        "stop_lines": [],
+        "max_feedback_gap_s": 0.026755,
+        "feedback_age_at_end_s": 0.002711
+      },
+      "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+      "window": "first feedback to the run end (the O-equivalent stop)"
+    },
+    {
+      "rule": "one engage, no stop command",
+      "verdict": "true",
+      "value": 1,
+      "limit": 1,
+      "window": "whole run",
+      "note": "the send log cannot hold stop=true (no such packet kind)"
+    },
+    {
+      "rule": "POSE entry transient (info)",
+      "value": {
+        "arm_motion_rad": 0.389893,
+        "arm_motion_joint": "right_elbow_joint",
+        "peak_arm_speed_rad_s": 1.01974,
+        "peak_arm_speed_joint": "right_elbow_joint",
+        "raise_started": true,
+        "sent_token_change": 0.3675
+      },
+      "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
     }
-   },
-   "limit": "p99 <= 25 ms, max <= 40 ms",
-   "window": "send log, consecutive ticks of one console run from the session's acceptance (all modes); before it the console has no packet to send after the engage (engage_to_first_packet_s)"
-  },
-  {
-   "rule": "every pose packet the console sends is at most one slew step from the previous one it sent",
-   "verdict": "true",
-   "value": {
-    "max_step": 0.05,
-    "pairs": 4837,
-    "exempt_planner_pairs": 51,
-    "exempt_max_step": 0.0
-   },
-   "limit": "<= 0.05",
-   "window": "send log, consecutive pose packets of one console run, from the first pose packet, to the run end",
-   "note": "pairs whose later packet was sent while the deploy's newest feedback reported PLANNER are exempt (the user, 2026-12-22): the deploy ignores pose packets there"
-  },
-  {
-   "rule": "deploy's echoed token moves at most two slew steps between consecutive feedback messages",
-   "verdict": "true",
-   "value": {
-    "max_step": 0.05,
-    "pairs": 4841
-   },
-   "limit": "<= 0.1",
-   "window": "feedback, consecutive indices both in POSE, from the first pose packet, to the run end"
-  },
-  {
-   "rule": "stop and resume in the raise",
-   "verdict": "true",
-   "value": {
-    "stage_at_stop": "raise",
-    "stop_call_to_first_frozen_tick_ms": 7.134728,
-    "frozen_ticks": 77,
-    "first_frozen_tick_repeats_last_packet": true,
-    "frozen_token_spread": 0.0,
-    "resume_step": 0.05,
-    "ready_after_resume": true
-   },
-   "limit": "frozen ticks repeat the last packet; resume step <= 0.05; READY reached",
-   "window": "send log, the block of frozen POSE ticks and its neighbours"
-  },
-  {
-   "rule": "3 trials run and scored",
-   "verdict": "true",
-   "value": {
-    "trials_started": 3,
-    "verdicts": [
-     [
-      0,
-      "success",
-      "",
-      "handover complete"
-     ],
-     [
-      1,
-      "success",
-      "",
-      "handover complete"
-     ],
-     [
-      2,
-      "fail",
-      "dropped the object",
-      "handover complete"
-     ]
-    ],
-    "person": [
-     [
-      "3953adf8-t0",
-      "from the hand"
-     ],
-     [
-      "3953adf8-t1",
-      "from the hand"
-     ],
-     [
-      "3953adf8-t2",
-      "after the trial (fallen)"
-     ]
-    ],
-    "scores": [
-     [
-      "3953adf8-t0",
-      "s",
-      "from the hand"
-     ],
-     [
-      "3953adf8-t1",
-      "s",
-      "from the hand"
-     ],
-     [
-      "3953adf8-t2",
-      "3",
-      "after the trial (fallen)"
-     ]
-    ]
-   },
-   "limit": 3,
-   "window": "whole run"
-  },
-  {
-   "rule": "normal lowering peak arm speed (reference for the slow lowering)",
-   "value": 2.473712,
-   "window": "finish_bottle_handover call to the first PLANNER command (7.7 s)"
-  },
-  {
-   "rule": "hand-back after finish: PLANNER confirmed within 2 s",
-   "verdict": "true",
-   "value": 0.101692,
-   "limit": "<= 2 s",
-   "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
-  },
-  {
-   "rule": "hand-back after finish: standing, arm motion (info)",
-   "value": 0.020565,
-   "window": "PLANNER confirmed +1 s to +5 s"
-  },
-  {
-   "rule": "hand-back after finish: arm motion from the confirmation (info, the window before 2026-12-21)",
-   "value": 0.104486,
-   "window": "PLANNER confirmed to +5 s"
-  },
-  {
-   "rule": "hand-back after finish: arm and finger motion (info)",
-   "value": {
-    "arm_rad": 0.10433,
-    "finger_rad": 0.022208
-   },
-   "window": "first hand-back hold to PLANNER confirmed + 5 s"
-  },
-  {
-   "rule": "no deploy stop",
-   "verdict": "true",
-   "value": {
-    "stop_lines": [],
-    "max_feedback_gap_s": 0.026755,
-    "feedback_age_at_end_s": 0.002711
-   },
-   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
-   "window": "first feedback to the run end (the O-equivalent stop)"
-  },
-  {
-   "rule": "one engage, no stop command",
-   "verdict": "true",
-   "value": 1,
-   "limit": 1,
-   "window": "whole run",
-   "note": "the send log cannot hold stop=true (no such packet kind)"
-  },
-  {
-   "rule": "POSE entry transient (info)",
-   "value": {
-    "arm_motion_rad": 0.389893,
-    "arm_motion_joint": "right_elbow_joint",
-    "peak_arm_speed_rad_s": 1.01974,
-    "peak_arm_speed_joint": "right_elbow_joint",
-    "raise_started": true,
-    "sent_token_change": 0.3675
-   },
-   "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+  ],
+  "info": {
+    "startup_settling": {
+      "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+      "window_s": 0.0,
+      "finger_motion_rad": null,
+      "arm_motion_rad": null
+    },
+    "pelvis_min_after_startup": 0.763165,
+    "physics_steps": 23489,
+    "feedback_messages": 5349,
+    "send_records": 5250,
+    "frozen_send_ticks": 77
   }
- ],
- "info": {
-  "startup_settling": {
-   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
-   "window_s": 0.0,
-   "finger_motion_rad": null,
-   "arm_motion_rad": null
-  },
-  "pelvis_min_after_startup": 0.763165,
-  "physics_steps": 23489,
-  "feedback_messages": 5349,
-  "send_records": 5250,
-  "frozen_send_ticks": 77
- }
 }
