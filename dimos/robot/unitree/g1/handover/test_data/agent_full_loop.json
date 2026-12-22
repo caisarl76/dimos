@@ -1,0 +1,98 @@
+{
+  "responses": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "prepare_bottle_handover",
+          "args": {},
+          "id": "call_1",
+          "type": "tool_call"
+        }
+      ]
+    },
+    {
+      "content": "Raising the arm; I will tell you when it is ready.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "The arm is ready. Put the case and the bottle in place, then tell me how many to hand over.",
+      "tool_calls": []
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "start_bottle_handover",
+          "args": {
+            "count": 2,
+            "ready_id": "m1-r1"
+          },
+          "id": "call_2",
+          "type": "tool_call"
+        }
+      ]
+    },
+    {
+      "content": "Handing over 2 bottles.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Noted.",
+      "tool_calls": []
+    },
+    {
+      "content": "Both trials are done. Tell me when the case is gone and I will lower the arm.",
+      "tool_calls": []
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "finish_bottle_handover",
+          "args": {
+            "ready_id": "m1-r2"
+          },
+          "id": "call_3",
+          "type": "tool_call"
+        }
+      ]
+    },
+    {
+      "content": "Lowering the arm.",
+      "tool_calls": []
+    },
+    {
+      "content": "The arm is down; the robot is back with the planner.",
+      "tool_calls": []
+    }
+  ]
+}

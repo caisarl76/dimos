@@ -1,0 +1,106 @@
+{
+ "run": "h174-r2-pl-drop-rs-hb-01",
+ "scenario": "planner-drop-restart-handback",
+ "slow": 4,
+ "all_true": false,
+ "verdicts": {
+  "true": 2,
+  "false": 2,
+  "inconclusive": 5,
+  "n/a": 0
+ },
+ "rules": [
+  {
+   "rule": "filter effect (info)",
+   "value": {
+    "planner_packets": 0,
+    "dropped": 0,
+    "delay_median_s": null,
+    "delay_min_s": null
+   }
+  },
+  {
+   "rule": "filter applied to every planner packet",
+   "verdict": "false",
+   "value": 0,
+   "limit": "all",
+   "window": "from the filter mark"
+  },
+  {
+   "rule": "restart window: arm motion",
+   "verdict": "inconclusive",
+   "value": null,
+   "limit": "< 0.1 rad",
+   "window": "kill to 5.5 s after the restarted console's first packet"
+  },
+  {
+   "rule": "restart window: finger motion",
+   "verdict": "inconclusive",
+   "value": null,
+   "limit": "< 0.3 rad",
+   "window": "kill to 5.5 s after the restarted console's first packet"
+  },
+  {
+   "rule": "hand-back: PLANNER confirmed within 2 s",
+   "verdict": "inconclusive",
+   "value": "no PLANNER confirmation",
+   "limit": null,
+   "window": ""
+  },
+  {
+   "rule": "hand-back: arm motion",
+   "verdict": "inconclusive",
+   "value": null,
+   "limit": "< 0.1 rad",
+   "window": "first hand-back hold to PLANNER confirmed + 5 s"
+  },
+  {
+   "rule": "hand-back: finger motion",
+   "verdict": "inconclusive",
+   "value": null,
+   "limit": "< 0.3 rad",
+   "window": "first hand-back hold to PLANNER confirmed + 5 s"
+  },
+  {
+   "rule": "no deploy stop",
+   "verdict": "true",
+   "value": {
+    "stop_lines": [],
+    "max_feedback_gap_s": 0.027115,
+    "feedback_age_at_end_s": 0.005799
+   },
+   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+   "window": "first feedback to the run end (the O-equivalent stop)"
+  },
+  {
+   "rule": "one engage, no stop command",
+   "verdict": "true",
+   "value": 1,
+   "limit": 1,
+   "window": "whole run",
+   "note": "the send log cannot hold stop=true (no such packet kind); the filter saw 0 command(s) with stop=1"
+  },
+  {
+   "rule": "scenario ran to its end",
+   "verdict": "false",
+   "value": [
+    "scenario: ScenarioError: READY: frozen (guard: interrupted: incompatible_controller_telemetry) for 20 s while waiting; the scenario cannot continue"
+   ],
+   "limit": null,
+   "window": ""
+  }
+ ],
+ "info": {
+  "startup_settling": {
+   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+   "window_s": 0.0,
+   "finger_motion_rad": null,
+   "arm_motion_rad": null
+  },
+  "pelvis_min_after_startup": 0.787092,
+  "physics_steps": 10335,
+  "feedback_messages": 1175,
+  "send_records": 1055,
+  "frozen_send_ticks": 1036
+ }
+}

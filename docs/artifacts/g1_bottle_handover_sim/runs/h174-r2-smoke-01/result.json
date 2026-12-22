@@ -1,0 +1,116 @@
+{
+ "run": "h174-r2-smoke-01",
+ "scenario": "smoke",
+ "slow": 4,
+ "all_true": true,
+ "verdicts": {
+  "true": 6,
+  "false": 0,
+  "inconclusive": 0,
+  "n/a": 0
+ },
+ "rules": [
+  {
+   "rule": "POSE confirmed",
+   "verdict": "true",
+   "value": {
+    "console_line": true,
+    "command_to_feedback_s": 0.037656
+   },
+   "limit": "confirmed",
+   "window": "first POSE command to the first feedback with planner_reference_active = 0"
+  },
+  {
+   "rule": "hand-back after finish: PLANNER confirmed within 2 s",
+   "verdict": "true",
+   "value": 0.057892,
+   "limit": "<= 2 s",
+   "window": "deploy receipt of the first PLANNER command to the first feedback with planner_reference_active = 1"
+  },
+  {
+   "rule": "hand-back after finish: standing, arm motion (info)",
+   "value": 0.071888,
+   "window": "PLANNER confirmed +1 s to +5 s"
+  },
+  {
+   "rule": "hand-back after finish: arm motion from the confirmation (info, the window before 2026-12-21)",
+   "value": 0.115521,
+   "window": "PLANNER confirmed to +5 s"
+  },
+  {
+   "rule": "hand-back after finish: arm and finger motion (info)",
+   "value": {
+    "arm_rad": 0.115393,
+    "finger_rad": 0.015392
+   },
+   "window": "first hand-back hold to PLANNER confirmed + 5 s"
+  },
+  {
+   "rule": "every pose packet the console sends is at most one slew step from the previous one it sent",
+   "verdict": "true",
+   "value": {
+    "max_step": 0.05,
+    "pairs": 571,
+    "exempt_planner_pairs": 50,
+    "exempt_max_step": 0.0625
+   },
+   "limit": "<= 0.05",
+   "window": "send log, consecutive pose packets of one console run, from the first pose packet, to the run end",
+   "note": "pairs whose later packet was sent while the deploy's newest feedback reported PLANNER are exempt (the user, 2026-12-22): the deploy ignores pose packets there"
+  },
+  {
+   "rule": "deploy's echoed token moves at most two slew steps between consecutive feedback messages",
+   "verdict": "true",
+   "value": {
+    "max_step": 0.05,
+    "pairs": 572
+   },
+   "limit": "<= 0.1",
+   "window": "feedback, consecutive indices both in POSE, from the first pose packet, to the run end"
+  },
+  {
+   "rule": "no deploy stop",
+   "verdict": "true",
+   "value": {
+    "stop_lines": [],
+    "max_feedback_gap_s": 0.024813,
+    "feedback_age_at_end_s": 0.01058
+   },
+   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+   "window": "first feedback to the run end (the O-equivalent stop)"
+  },
+  {
+   "rule": "one engage, no stop command",
+   "verdict": "true",
+   "value": 1,
+   "limit": 1,
+   "window": "whole run",
+   "note": "the send log cannot hold stop=true (no such packet kind)"
+  },
+  {
+   "rule": "POSE entry transient (info)",
+   "value": {
+    "arm_motion_rad": 0.622222,
+    "arm_motion_joint": "right_wrist_roll_joint",
+    "peak_arm_speed_rad_s": 4.037007,
+    "peak_arm_speed_joint": "right_wrist_roll_joint",
+    "raise_started": true,
+    "sent_token_change": 0.3675
+   },
+   "window": "first feedback with planner_reference_active = 0 after PLANNER, to +1.0 s"
+  }
+ ],
+ "info": {
+  "startup_settling": {
+   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+   "window_s": 0.0,
+   "finger_motion_rad": null,
+   "arm_motion_rad": null
+  },
+  "pelvis_min_after_startup": 0.762475,
+  "physics_steps": 9553,
+  "feedback_messages": 931,
+  "send_records": 813,
+  "frozen_send_ticks": 0
+ }
+}

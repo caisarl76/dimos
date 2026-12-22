@@ -1,0 +1,100 @@
+{
+ "run": "kill-planner-case-out-01",
+ "scenario": "kill-planner-case-out",
+ "slow": 3,
+ "all_true": true,
+ "verdicts": {
+  "true": 7,
+  "false": 0,
+  "inconclusive": 0,
+  "n/a": 1
+ },
+ "rules": [
+  {
+   "rule": "recovery took the row's path",
+   "verdict": "true",
+   "value": {
+    "recovery_pose_ticks": 0,
+    "kill_to_loss_s": 1.037963
+   },
+   "limit": 0,
+   "window": "send log: recovery pose ticks from the lowering start (loss for hold rows) to the first PLANNER command"
+  },
+  {
+   "rule": "first recovery packet within the slew limit of the last one",
+   "verdict": "n/a",
+   "value": {
+    "last": "pose",
+    "first_recovery": "planner hold"
+   },
+   "limit": "<= 0.05",
+   "window": "send log",
+   "note": "a pose packet cannot be compared with a planner hold; for the `planner` row the rule does not apply (the user, 2026-12-21); the arm motion during the hold is judged by the hold rule"
+  },
+  {
+   "rule": "hold: pelvis height change",
+   "verdict": "true",
+   "value": 0.000949,
+   "limit": "< 0.02 m",
+   "window": "hold (16.1 s)"
+  },
+  {
+   "rule": "hold: arm joint speed",
+   "verdict": "true",
+   "value": 0.248098,
+   "limit": "< 0.5 rad/s",
+   "window": "hold (16.1 s)"
+  },
+  {
+   "rule": "hold: arm motion (info)",
+   "value": 0.073925,
+   "window": "hold (16.1 s)"
+  },
+  {
+   "rule": "pelvis above 0.70 m",
+   "verdict": "true",
+   "value": 0.786839,
+   "limit": "> 0.70",
+   "window": "startup +3 s to end"
+  },
+  {
+   "rule": "no case contact",
+   "verdict": "true",
+   "value": 0,
+   "limit": 0,
+   "window": "case removal to the run end (physics steps with a robot-case contact)"
+  },
+  {
+   "rule": "no deploy stop",
+   "verdict": "true",
+   "value": {
+    "stop_lines": [],
+    "max_feedback_gap_s": 0.024559,
+    "feedback_age_at_end_s": 0.008839
+   },
+   "limit": "no stop line; feedback gap <= 0.5 s; feedback until the end",
+   "window": "first feedback to the run end (the O-equivalent stop)"
+  },
+  {
+   "rule": "one engage, no stop command",
+   "verdict": "true",
+   "value": 1,
+   "limit": 1,
+   "window": "whole run",
+   "note": "the send log cannot hold stop=true (no such packet kind)"
+  }
+ ],
+ "info": {
+  "startup_settling": {
+   "window": "startup receipt +3 s to the first console packet after the engage (at most +10 s)",
+   "window_s": 0.0,
+   "finger_motion_rad": null,
+   "arm_motion_rad": null
+  },
+  "pelvis_min_after_startup": 0.786839,
+  "physics_steps": 9524,
+  "feedback_messages": 999,
+  "send_records": 872,
+  "frozen_send_ticks": 0
+ }
+}

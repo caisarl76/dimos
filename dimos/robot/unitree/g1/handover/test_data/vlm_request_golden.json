@@ -1,0 +1,305 @@
+{
+ "source": "/home/jihun/work/VoLoAgent/.worktrees/g1-harness d3abce5 RearmMonitor + cli._vlm_call; snapshot from native 6a92e49",
+ "base_url": "http://vlm.test/v1",
+ "model": "test-model",
+ "now": 100.0,
+ "timestamp": 1234.5,
+ "cameras": [
+  {
+   "name": "raw_jpeg",
+   "message_hex": "82aa74696d657374616d707381a865676f5f76696577cb40934a0000000000a6696d6167657381a865676f5f76696577c504d1ffd8ffe000104a46494600010100000100010000ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffdb00430103040405040509050509140d0b0d1414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414ffc00011080030004003012200021101031101ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03010002110311003f00fcd4b6f0ff004f96b5edbc3fd3e5aed6d7c3fd3e5ad6b5f0ff004f96b0c0665b6a73d1c51c5db787fa7cb5ad6be1fe9f2d7d0df023e19683e295d68eb7a7fdb3ecfe4793fbd78f6eef3377dd619ced1d7d2bd6d7e06f8213a68807fdbd4fff00c5d74d7f11b0193626584af09b946d771516b549f592efd8cab71361f0555d1a91936adb256d55fba3e34b5f0ff4f96b5ed7c3fd3e5afae97e0c78353a68c07fdbccdffc5d7885b787fa7cb5fa9f0771e60f895d55848ce3ecf96fcc92bf35ed6b4a5fcaefb743e9728cfe8e66e6a8a6b96d7bdbadfb37d8e2ad7c3fd3e5ad7b6f0ff4f96bb5b6f0ff004f96b5ad7c3fd3e5afde701996da9f6d4714796daf87fa7cb5af6de1fe9f2d76b6be1fe9f2d6b5af87fa7cb5fe6ae0332db53f9ea8e28d7f821a7fd81758e31bbc9fd3ccff001af50ae3bc17145a3add79a4a79bb31f2939c6ef4fad75497d03fdd727fe027fc2be5f3ac3e27199854ad4a9ca49f2ea937f652e87838fa756b626538c5b4edd1f644f5e4f6be1fe9f2d7ab2387fbb93f81aa96de1fe9f2d7eb3e19471196cf14ebd39439b92d74d5edcfb5fd4fa8e195530ceafb48b57e5dd5bb9c55af87fa7cb5af6be1fe9f2d76b6de1fe9f2d6b5af87fa7cb5fd4980ccb6d4fd328e28f2db5f0ff004f96b5adbc3fd3e5aed6d7c3fd3e5ad7b5f0ff004f96bfcd6c0665b6a7f3d51c51c55b787fa7cbfa56b5af87fa7cb5dadaf87fa7cb5af6be1fe9f2d7e8d80ccb6d4f768e28e2ad7c3fd3e5ad6b5f0ff4f96bb5b5f0ff004f96b5edbc3fd3e5afd1f01996da9eed1c51c55af87fa7cb5ad6be1fe9f2d76b6de1fe9f2d6bdaf87fa7cb5fa3e0332db53dda38a3ffd9"
+  },
+  {
+   "name": "base64_jpeg",
+   "message_hex": "82aa74696d657374616d707381a865676f5f76696577cb40934a0000000000a6696d6167657381a865676f5f76696577da066c2f396a2f34414151536b5a4a5267414241514141415141424141442f3277424441414d4341674d4341674d4441774d4541774d45425167464251514542516f484277594944416f4d4441734b4377734e44684951445134524467734c4542595145524d55465255564441385847425955474249554652542f3277424441514d454241554542516b4642516b554451734e464251554642515546425155464251554642515546425155464251554642515546425155464251554642515546425155464251554642515546425155464251554642542f7741415243414177414541444153494141684542417845422f38514148774141415155424151454241514541414141414141414141414543417751464267634943516f4c2f3851417452414141674544417749454177554642415141414146394151494441415152425249684d5545474531466842794a7846444b426b61454949304b78775256533066416b4d324a7967676b4b4668635947526f6c4a69636f4b536f304e5459334f446b3651305246526b644953557054564656575631685a576d4e6b5a575a6e61476c7163335231646e643465587144684957476834694a69704b546c4a57576c35695a6d714b6a704b576d7036697071724b7a744c57327437693575734c44784d584778386a4a79744c54314e585731396a5a32754869342b546c3575666f3665727838765030396662332b506e362f38514148774541417745424151454241514542415141414141414141414543417751464267634943516f4c2f385141745245414167454342415144424163464241514141514a3341414543417845454253457842684a425551646863524d694d6f454946454b526f62484243534d7a55764156596e4c524368596b4e4f456c3852635947526f6d4a7967704b6a55324e7a67354f6b4e4552555a4853456c4b55315256566c64595756706a5a47566d5a326870616e4e3064585a3365486c36676f4f456859614869496d4b6b704f556c5a61586d4a6d616f714f6b7061616e714b6d7173724f3074626133754c6d367773504578636248794d6e4b3074505531646258324e6e613475506b3565626e364f6e7138765030396662332b506e362f396f4144414d42414149524178454150774438314c62772f7742506c72587476442f543561375731385039506c72577466442f41452b57734d426d5732707a30635563586265482b6e7931725776682f70387466513377492b4757672b4b56316f3633702f327a375035486b2f76586a3237764d336664595a7a74485830723174666762344954706f67482f6231502f7744463130312f4562415a4e695a59537643626c473133465261315366575337396a4b74784e6838465664477047546174736c625658376f2b4e4c58772f302b57746531385039506c72363658344d65445536614d422f32387a662f463134686265482b6e79312b703848636559506956315668497a6a37506c767a4a4b2f4e653172536c2f4b3737644436584b4d2f6f356d3571696d75573137323633374e396a697258772f302b57746532385039506c72746262772f7742506c72577466442f5435612f6563426d57327039745278523562612b482b6e7931723233682f7038746472612b482b6e7931725776682f70387466357134444d7474542b65714f4b4e6634496166396758574f4d62764a2f547a5038414776554b3437775846466f3633586d6b7035757a48796b35787539507258564a665150393179662b416e2f43766c3836772b4a786d59564b314b6e4b53664c716b33396c4c6f65446a36645774695a546a46744f3352396b54313550612b482b6e793136736a682f7535503447716c74346636664c58367a345a527847577a78547230355135755331303165335074663150714f475655777a712b306931666c33567535785672346636664c5776612b482b6e7931327474346636664c5774612b482b6e79312f556d417a4c62552f544b4f4b504c6258772f7742506c72577476442f543561375731385039506c72587466442f41452b5776383173426d5732702f5056484648465733682f7038763656725776682f7038746472612b482b6e7931723276682f703874666f32417a4c625539326a696a697258772f302b57746131385039506c72746258772f7742506c72587476442f5435612f5238426d5732703774484648465776682f703874613172346636664c58613233682f703874613972346636664c583650674d79323150646f346f2f2f5a"
+  }
+ ],
+ "cases": [
+  {
+   "camera": "raw_jpeg",
+   "step": "bottle",
+   "replies": [
+    "{\"bottle_upright_on_case\": true, \"hand_at_bottle\": false}"
+   ],
+   "bodies": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bbw/wDd4rVtvD/3fkrtrTw/935K1bXw/wDd+SscBmO2pz0cUcZbaB93itW08P8A3fkr6H+BPwz0LxUNbOt6f9s8j7P5P754sZ8zd0Zc7tq/e/u160Pgb4Ij6aIF/wC3qf8A+Lret4iYLKMQ8PWhJtdrf5mNTiWhhKjpzTbR8bWvh/7vy1r2vh/7vFfXK/BnwdH00YD/ALeJv/i68PtvD/3fkr9U4P46wvETqRwya5bXv5/N9j6XKM9pZi5KkrW3ucZa+H/u8Vq23h/7vFdtbeH/ALvFatp4f+78lfvGAzHbU+3o4o8utfD/AN3ite28P/d4rtbXw/8Ad+Sta08P/d+Sv81sBmW2p/PVHFGv8ENP/s8avxtz5P6eb/8AFV6hXG+CoYtHF15pKebsxwzbsbvT/errEvoG+45b8G/+Jr5fOMPiMZjZ1aUG07fkeDjqdStiHOKuiavJ7Tw/93ivV0YSfdy34Gqdt4f+78tfrPhpGtls6/toOF7Wv8z6jhpVMM6nOrXscVaeH/u8Vr2nh/7vyV2tt4f+78la1p4f+7xX9S4DMttT9No4o8ttfD/3eK1rbw/935K7W18P/d+Sti08P/d4r/NbAZjtqfzzRxRxNt4f9v0rWtPD/wB35K7W18P/AHeK2LTw/wDd+Sv0TAZjtqe5RxRxNp4f+7xWtaeH/u8V2tr4f+78lbFt4f8Au/JX6RgMx21Peo4o4m18P/d+Sta08P8A3fkrtbbw/wDd+Wti18P/AHeK/SMBmO2p7tHFH//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot looking down at a black case. Answer only with JSON {\"bottle_upright_on_case\": true|false, \"hand_at_bottle\": true|false}. bottle_upright_on_case is true only if a drink bottle stands upright on top of the black case (not lying down, not held, not on the floor). hand_at_bottle is true if any robot or human hand touches or holds a bottle."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    }
+   ],
+   "decision": {
+    "outcome": "yes",
+    "reason": "bottle",
+    "complete": false
+   }
+  },
+  {
+   "camera": "raw_jpeg",
+   "step": "empty",
+   "replies": [
+    "{\"bottle_upright_on_case\": false, \"hand_at_bottle\": false}",
+    "{\"object_on_case\": false}"
+   ],
+   "bodies": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bbw/wDd4rVtvD/3fkrtrTw/935K1bXw/wDd+SscBmO2pz0cUcZbaB93itW08P8A3fkr6H+BPwz0LxUNbOt6f9s8j7P5P754sZ8zd0Zc7tq/e/u160Pgb4Ij6aIF/wC3qf8A+Lret4iYLKMQ8PWhJtdrf5mNTiWhhKjpzTbR8bWvh/7vy1r2vh/7vFfXK/BnwdH00YD/ALeJv/i68PtvD/3fkr9U4P46wvETqRwya5bXv5/N9j6XKM9pZi5KkrW3ucZa+H/u8Vq23h/7vFdtbeH/ALvFatp4f+78lfvGAzHbU+3o4o8utfD/AN3ite28P/d4rtbXw/8Ad+Sta08P/d+Sv81sBmW2p/PVHFGv8ENP/s8avxtz5P6eb/8AFV6hXG+CoYtHF15pKebsxwzbsbvT/errEvoG+45b8G/+Jr5fOMPiMZjZ1aUG07fkeDjqdStiHOKuiavJ7Tw/93ivV0YSfdy34Gqdt4f+78tfrPhpGtls6/toOF7Wv8z6jhpVMM6nOrXscVaeH/u8Vr2nh/7vyV2tt4f+78la1p4f+7xX9S4DMttT9No4o8ttfD/3eK1rbw/935K7W18P/d+Sti08P/d4r/NbAZjtqfzzRxRxNt4f9v0rWtPD/wB35K7W18P/AHeK2LTw/wDd+Sv0TAZjtqe5RxRxNp4f+7xWtaeH/u8V2tr4f+78lbFt4f8Au/JX6RgMx21Peo4o4m18P/d+Sta08P8A3fkrtbbw/wDd+Wti18P/AHeK/SMBmO2p7tHFH//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot looking down at a black case. Answer only with JSON {\"bottle_upright_on_case\": true|false, \"hand_at_bottle\": true|false}. bottle_upright_on_case is true only if a drink bottle stands upright on top of the black case (not lying down, not held, not on the floor). hand_at_bottle is true if any robot or human hand touches or holds a bottle."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    },
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bbw/wDd4rVtvD/3fkrtrTw/935K1bXw/wDd+SscBmO2pz0cUcZbaB93itW08P8A3fkr6H+BPwz0LxUNbOt6f9s8j7P5P754sZ8zd0Zc7tq/e/u160Pgb4Ij6aIF/wC3qf8A+Lret4iYLKMQ8PWhJtdrf5mNTiWhhKjpzTbR8bWvh/7vy1r2vh/7vFfXK/BnwdH00YD/ALeJv/i68PtvD/3fkr9U4P46wvETqRwya5bXv5/N9j6XKM9pZi5KkrW3ucZa+H/u8Vq23h/7vFdtbeH/ALvFatp4f+78lfvGAzHbU+3o4o8utfD/AN3ite28P/d4rtbXw/8Ad+Sta08P/d+Sv81sBmW2p/PVHFGv8ENP/s8avxtz5P6eb/8AFV6hXG+CoYtHF15pKebsxwzbsbvT/errEvoG+45b8G/+Jr5fOMPiMZjZ1aUG07fkeDjqdStiHOKuiavJ7Tw/93ivV0YSfdy34Gqdt4f+78tfrPhpGtls6/toOF7Wv8z6jhpVMM6nOrXscVaeH/u8Vr2nh/7vyV2tt4f+78la1p4f+7xX9S4DMttT9No4o8ttfD/3eK1rbw/935K7W18P/d+Sti08P/d4r/NbAZjtqfzzRxRxNt4f9v0rWtPD/wB35K7W18P/AHeK2LTw/wDd+Sv0TAZjtqe5RxRxNp4f+7xWtaeH/u8V2tr4f+78lbFt4f8Au/JX6RgMx21Peo4o4m18P/d+Sta08P8A3fkrtbbw/wDd+Wti18P/AHeK/SMBmO2p7tHFH//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot looking down at a black case. The case has a built-in carrying handle and white labels on its lid; they are part of the case. Answer only with JSON {\"object_on_case\": true|false}. object_on_case is true if a bottle or any other loose object stands or lies on top of the black case."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    }
+   ],
+   "decision": {
+    "outcome": "yes",
+    "reason": "empty",
+    "complete": false
+   }
+  },
+  {
+   "camera": "raw_jpeg",
+   "step": "taken",
+   "replies": [
+    "{\"bottle_on_robot_hand\": false}"
+   ],
+   "bodies": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bbw/wDd4rVtvD/3fkrtrTw/935K1bXw/wDd+SscBmO2pz0cUcZbaB93itW08P8A3fkr6H+BPwz0LxUNbOt6f9s8j7P5P754sZ8zd0Zc7tq/e/u160Pgb4Ij6aIF/wC3qf8A+Lret4iYLKMQ8PWhJtdrf5mNTiWhhKjpzTbR8bWvh/7vy1r2vh/7vFfXK/BnwdH00YD/ALeJv/i68PtvD/3fkr9U4P46wvETqRwya5bXv5/N9j6XKM9pZi5KkrW3ucZa+H/u8Vq23h/7vFdtbeH/ALvFatp4f+78lfvGAzHbU+3o4o8utfD/AN3ite28P/d4rtbXw/8Ad+Sta08P/d+Sv81sBmW2p/PVHFGv8ENP/s8avxtz5P6eb/8AFV6hXG+CoYtHF15pKebsxwzbsbvT/errEvoG+45b8G/+Jr5fOMPiMZjZ1aUG07fkeDjqdStiHOKuiavJ7Tw/93ivV0YSfdy34Gqdt4f+78tfrPhpGtls6/toOF7Wv8z6jhpVMM6nOrXscVaeH/u8Vr2nh/7vyV2tt4f+78la1p4f+7xX9S4DMttT9No4o8ttfD/3eK1rbw/935K7W18P/d+Sti08P/d4r/NbAZjtqfzzRxRxNt4f9v0rWtPD/wB35K7W18P/AHeK2LTw/wDd+Sv0TAZjtqe5RxRxNp4f+7xWtaeH/u8V2tr4f+78lbFt4f8Au/JX6RgMx21Peo4o4m18P/d+Sta08P8A3fkrtbbw/wDd+Wti18P/AHeK/SMBmO2p7tHFH//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot. Answer only with JSON {\"bottle_on_robot_hand\": true|false}. bottle_on_robot_hand is true if a drink bottle rests on or is held by the robot's own hand (the black and silver metal gripper), including while a person touches it; false if the robot's hand is empty or not visible."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    }
+   ],
+   "decision": {
+    "outcome": "yes",
+    "reason": "taken",
+    "complete": false
+   }
+  },
+  {
+   "camera": "base64_jpeg",
+   "step": "bottle",
+   "replies": [
+    "{\"bottle_upright_on_case\": true, \"hand_at_bottle\": false}"
+   ],
+   "bodies": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bPQ/u8VvWWh/d+SumsND4+5W5YaHyvFYQrHNl+abanOWWg7tua3bPRshQF3V7T8Fvh7ofiL+1/7YsvtX2fyfJ/eOmM+Zu6Mud21fvf3a9Qj+EfhCFVI0cf+BVx/8XWU82p0J8kkzpr+JmByXEvC1oScla7SVvzPmSy0QsVAOGroLLRG2rhflr6Dh+GfhpXUjSAvP/PxN/8AF159YaKWRBjtXp4LMYYpvk6H65wV4g4PiWVSOFUlyWvfz+b7HNWWh/d4res9D+7xXT2Wh/d+Wt6y0P7vy17kKx/Q2X5ptqfN1lof3eK3rHQ/u/LXTWWh/d4restD+78lfnMKx/lpl+abamt8ItP+xpqnG3d5P6eb/wDFV6E2VLDNc34Vt4tNS43uV83Zj5GbOM+n+9XSIwbbsJb8G/8Aia8vERnOq2kfIZ5hsTjcfOrTg2nbW3kSIvK7X/irl9P0Mqq4HauthsZJJcoh2/8AAq17DQzsUAfNXrZVejz3XY/Y/CyOIyyeIdeDhfltfTuc1ZaH935a3rLQ/u/LXT2Wh/d4resND+7xX1EKx/W+X5ptqfN1jof3eK3rLQ/u/JXTWOh9PlrestD+7xX5zCsf5a5fmm2pzNloP3eP0restD+78tdNZaH93it6x0P7vyV3xrH6bl+abanNWOh/d+Wt2x0P7vFdNY6H0+WugsdD6fJXbCsfp+X5ntqcxZaH935K3rLQ/u8V09lof3flresdD+7xXfCsfp+X5ptqf//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot looking down at a black case. Answer only with JSON {\"bottle_upright_on_case\": true|false, \"hand_at_bottle\": true|false}. bottle_upright_on_case is true only if a drink bottle stands upright on top of the black case (not lying down, not held, not on the floor). hand_at_bottle is true if any robot or human hand touches or holds a bottle."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    }
+   ],
+   "decision": {
+    "outcome": "yes",
+    "reason": "bottle",
+    "complete": false
+   }
+  },
+  {
+   "camera": "base64_jpeg",
+   "step": "empty",
+   "replies": [
+    "{\"bottle_upright_on_case\": false, \"hand_at_bottle\": false}",
+    "{\"object_on_case\": false}"
+   ],
+   "bodies": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bPQ/u8VvWWh/d+SumsND4+5W5YaHyvFYQrHNl+abanOWWg7tua3bPRshQF3V7T8Fvh7ofiL+1/7YsvtX2fyfJ/eOmM+Zu6Mud21fvf3a9Qj+EfhCFVI0cf+BVx/8XWU82p0J8kkzpr+JmByXEvC1oScla7SVvzPmSy0QsVAOGroLLRG2rhflr6Dh+GfhpXUjSAvP/PxN/8AF159YaKWRBjtXp4LMYYpvk6H65wV4g4PiWVSOFUlyWvfz+b7HNWWh/d4res9D+7xXT2Wh/d+Wt6y0P7vy17kKx/Q2X5ptqfN1lof3eK3rHQ/u/LXTWWh/d4restD+78lfnMKx/lpl+abamt8ItP+xpqnG3d5P6eb/wDFV6E2VLDNc34Vt4tNS43uV83Zj5GbOM+n+9XSIwbbsJb8G/8Aia8vERnOq2kfIZ5hsTjcfOrTg2nbW3kSIvK7X/irl9P0Mqq4HauthsZJJcoh2/8AAq17DQzsUAfNXrZVejz3XY/Y/CyOIyyeIdeDhfltfTuc1ZaH935a3rLQ/u/LXT2Wh/d4resND+7xX1EKx/W+X5ptqfN1jof3eK3rLQ/u/JXTWOh9PlrestD+7xX5zCsf5a5fmm2pzNloP3eP0restD+78tdNZaH93it6x0P7vyV3xrH6bl+abanNWOh/d+Wt2x0P7vFdNY6H0+WugsdD6fJXbCsfp+X5ntqcxZaH935K3rLQ/u8V09lof3flresdD+7xXfCsfp+X5ptqf//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot looking down at a black case. Answer only with JSON {\"bottle_upright_on_case\": true|false, \"hand_at_bottle\": true|false}. bottle_upright_on_case is true only if a drink bottle stands upright on top of the black case (not lying down, not held, not on the floor). hand_at_bottle is true if any robot or human hand touches or holds a bottle."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    },
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bPQ/u8VvWWh/d+SumsND4+5W5YaHyvFYQrHNl+abanOWWg7tua3bPRshQF3V7T8Fvh7ofiL+1/7YsvtX2fyfJ/eOmM+Zu6Mud21fvf3a9Qj+EfhCFVI0cf+BVx/8XWU82p0J8kkzpr+JmByXEvC1oScla7SVvzPmSy0QsVAOGroLLRG2rhflr6Dh+GfhpXUjSAvP/PxN/8AF159YaKWRBjtXp4LMYYpvk6H65wV4g4PiWVSOFUlyWvfz+b7HNWWh/d4res9D+7xXT2Wh/d+Wt6y0P7vy17kKx/Q2X5ptqfN1lof3eK3rHQ/u/LXTWWh/d4restD+78lfnMKx/lpl+abamt8ItP+xpqnG3d5P6eb/wDFV6E2VLDNc34Vt4tNS43uV83Zj5GbOM+n+9XSIwbbsJb8G/8Aia8vERnOq2kfIZ5hsTjcfOrTg2nbW3kSIvK7X/irl9P0Mqq4HauthsZJJcoh2/8AAq17DQzsUAfNXrZVejz3XY/Y/CyOIyyeIdeDhfltfTuc1ZaH935a3rLQ/u/LXT2Wh/d4resND+7xX1EKx/W+X5ptqfN1jof3eK3rLQ/u/JXTWOh9PlrestD+7xX5zCsf5a5fmm2pzNloP3eP0restD+78tdNZaH93it6x0P7vyV3xrH6bl+abanNWOh/d+Wt2x0P7vFdNY6H0+WugsdD6fJXbCsfp+X5ntqcxZaH935K3rLQ/u8V09lof3flresdD+7xXfCsfp+X5ptqf//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot looking down at a black case. The case has a built-in carrying handle and white labels on its lid; they are part of the case. Answer only with JSON {\"object_on_case\": true|false}. object_on_case is true if a bottle or any other loose object stands or lies on top of the black case."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    }
+   ],
+   "decision": {
+    "outcome": "yes",
+    "reason": "empty",
+    "complete": false
+   }
+  },
+  {
+   "camera": "base64_jpeg",
+   "step": "taken",
+   "replies": [
+    "{\"bottle_on_robot_hand\": false}"
+   ],
+   "bodies": [
+    {
+     "messages": [
+      {
+       "role": "system",
+       "content": ""
+      },
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "image_url",
+         "image_url": {
+          "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAwAEADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD81bPQ/u8VvWWh/d+SumsND4+5W5YaHyvFYQrHNl+abanOWWg7tua3bPRshQF3V7T8Fvh7ofiL+1/7YsvtX2fyfJ/eOmM+Zu6Mud21fvf3a9Qj+EfhCFVI0cf+BVx/8XWU82p0J8kkzpr+JmByXEvC1oScla7SVvzPmSy0QsVAOGroLLRG2rhflr6Dh+GfhpXUjSAvP/PxN/8AF159YaKWRBjtXp4LMYYpvk6H65wV4g4PiWVSOFUlyWvfz+b7HNWWh/d4res9D+7xXT2Wh/d+Wt6y0P7vy17kKx/Q2X5ptqfN1lof3eK3rHQ/u/LXTWWh/d4restD+78lfnMKx/lpl+abamt8ItP+xpqnG3d5P6eb/wDFV6E2VLDNc34Vt4tNS43uV83Zj5GbOM+n+9XSIwbbsJb8G/8Aia8vERnOq2kfIZ5hsTjcfOrTg2nbW3kSIvK7X/irl9P0Mqq4HauthsZJJcoh2/8AAq17DQzsUAfNXrZVejz3XY/Y/CyOIyyeIdeDhfltfTuc1ZaH935a3rLQ/u/LXT2Wh/d4resND+7xX1EKx/W+X5ptqfN1jof3eK3rLQ/u/JXTWOh9PlrestD+7xX5zCsf5a5fmm2pzNloP3eP0restD+78tdNZaH93it6x0P7vyV3xrH6bl+abanNWOh/d+Wt2x0P7vFdNY6H0+WugsdD6fJXbCsfp+X5ntqcxZaH935K3rLQ/u8V09lof3flresdD+7xXfCsfp+X5ptqf//Z"
+         }
+        },
+        {
+         "type": "text",
+         "text": "You see the head camera of a humanoid robot. Answer only with JSON {\"bottle_on_robot_hand\": true|false}. bottle_on_robot_hand is true if a drink bottle rests on or is held by the robot's own hand (the black and silver metal gripper), including while a person touches it; false if the robot's hand is empty or not visible."
+        }
+       ]
+      }
+     ],
+     "model": "test-model",
+     "temperature": 0.0
+    }
+   ],
+   "decision": {
+    "outcome": "yes",
+    "reason": "taken",
+    "complete": false
+   }
+  }
+ ]
+}

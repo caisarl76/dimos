@@ -1,10 +1,11 @@
 # G1 bottle handover as a DimOS skill: design
 
 Date: 2026-12-17. Branch `jihun/feat/g1-bottle-handover` (from fork main `88225478b0`).
-Status: revision 23, after twenty-one Codex reviews (see "Review log"). Not approved yet.
+Status: revision 26, after twenty-one Codex reviews and the simulation (see "Review log"). Not approved yet.
 
-Marks: **(user)** = decided by the user on 2026-12-17. **(call)** = a choice of this session that the
-user has not confirmed. Nothing is open for the user except the confirmation of the calls.
+Marks: **(user)** = decided by the user on 2026-12-17. **(user 12-21)** = decided by the user on 2026-12-21,
+after the simulation. **(user 12-22)** = decided by the user on 2026-12-22, after the simulation re-analysis. **(call)** = a choice of this session that the user has not confirmed. **(controller ruling)** = an implementation choice accepted during the build; not a user decision. Nothing is open for
+the user except the confirmation of the calls.
 
 ## Intent
 
@@ -143,15 +144,15 @@ status shows `executed_seq = k`. So at most one computed frame is not yet execut
 console sends is one the module computed, with its own snapshot. The console sends at most one frame
 per tick, in order and unchanged; with no frame waiting it sends the last executed packet again. The
 module's controller advances one tick per frame, so its state never runs ahead of the robot by more
-than one frame.
+than one frame. A frame that arrives while another one waits is ignored: it is not queued and not reported as dropped (controller ruling).
 
 **Controls are not queued behind motion.** A `Control` is read on arrival, before any frame, also while
 frozen: `stop_request` (the agent's stop skill), `release` (a freeze id from `resume`, with
 `cancel_seq`: the seq of the frame to cancel, or none), `trial_started` (a trial number). `cancel_seq` is set when `resume` aborts a
 take-over before its POSE switch, and when `resume` cancels a hand-back frame whose PLANNER command was
-not yet issued (see "States", mode switches): the console records that seq as cancelled and reports it as
-`dropped_seq` at once, whether the frame has arrived or not; a frame with that seq that arrives later
-is dropped. Otherwise the waiting frame is sent first after a release, so the robot moves at most one slew
+not yet issued (see "States", mode switches): the console records every seq up to it as cancelled and reports it as
+`dropped_seq` at once, whether the frame has arrived or not; such a frame that arrives later
+is dropped. The module sends a cancellation with every release until `dropped_seq` reports it. Otherwise the waiting frame is sent first after a release, so the robot moves at most one slew
 step.
 
 **Frame** (module to console): `session`, `seq`, `pose` (token 64 and hands 14, or none),
@@ -170,8 +171,7 @@ fault, and the sessions waiting for acceptance.
 **Sockets.** Frames and controls: PUSH (module) to PULL (console), `IMMEDIATE=1` set before connect,
 non-blocking send, high-water mark 4. Status: PUB (console) to SUB (module) with conflate. Liveness comes
 from deadlines, not from send errors: the module freezes when no status came for 0.5 s; the console
-declares the module lost by the rule in "Liveness". Frames and controls
-of another console run id or another session are dropped.
+declares the module lost by the rule in "Liveness"; the module ends its session when the accepting console run no longer reports it. If the same console comes back after a status gap, the module reports its freeze as a guard freeze, so even a short console stall needs a `resume`; if a restarted console accepts the run, this freeze is dropped (the restart latch covers it) (controller ruling).
 
 **Liveness.** An accepted module sends a `Control` keepalive every 0.2 s from its control thread, also
 while frozen and while it waits for an acknowledgement. Both deadlines (lost after 1 s, lowering 60 s
@@ -179,14 +179,14 @@ later) use the receive time of the last valid message of the accepted session. T
 no valid message came for 1 s **(call)**, or when the console is in POSE, not frozen, not in
 recovery, and no new frame came for 1 s while keepalives still come (a stalled module). Time in which the
 console itself holds a frame back (a pending switch, the hand-back wait above, a freeze) does not count
-as a stall; the message deadline still applies. At loss the
+as a stall; the message deadline still applies, judged before a tick's messages. If the console did not tick for over 1 s, the countdown starts again at its return; it makes no write over 60 ms after a tick's clock (controller ruling). At loss the
 console retires the session: it drops all its later messages (frames, controls, keepalives), and the
 deadline stays fixed.
 
 **Unsent messages are kept.** The module's control thread runs on a 20 ms timer, not on status
-arrival. A message whose non-blocking send fails is kept and sent again on the next loop, in order.
+arrival. A message whose non-blocking send fails is kept and sent again on the next loop, in order. A frame over 60 ms after its decision is dropped: guard freeze (controller ruling).
 Retries are harmless: the console ignores a frame whose seq it already executed or dropped, and a
-release or stop it already applied (by freeze id).
+release it already applied (by freeze id).
 
 **Every message carries the console run id and the session.** Messages for another console run or
 another session are dropped.
@@ -199,19 +199,33 @@ another session are dropped.
 controller calls the POSE switch hook, and clears `_then`, when it computes the switch frame, which can
 be before the console sends it. So: if the console has not issued the POSE switch when `resume` comes,
 the module aborts the take-over itself (commander `hold`, phase `IDLE`, stage none, `_then` none) and
-sends the release with `cancel_seq` = its outstanding frame. This is a small added function, listed in "Changed on purpose".
+sends the release with `cancel_seq` = its outstanding frame. With no frame outstanding, `cancel_seq` is the last seq it sent, so a restarted console in confirmed PLANNER sees the abort and releases at once (controller ruling).
 
 **Pace (50 Hz).** The console publishes the status right after it sends a packet, so the module has
 the rest of the 20 ms to compute the next frame. A tick with no new frame repeats the last packet; it
 is counted. Pass, over the ticks in POSE where the module drives (not frozen, not in recovery): at
 least 99% carry a new frame, never two misses in a row **(call)**. Over all ticks, frozen ones
-included: the deploy's echoed token never jumps more than one slew step.
+included, from the first pose packet the console sends (before it the deploy moves its own token) **(user 12-22)**:
+(i) every pose packet the console sends is at most one slew step (0.05) from the previous one it sent, except a pair whose
+later packet was sent while the deploy's newest feedback reported PLANNER (the deploy ignores pose packets there; the
+hand-over moment is covered by (ii)) **(user 12-22)**; (ii) the
+deploy's echoed token moves at most two slew steps (0.10) between consecutive feedback messages, because console
+and deploy are unsynchronised 50 Hz loops and the deploy can skip one packet. The take-over follows the deploy's
+echoed token until the POSE switch is confirmed (the restart path already does) **(user 12-22)**. How: the
+console owns this rule. While the newest fresh feedback reports PLANNER, every pose packet it sends (stance
+frames too: the deploy can enter POSE on a buffered one) carries the deploy's echoed token, the
+hands stay the frame's (controller ruling, extends user 12-22); once feedback reports POSE the last packet repeats. No usable echo: no pose packet, no switch. The module sends no frame while
+the console mode is `pending_pose` and, at the confirmation (also when guard-frozen), rebases its commander on the console's last
+packet, then raises.
+Two limits remain: the echo is one feedback period old, so a token move in the very tick the deploy enters
+POSE can still give one 0.0625 step; and the stance and the hand-back target keep the token captured at the
+take-over (every step is slew-limited, so no jump), so the lowering can end one quantum from the live token. In confirmed POSE the console enforces both rules: a frame over 0.05 from its last pose packet is refused (`dropped_seq`, fault, guard freeze; `resume` rebases the module on the console's last packet); a frame or recovery step over 0.10 from the deploy's echoed token waits while the last packet repeats (no stall); a frame that waits over 1 s is refused the same way; the recovery waits with no limit (controller ruling); a recovery motion starts from the last packet sent.
 
 **Sessions (handshake without motion).** A module that is not accepted sends a `Hello` (session, run
 start time, its last snapshot or none) once per 0.2 s and computes no frames. The console lists waiting
 sessions on screen. The key `a` accepts the newest waiting session; acceptance never clears a freeze.
 - A new module run is accepted only when the console is in confirmed PLANNER or not engaged (after a
-  dead module, the recovery ends in PLANNER).
+  dead module, the recovery ends in PLANNER). A restart-loop console that has seen no feedback does not count as "not engaged" (controller ruling).
 - The same module run after a console restart is accepted in any mode. The new console sends the
   deploy's current packet (`token_state`, `*_hand_q_target`; mode from `planner_reference_active`) and
   puts it in the status, with no `executed_seq`. The module keeps its commander and its queued path
@@ -219,20 +233,20 @@ sessions on screen. The key `a` accepts the newest waiting session; acceptance n
   is discarded too: before the release the module rebases its commander on the deploy's echoed packet
   (`PoseCommander.rebase`: the slew start becomes that packet, the queue is kept) and computes a new
   frame with a new seq. So the first frame after `resume` is at most one slew step from what the deploy
-  holds, whatever the old console sent before it died. The restart freeze is cleared only together
+  holds; the console checks it ("Pace"). The restart freeze is cleared only together
   with the first rebased frame: the console applies the release when that frame (and its snapshot) is
   waiting, and sends it in the same tick. When the mode is confirmed PLANNER and the module's
   controller is idle (no loop, or a take-over aborted before its switch), there is no frame to wait
   for: the release is applied at once. Until then a dead module gives no snapshot, and the recovery
   only holds, as for a human freeze (no automatic motion; the key `l` is refused; the operator follows
   the way back for "Console and module dead"). A mode
-  request in that frame is skipped when the deploy already reports that mode.
+  request in that frame is skipped when the deploy already reports that mode. For a skipped PLANNER request the frame's hold is not sent either; the console keeps its own hold (controller ruling).
 - A new console starts with a start latch and no accepted session. Accepting a new run in confirmed
   PLANNER or not engaged clears the start latch (nothing can move there). Accepting the same run after
   a console restart keeps it as a human freeze, which `resume` clears.
 - The console keeps the accepted session, its run id, the freeze id and the session folder in
   `console_state.json` in the relay folder (no switch state). A new console reads it and shows that
-  session first.
+  session first. The saved freeze id is only stored; the latch of a restarted console gets a new id, so a `resume` with the old id is refused (controller ruling).
 - The session folder belongs to the console (`--session-dir`); the status carries it, and the module
   writes its trial files there. A new session folder needs a new console; quit by the console quit
   rule in "Failures".
@@ -240,16 +254,18 @@ sessions on screen. The key `a` accepts the newest waiting session; acceptance n
   tmux pane: after an abnormal exit it starts again within 1 s, at most 3 times in a row (a run longer
   than 60 s resets the count). A restarted console saves and reads no switch state. From fresh deploy
   feedback alone it sends, every tick, two packets that cannot move the robot: a pose packet equal to
-  the deploy's echoed token and this tick's hand targets (`*_hand_q_target`), and the measured hold.
-  If a POSE switch was pending, the pose packet completes it at the current pose; if a PLANNER switch was
+  the deploy's echoed token and this tick's hand targets (`*_hand_q_target`), and the measured hold. The
+  hold is measured once per restart window, from the first fresh feedback that gives a valid hold, and that
+  same hold goes out on every tick. (A hold measured again on every tick lets an arm in PLANNER sink with its
+  own sag: 0.37-0.75 rad in the simulation.) If a POSE switch was pending, the pose packet completes it at the current pose; if a PLANNER switch was
   pending, the planner starts by itself and the hold keeps the arms where they are; with no switch
-  pending, the deploy keeps the packet of the other mode buffered and unused (to be checked against the
-  real deploy in the simulation). It does so for 5.5 s from its own start, which covers the whole time a
+  pending, the deploy keeps the packet of the other mode buffered and unused (checked in the simulation: in
+  POSE the arm moved 0.011-0.044 rad). It does so for 5.5 s from its own start, which covers the whole time a
   switch issued before the crash can still be pending (the deploy's limit is 5 s from the command); in
   that time the keys `a`, `e` and quit are refused. Then it sends only the packet of the mode the feedback
   reports, keeps the human freeze, and waits for the key `a` as above. A failure to build the hold never
   stops the pose packet. Supported outage: the console is back and sending within 4 s of the switch
-  command; a later or repeated crash can still end in damping (the robot is supported). A normal quit does not restart.
+  command; a later or repeated crash can still end in damping (the robot is supported). A normal quit does not restart. The loop passes `--restart` on each restart. Exit codes 2 (port 5556 in use) and 3 (console lock held) end the loop: a restart cannot fix them. A SIGTERM from outside counts as a crash (controller ruling).
 - A module that is not accepted (or in phase `IDLE`) has no loop to freeze; the module then only refuses
   motion skills while the console reports a freeze.
 
@@ -283,17 +299,17 @@ Rules **(call)**:
 
 - **Stale requests.** Each READY gets a new `ready_id`, each freeze a new `freeze_id`, each trial a
   number. Ids are strings that start with the module run id (for example `7f3a-r2`; a trial is `7f3a-t3`, while files and scores keep the plain number 3), so a new run never
-  repeats an old id. Tool updates carry them. A request with an old id is refused. This protects against
+  repeats an old id. Exception (controller ruling): the console makes each `freeze_id`, as `<console run>-f<n>`; it never repeats. Tool updates carry them. A request with an old id is refused. This protects against
   a stale tool argument. It cannot protect against a delayed user message that the model answers with
   the newest id; the prompt tells the model to act only on the user's newest message.
 - `resume` only clears the stop: after a trial stage the arm goes to READY and stays. More trials need a
   new `start`. (The original also had two gates here.)
 - Every skill returns at once. Tool updates go only for events the user must know: arm ready (with
   `ready_id`), trial started, "take the bottle", taken, trial ended with its reason, count done, frozen
-  (with `freeze_id`, cause and reason), arm lowered, faults. The prompt says that an update never allows a motion,
+  (with `freeze_id`, cause and reason), arm lowered, faults. Only events of ticks with the movement stream open (or closing) become tool updates; others, such as a freeze while idle, are logged (controller ruling). The prompt says that an update never allows a motion,
   and that after an agent restart the model calls `bottle_handover_status` first.
 - `count` is the number of trials, not of successes. A trial that a stop or guard ends counts.
-  A stop ends the count.
+  A stop ends the count. A trial counts from its reservation (controller ruling).
 - **Movement lock.** `prepare` is a background skill with `uses=[CAP_MOVEMENT]`. Its tool stream stays
   open until the hand-back is confirmed, or until `prepare` fails before the raise, or the module
   stops; then it closes. Repeated and refused calls follow `SonicMotionPlayer.play_motion`. The other
@@ -315,10 +331,9 @@ the start flag.
 | had it, now none for 3 s (deploy restarted?) | asks for a second `e` within 3 s, then sends |
 
 Engaged is confirmed when fresh, advancing feedback shows `planner_reference_active` = 1 within 5 s.
-Before control starts the deploy publishes only its robot config, no `g1_debug` state.
+Before control starts the deploy publishes only its robot config, no `g1_debug` state. Row 4 needs both a second `e` within 3 s and the word `restarted` (before or after it); any deploy feedback cancels the request. A restart-loop console that has seen no feedback, and a retry after an unconfirmed engage, use row 4, not row 1; `e` is refused while an engage waits for its confirmation (controller ruling).
 
-The key `e` is refused while the deploy publishes `g1_debug` state (control has started; before
-control it publishes only its config) and during the 5.5 s after a console restart. Once this console
+The key `e` is refused while the deploy publishes `g1_debug` state (control has started) and during the 5.5 s after a console restart. Once this console
 run has seen the deploy in control, `e` also needs the typed word `restarted` + Enter (the operator
 confirms that SONIC was started again), because silence on the feedback port can also be a broken
 subscription while the deploy still controls the robot. Before it sends the engage command, the console
@@ -337,7 +352,7 @@ READY -finish-> lower -> handback -> PLANNER
 ```
 
 A freeze is a human stop (SPACE or the stop skill) or a guard freeze (any freeze of `LoopController`,
-or a console fault). Both get a `freeze_id`; `resume` works the same for both.
+or a console fault). Both get a `freeze_id`; `resume` works the same for both. Every console fault latches a guard freeze that needs a `resume`, also when the switch confirms a moment later; `resume` does not check the console fault again (controller ruling).
 
 | Frozen in | `resume` does |
 |---|---|
@@ -371,12 +386,11 @@ Kept exactly from the source, each with a test:
   temperature 0; no retries; a bounded timeout and a decision expiry as in `monitor.py`.
 
 **Telemetry gate** (both processes): feedback index must advance. A repeated index does not refresh the
-age. An index that goes back means the deploy restarted: freeze, fault, all ids and the session become
+age. An index below the highest index of any message (judged before the payload) means the deploy restarted: freeze, fault, all ids and the session become
 invalid, and only a new engage goes on. Feedback that stops for 3 s and then comes back with a lower index
 is the same case. Newest feedback not older than 0.5 s; measured joints finite; hand-valid flags present
-and true (the native code accepts missing flags; deploy `e182107` sends them, so here a missing flag is
-incompatible); `harness_planner_hold_enabled` = 1. It applies in every POSE stage, in the take-over, and
-in the recovery.
+and true (a missing flag is incompatible: see "Changed on purpose"); `harness_planner_hold_enabled` = 1; `planner_reference_active` exactly 0 or 1; text is not a number. It applies in every POSE stage, in the take-over, and
+in the recovery. While the feedback is stale the console executes no waiting frame and repeats the last packet (not a stall); a frame that waits over 1 s is refused. After a deploy restart the console sends nothing, not even the old pose packet, until the new engage, and a running recovery ends. The module then starts a new run id and waits for the key `a`, as after a retire (controller ruling).
 
 **Hand-back** (both processes): the token returns to the planner token; then the measured hold is sent:
 17 upper-body positions (`body_q_measured_motor` at `G1_UPPER_BODY_JOINT_INDICES`), both measured
@@ -396,13 +410,13 @@ when it receives a command for a different mode and ignores a command for the mo
 a lost command is repeated and a repeated one does nothing. Every PLANNER command, also a repeated one,
 is sent only in a tick in which the hold agreement below holds; in other ticks only the hold goes out. A frame that carries a mode request is
 acknowledged only after the console has sent the mode command. A PLANNER request the console refuses
-(the hold is missing or invalid) is reported as `dropped_seq` with the fault "hand-back refused"; the
+(the hold is missing, invalid, or over 0.05 rad from the joints measured when it is first sent) is reported as `dropped_seq` with the fault "hand-back refused"; the
 console stays in POSE and keeps sending the last pose packet; the module goes to a guard freeze of its
 own (the native controller is already `COMPLETED` and cannot freeze), and `resume` with that freeze id
 measures a fresh hold and sends a new hand-back frame. The same holds for a freeze (any cause) that
 comes while a hand-back frame waits and its PLANNER command is not yet issued: `resume` cancels that frame
 (`cancel_seq`) and the module measures a fresh hold and starts the hold-before-command order again, so a
-hold measured before the stop is never applied. **Hold history and agreement.** The deploy may still use an older hold (it keeps a planner message
+hold measured before the stop is never applied. If PLANNER is commanded, not confirmed, and the hold history is empty, the console starts that order again. **Hold history and agreement.** The deploy may still use an older hold (it keeps a planner message
 usable for 1 s after processing, and the delay to processing cannot be observed from outside). The
 console keeps a history of every hold it sent in the last 5 s, from any source: hand-back frames,
 its own recovery, and the two-packet stream after a restart. Rules:
@@ -413,19 +427,49 @@ its own recovery, and the two-packet stream after a restart. Rules:
   again (so an arm that was pushed and comes back can agree again). With an empty history it sends a
   fresh hold. Before the first hold of a hand-back, holds in the history that came from another source
   (the stream after a restart, an earlier recovery) and do not agree are not sent again: the console
-  keeps sending the pose packet until they have left the 5 s history, then starts the hand-back. No agreement in 10 s is a fault: POSE is held and the operator decides.
+  keeps sending the pose packet until they have left the 5 s history, then starts the hand-back. No agreement in 10 s is a fault: POSE is held and the operator decides. "Another source" includes an earlier hand-back attempt of the same module that was cancelled or faulted (controller ruling).
 - The console's own recovery uses the same rules: SPACE between its hold and its PLANNER command makes
-  `l` start the hold-before-command order again under the agreement check.
+  `l` start the hold-before-command order again under the agreement check. A recovery hand-back fault (no agreement in 10 s, or no measurable hold) pauses the recovery; `l` tries again with a new measurement (controller ruling).
 
 **Residual delivery risk (the deploy is not changed).** Two cases cannot be excluded from outside:
 a hold processed more than 4 s after it was sent (it would have left the 5 s history), and a PLANNER
 start in which no hold arrives at all (the deploy then starts the planner with the upper-body override
 off and its default hand targets). The native runner has the same exposure. The simulation runs planner
 packets delayed by 0.5 s and all dropped, with limits on arm and finger motion; a delay over 4 s is not
-simulated and stays a named risk. Both are written in the runbook. The native controller marks
+simulated and stays a named risk. Both are written in the runbook. Measured in the simulation at a
+hand-back: planner holds delayed by 0.5 s moved the fingers 0.57-0.64 rad; all holds dropped moved them
+1.73 rad; the arm moved 0.11-0.13 rad, as in a normal hand-back. The user accepted this risk for this scope
+**(user 12-21)**. Mitigation as used: in the normal flow the hand-back comes after the bottle has been given,
+and console and deploy talk over loopback on the same computer. The native controller marks
 `COMPLETED` when it computes the hand-back switch frame; the module closes the movement stream only
 after the console reports confirmed PLANNER, and if a restarted console reports POSE while the
 controller is `COMPLETED`, the module sends the hand-back switch frame again.
+
+**Residual risk: wrist at the POSE entry and during the raise (the deploy is not changed; accepted for this scope, user 12-22).**
+All numbers are measured in simulation on `h100_174` unless said otherwise. After the grounded startup, before any
+console action, the deploy's PLANNER standing posture is one of two: A (right wrist roll about +0.24) or B (about
+-0.2), about 50/50 (`h174-full` 19 A / 19 B; `h174-r2` 28 A / 25 B). Two different wrist events follow.
+(1) *No-raise swing.* With a constant token and no raise, the deploy's own policy moves the right wrist from
+posture A toward -0.25: 0.31-0.50 rad at 1.2-1.8 rad/s, in 3 cases (`h174-full-kill-pose-pending-case-out-01`,
+`h174-full-kill-stance-case-in-01`, `h174-r2-kill-stance-out-01`). It does not always start right after the POSE
+entry: in `h174-r2-kill-stance-out-01` it started 3.0 s into the hold. It was not seen in 13 POSE entries in the
+original loop's recordings on robot 222 (at most 0.061 rad, 0.36 rad/s). Accepted risk (user 12-22): the hold
+rule stays false where it happens. Task 17 first checks it.
+(2) *Fast wrist roll during the raise.* When the raise starts from posture B, the right wrist roll moves 0.60-0.65
+rad at 3.8-4.3 rad/s about 0.6 s into the raise; from posture A the raise is slow (0.75-1.14 rad/s). This is not
+new in the port: the original loop on robot 222 shows it (two recordings from posture B: 3.49 and 2.85 rad/s; seven
+from posture A: 1.66-1.84 rad/s). The cause (two decoder solutions for nearly the same token) is inferred, not
+tested. Port difference: the raise starts 0.03 s after the POSE confirmation; the original waited 1.1 s in the
+simulation and 2-24 s on the robot (a human pressed Enter). This does not change the fast roll (it comes 0.6 s
+after the raise start in both). Left as is; a wait before the raise is an open option for the user.
+The simulation analysis reports the arm motion and peak speed in the 1.0 s after every POSE entry as info (not
+judged). Not in this scope: a deploy blend after the POSE entry; a pre-posture in the take-over; a refusal of the
+take-over in posture A.
+**Restart window and posture (`cross-packets-planner`).** The restart-window arm speed depends on the posture, with
+no overlap in 26 runs: A 0.236-0.380 rad/s (18 runs), B 0.395-0.682 rad/s (8 runs); arm motion 0.061-0.108 rad in
+all. The scenario issues no POSE switch, so the echoed-token fix is not on its path. The limit in this scenario is
+1.0 rad/s (user 12-22; was 0.5). Why posture B reacts faster to the first hold is not known (deploy behaviour,
+measured only).
 
 - POSE is confirmed only by feedback received **after** the command, with an index past the last one
   before it, `planner_reference_active` = 0 and `token_state` equal to a sent token. (Before the switch
@@ -453,9 +497,9 @@ Changed on purpose:
 ## Stop
 
 - SPACE latches a human freeze at once: the console stops executing frames and sends the last executed
-  packet again. It makes a new `freeze_id` and reports it. The module freezes its controller when it sees
+  packet again. It makes and reports a new `freeze_id`, also over a latched freeze: SPACE wins over a release issued before it and over `l` in the same tick **(user 12-22)**; a guard freeze never replaces a latched freeze (controller ruling). The module freezes its controller when it sees
   the latch. The agent's stop skill does the same through `Control.stop_request`; this is the only stop
-  message. `Frame.freeze` reports a guard freeze only.
+  message. It is applied before the tick's loss check, also for the session retired last (1 s long); before acceptance it is dropped. The skill reports it as unconfirmed until the freeze id comes (controller ruling). `Frame.freeze` reports a guard freeze only.
 - A freeze holds the one waiting frame unsent. On `resume` it is sent first (one slew step), unless
   the release drops it (see "Relay messages").
 - A freeze is accepted in every state, also during a switch and during the recovery. It stops the motion
@@ -474,7 +518,7 @@ session.
 
 1. **Hold.** The console keeps sending the last executed packet. It knows it exactly, because it sent it.
 2. **Human stop wins.** If a human freeze is latched, there is no automatic motion: the console holds
-   and waits for the key "lower now". A guard freeze is not a human stop.
+   and waits for the key "lower now". A guard freeze is not a human stop. `l` starts the motion under the latch and does not clear it, so a module accepted later still needs `resume` (controller ruling).
 3. **Countdown (user).** The arm goes down 60 s after the receive time of the last valid message of the session. The
    console prints, without needing DimOS, "remove the case; the arm goes down in N s". Keys: `l` lower
    now, `+` 60 s more, `h` hold with no limit.
@@ -495,11 +539,12 @@ session.
    A cut blend is finished as a blend from the last executed packet to its target over the ticks it had
    left. When the cut blend was not slew-clipped this is the same line. The lowering is: blend to the
    lowering start, the recorded lowering, blend to the stance, stance hold, hand-back blend, measured
-   hand-back.
-5. **Slow.** In the recovery every blend has 3 times its ticks, and each recorded row is held for 3 ticks
-   with linear steps to the next row: 83 rows give 249 ticks, the last row held 3 ticks **(call)**. The
+   hand-back. A cut recording is eased in: `slow - 1` interpolated ticks from the last executed packet to the cut row, then the slowed rows. A module hand-back that had sent its hold but not its PLANNER command is dropped; the recovery does its own hand-back with a hold the console measures (controller ruling).
+5. **Slow.** In the recovery every blend has 4 times its ticks, and each recorded row is held for 4 ticks
+   with linear steps to the next row: 83 rows give 332 ticks, the last row held 4 ticks **(user 12-21)**. The
    token slew limit stays 0.05. Slower tokens do not surely mean slower joints, so the factor is a setting
-   and is measured in MuJoCo.
+   and is measured in MuJoCo. Measured: with 3 the slow lowering peaked at 1.09-1.13 rad/s, more than half of
+   the normal lowering's 2.04 rad/s; with 4 at 0.94-0.97 rad/s.
 6. **Stop during the recovery.** SPACE freezes the recovery's own commander; `l` goes on from where it
    stopped.
 7. **End.** After the hand-back is confirmed, the console keeps sending the measured hold until the human
@@ -520,7 +565,11 @@ The telemetry gate applies. If it fails, the console holds and does not move.
 | Console dies | nothing sends; the deploy keeps the last token. The module sees no status for 0.5 s, freezes, reports, and sends `Hello`. A new console reads `console_state.json`; the key `a` accepts the same module run in any mode as a human freeze (see "Relay messages"); then `resume` goes on |
 | Console dies during a switch | the restart loop starts it again within 1 s; from feedback alone it sends the deploy's current pose packet and the measured hold, which finish either switch without motion (see "Relay messages") |
 | Console and module dead | the deploy keeps the last token with no alarm; an open switch can end in damping after 5 s. Way back: remove the case, support the robot, `O` |
-| Console quit key | allowed only in confirmed PLANNER with no module frames that ask for POSE; otherwise the console asks for a typed "yes"; refused with no override while a switch is pending |
+| Console quit key | allowed only in confirmed PLANNER with no module frames that ask for POSE; otherwise the console asks for a typed "yes"; refused with no override while a switch is pending; an approved quit executes nothing more |
+
+Typed words (controller ruling): while the console waits for a word (`yes`, `restarted`), letters are not keys; SPACE
+stays the stop key and cancels the word. A refused quit still asks for the word, so a `yes` typed out of habit cannot
+score a trial. Ctrl-C is the key `q`.
 
 ## Records
 
@@ -534,7 +583,7 @@ time, receive time and whether it was accepted. (The native trial recorder close
 **Trial numbers.** One durable marker reserves a trial: the `trial_start` line, the first line of
 `trial_NNN_evidence.jsonl`, written off the control thread before the trial moves: the line goes to a temporary file, is fsynced,
 and the file is renamed to its name (atomic), so the marker is complete or absent and never cut.
-Evidence that comes before the trial (re-arm decisions) is buffered and written after the marker. The next number is one
+Evidence that comes before the trial (re-arm decisions) is buffered and written after the marker. It is numbered highest + 1 on the disk thread, wrong only if another writer reserves a number in between (controller ruling). The next number is one
 past the highest of: trial files, evidence files, verdicts, and writes still pending. A crash before the rename leaves no marker: the trial did not start and its number is free. The
 native duplicate check in `LoopController.trial` is kept as it is. Because `trial_start` is on disk
 first, the summary script (`summarize_session.py`) lists a trial that died before its other files.
@@ -548,11 +597,11 @@ Scoring never blocks the stop key or the sending of frames.
 
 **Startup manifest.** `manifest_module.json` and `manifest_console.json` in the session folder: all
 settings in force, checkpoint, ready-pose hash, source commits, and the commit of this code (the
-`SOURCE_COMMIT` file of a PC2 install, else `git rev-parse HEAD`).
+`SOURCE_COMMIT` file of a PC2 install, else `git rev-parse HEAD`). Every console run, also a restart, rewrites `manifest_console.json` (controller ruling).
 
 **Nothing slow on the control thread.** In the module, VLM checks, policy prewarm and requests, disk
 writes and fsyncs run on worker threads; the control thread only reads their results. Frames keep
-coming while a VLM call or a prewarm takes 10 s. In the console, disk writes run on their own thread.
+coming while a VLM call or a prewarm takes 10 s. In the console, disk writes run on their own thread. At its start the module calls `take_reference` once before its threads exist (the first numpy median call costs 9-56 ms) and then `gc.freeze()` (for that whole worker process). The policy worker takes a client factory: the client's constructor can block for 10 s (controller ruling).
 
 ## Checks
 
@@ -590,35 +639,50 @@ Each check has a named test or run in the plan's acceptance table.
      token, hands, mode; one fixed-size binary record per packet, kept across restarts)
      is written while it runs, flushed every 0.2 s; a recorder outside module and console stores every
      deploy feedback message (5557) with its index. Checks of what was sent (pace, one packet per tick)
-     use the packet log; checks of what the deploy got (slew of the echoed token, continuity across a
-     kill) use the feedback, and only between consecutive feedback indices. Missing evidence makes a
+     use the packet log (including the slew of the pose packets sent); checks of what the deploy got (the
+     echoed token's step, continuity across a kill) use the feedback, and only between consecutive feedback indices. Missing evidence makes a
      rule "inconclusive", not passed; the
      simulator worker is started with its startup request and acknowledgement, as in the original;
    - normal run, 3 trials: the pace rule above; one pose packet per tick from the console; 99% of send gaps at most 25 ms,
-     none above 40 ms; no deploy stop; stop and resume in the raise as in the original's sim-03;
+     none above 40 ms; no deploy stop; stop and resume in the raise as in the original's sim-03; the two
+     pose-slew rules of "Pace" (sent: 0.05, pairs sent while the deploy reports PLANNER exempt; echoed: 0.10)
+     **(user 12-22)**;
    - module killed in each state of the recovery table, case removed: first recovery packet within the
-     slew limit of the last one; during the hold, pelvis height changes less than 2 cm and arm joints move
+     slew limit of the last one (not applicable to the row "PLANNER, no switch issued": the take-over's last
+     packet is a pose packet, the first recovery packet a hold, and the two cannot be compared; a rule can be
+     "n/a" there, which is not "inconclusive" **(user 12-21)**; also "n/a" when both packets were sent while the
+     deploy reported PLANNER, which ignores pose packets **(user 12-22)**); during the hold, pelvis height changes less than 2 cm and arm joints move
      less than 0.5 rad/s; during the slow lowering the peak arm joint speed (per physics step) is at most
      half of the normal lowering's peak in the same simulation; pelvis stays above 0.70 m; hand-back
-     confirmed within 2 s; then 5 s standing with arm joints moving less than 0.1 rad; no case contact;
+     confirmed within 2 s; then standing, from 1 s to 5 s after the confirmation, with arm joints moving less
+     than 0.1 rad **(user 12-21)** (the deploy itself settles the arm about 0.1 rad within 0.5 s of entering
+     PLANNER, also in a normal hand-back: 0.112-0.131 rad); no case contact;
    - the same states with the case in place: contacts are recorded, not judged;
    - console killed during a trial, then a new console: no jump above the slew limit;
    - console killed right after a POSE command and right after a PLANNER command: the restarted
      console finishes the switch with no deploy stop and no arm motion above the hold rule;
    - with no switch pending, a pose packet in PLANNER and a planner packet in POSE do not move the arm
      (the planner packet does write the arm targets in POSE; the check is that they equal the held ones);
-   - a delayed PLANNER initialization (several seconds) with a console kill in it.
+     arm joints move less than 0.1 rad in the restart window when the deploy is in POSE and less than 0.15 rad
+     when it is in PLANNER (on entering PLANNER and at its first hold the deploy settles the arm about 0.1 rad:
+     0.065-0.107 rad in 10 runs on `h100_174`) **(user 12-22)**, and less than 0.5 rad/s in both, except
+     `cross-packets-planner`, where the limit is 1.0 rad/s **(user 12-22)**: its restart-window arm speed depends on
+     the PLANNER standing posture (see "Residual risk: wrist at the POSE entry and during the raise");
+   - a delayed PLANNER initialization (several seconds) with a console kill in it. The delay is emulated: the simulation's packet filter holds the PLANNER command for 3 s; the deploy's own planner start is not slowed (controller ruling).
    - planner packets delayed by 0.5 s, and all dropped, through a hand-back and through a restart
      followed by a hand-back: arm joints move less than 0.1 rad and finger joints less than 0.3 rad
-     **(call)**, or the run fails and the numbers go to the user.
+     **(call)**, or the run fails and the numbers go to the user. These runs failed (see "Residual delivery
+     risk"); the user accepted the risk **(user 12-21)**.
 8. **Checks on 222 without motion**: (a) before engage, console `--listen-only`: a camera frame, the
-   policy server's `info` (served model = checkpoint), one VLM answer; nothing sent. (b) The user restarts
+   policy server's `info` (served model = checkpoint), one VLM answer; nothing sent. `--listen-only` runs no console core and publishes no status, so no module can be accepted by it (controller ruling). (b) The user restarts
    the console in sending mode and engages: telemetry fresh and compatible; key `a`; the module runs one
    policy prewarm (it needs fresh state, so only after engage; it sends only hold frames) and reports it.
    The user ends with `O`.
 9. **Robot**, supported by the gantry or rope; the user starts SONIC. First the recovery once at READY with
    no case. Then a fresh module run (key `a`), a new session folder, and the DimOS integration test: 5
-   bottle positions x 2 trials, pass with at least 8 of 10 **(user)**. Key-to-packet time measured once.
+   bottle positions x 2 trials, pass with at least 8 of 10 **(user)**. Key-to-packet time measured once. Before any
+   trial, the take-over alone: watch the right wrist at the POSE entry and during the raise for the two events of
+   "Residual risk: wrist at the POSE entry and during the raise" **(user 12-22)**.
 
 The user's general rule: a demo pipeline is tested with 1 position x 10 and passes with 9; a model or
 DimOS integration test uses 5 positions x 2 and passes with 6 to 8, set for each task.
@@ -630,6 +694,10 @@ setup, so robot work waits until the event no longer needs them.
 ## Left to the builder
 
 File split inside the new folder, exact reply texts, test layout, how the fake servers are built.
+
+## Implementation rulings (controller, not user decisions)
+
+Marked "(controller ruling)" at their topic. The rest: `2026-12-17-g1-bottle-handover-skill-rulings.md`.
 
 ## Review log
 
@@ -782,3 +850,39 @@ line left the two apart. Revision 22: agreement for every PLANNER command, and o
 breaks `summarize_session.py`, and a console restart in PLANNER with an idle controller had no frame to
 release with. Revision 23: the marker is written by temporary file and rename (complete or absent),
 earlier evidence is buffered, and in confirmed PLANNER with an idle controller the release needs no frame.
+
+**Simulation findings and user decisions of 2026-12-21** (revision 24). MuJoCo with the real deploy `e182107`
+(`docs/artifacts/g1_bottle_handover_sim/README.md`). Changes: the recovery slow factor is 4, not 3 (with 3
+the slow lowering peaked above half the normal lowering's speed); the standing rule after a hand-back starts
+1 s after the PLANNER confirmation (the deploy settles the arm about 0.1 rad in its first 0.5 s in PLANNER);
+the restart stream measures one hold per restart window and repeats it (measured every tick, the hold let the
+arm sink 0.37-0.75 rad in PLANNER); the residual delivery risk has its measured numbers and is accepted; the
+first-recovery-packet rule is "n/a" for the row "PLANNER, no switch issued". Open: one of three runs of a
+pose packet in PLANNER after a console restart reached 0.523 rad/s against the hold rule's 0.5 rad/s (the
+arm's first settling under the hold).
+
+**Simulation re-analysis and user decisions of 2026-12-22** (revision 25). Changes to the analysis rules and the
+risk list; the only change to the console or module is item (1), a code fix.
+(1) The take-over follows the deploy's echoed token until the POSE switch is confirmed. (2) "The deploy's echoed
+token never jumps more than one slew step" is two rules: every pose packet the console sends is at most one slew
+step from the previous one it sent, and the deploy's echoed token moves at most two slew steps between consecutive
+feedback messages; both are judged from the first pose packet the console sends (see "Pace"). (3) In the restart
+window with the deploy in PLANNER, the arm does not move more than 0.15 rad (was 0.1 rad); the speed rule (0.5
+rad/s) stays. (4) The wrist swing at the POSE entry is an accepted residual risk with its numbers and a first check
+on the robot; the simulation reports it for every run. Re-analysis of the 95 runs (48 workstation, 47
+`h100_174`): the three `cross-packets-planner` arm-motion failures (0.103-0.107 rad) and the echoed-token failure of
+`h174-full-console-kill-trial-01` (0.0625) are gone; the remaining false verdicts are the
+accepted delivery risk (12 workstation, 7 `h100_174`), the slow factor 3 runs (8), the two workstation runs from
+before the restart-hold fix (`cross-packets-planner-01`, `planner-start-delayed-console-kill-01`), the workstation
+`cross-packets-planner-fix1` speed (0.523 rad/s, open), the pose-entry swing (hold rule, 1.79 rad/s, one run) and one
+send-gap maximum (42.35 ms, `h174-fix2-normal-03`).
+
+**Second set of decisions of 2026-12-22, and the `h174-r2` set** (revision 26). Analysis rules only; no change to the
+console or module. (1) In "every pose packet the console sends is at most one slew step from the previous one it
+sent", a pair is exempt when the later packet was sent while the deploy's newest feedback reported PLANNER (698
+exempt pairs in 14 runs, largest step 0.0625); "first recovery packet within the slew limit of the last one" is
+"n/a" when both packets were sent while the deploy reported PLANNER. (2) The restart-window arm speed limit in
+`cross-packets-planner` is 1.0 rad/s (was 0.5). (3) The wrist risk text is rewritten as two events plus the
+posture finding (see "Residual risk: wrist at the POSE entry and during the raise"). The `h174-r2` set (53 runs
+after the echoed-token fix) and the re-judged 95 older runs are in the simulation README.
+Controller rulings were written in (2026-12-22, no new revision).
