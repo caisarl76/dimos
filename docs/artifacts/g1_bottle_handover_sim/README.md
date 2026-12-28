@@ -761,6 +761,33 @@ d. **`cross-packets-planner` restart-window arm speed depends on the posture**, 
    was 0.5). Why posture B reacts faster to the first hold is not known (deploy behaviour, measured only).
 e. **Wrist findings:** see "POSE entry transient" above.
 
+### h174-r3 (2026-12-28, after the Codex branch reviews and the key-read change)
+
+38 runs of the suite on `h100_174` (sim only), code at commit `38ed8015a1`: the fixes of the Codex branch reviews
+1-11, and the console reads the terminal in its own tick (reviews 12-15). Reference for the slow lowering:
+`h174-r3-normal-01`. All 38 runs ran to their end at the first try: **315 true, 10 false, 0 inconclusive, 6 n/a**.
+No deploy stop in any run.
+
+| Run | Rule | Value | Limit | Why |
+|---|---|---|---|---|
+| `h174-r3-pl-delay-hb-01` | hand-back: arm / finger motion | 0.120 / 0.570 rad | 0.1 / 0.3 rad | accepted delivery risk |
+| `h174-r3-pl-delay-rs-hb-01` | hand-back: arm / finger motion | 0.110 / 0.406 rad | 0.1 / 0.3 rad | accepted delivery risk |
+| `h174-r3-pl-drop-hb-01` | hand-back: arm / finger motion | 0.115 / 1.723 rad | 0.1 / 0.3 rad | accepted delivery risk |
+| `h174-r3-pl-drop-rs-hb-01` | hand-back: arm / finger motion | 0.110 / 1.721 rad | 0.1 / 0.3 rad | accepted delivery risk |
+| `h174-r3-kill-planner-out-01` | hold: arm joint speed | 0.515 rad/s (arm motion 0.083 rad, info) | 0.5 rad/s | **new, open**: the deploy is in PLANNER, standing posture B (right wrist roll -0.2) |
+| `h174-r3-ck-planner-cmd-01` | restart window: arm joint speed | 0.551 rad/s (arm motion 0.239 rad, info) | 0.5 rad/s | **new, open**: console killed at the PLANNER command; posture A (+0.3) |
+
+a. **The two new false verdicts are not decided.** Both are the arm speed while the deploy is in PLANNER and the
+   console sends planner holds; the limit 1.0 rad/s (user 12-22) applies to `cross-packets-planner` only, these two
+   rules keep 0.5. `kill-planner-case-out` was true in the earlier sets; `kill-planner-in-01` of this set (posture A)
+   gave 0.282 rad/s, so the posture dependence of "h174-r2" item d is a likely cause, measured in one run only.
+   `console-kill-planner-command` gave 0.478 and 0.361 rad/s on the workstation; the cause of 0.551 is not known.
+   Neither was run again: GPU 2 was taken by another user's job after the set ended.
+b. **Console checks added by the reviews:** no `not sent within 60 ms`, `CONSOLE STALLED` or `KEYBOARD LOST` line in
+   any of the 38 runs. In the three `normal` runs the only freeze is the scripted agent stop; no policy deadline or
+   timeout line; pace share >= 99.93 %, never two misses in a row; send gap max 30.8 ms.
+c. `cross-packets-planner` (3 runs, all posture A): 0.308-0.359 rad/s, arm motion 0.091-0.093 rad.
+
 ## Files
 
 - `run_sim.py`: the launcher (host part, namespace part, recorder, packet filter, DimOS process, MCP call, the
