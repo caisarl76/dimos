@@ -47,7 +47,6 @@ import re
 import select
 import shutil
 import signal
-import socket
 import struct
 import subprocess
 import sys
@@ -235,7 +234,7 @@ def start(args: argparse.Namespace) -> int:
             str(args.slow),
             *(["--scenario", args.scenario] if args.scenario else []),
         ],
-        env=env,
+        env={**env, START_NETNS: os.readlink("/proc/self/ns/net")},
     )
 
     def ask_stop(*_: Any) -> None:
@@ -641,8 +640,16 @@ class Inner:
 
 
 def isolated() -> bool:
-    """True in a network namespace of its own, as `start` makes it (`unshare --net`): `lo` is its only interface."""
-    return [name for _, name in socket.if_nameindex()] == ["lo"]
+    """True in a network namespace of its own, as `start` makes it (`unshare --net`): not the namespace `start` ran
+    in. (The interface list does not tell: some kernels put a `tunl0` that is down in every new namespace.)"""
+    return os.environ.get(START_NETNS, os.readlink("/proc/self/ns/net")) != os.readlink(
+        "/proc/self/ns/net"
+    )
+
+
+START_NETNS = (
+    "HANDOVER_SIM_START_NETNS"  # set by `start` for `_inner`: the network namespace to be out of
+)
 
 
 def sweep_namespace(sessions: set[int]) -> list[str]:

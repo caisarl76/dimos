@@ -17,6 +17,7 @@
 UV_CACHE_DIR=/mnt/data/jihun/uv-cache uv run --no-sync pytest docs/artifacts/g1_bottle_handover_sim/test_analyze.py
 """
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -87,7 +88,11 @@ def test_sweep_kills_only_what_the_run_started():
     did not start is left alone; an orphan of a launched program is killed. No simulation is started."""
     here = str(Path(__file__).resolve().parent)
     command = ["unshare", "--user", "--map-root-user", "--net", sys.executable, "-c", _SWEEP, here]
-    done = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    env = {
+        **os.environ,
+        "HANDOVER_SIM_START_NETNS": os.readlink("/proc/self/ns/net"),
+    }  # as `start` sets it
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, env=env)
     if done.returncode != 0 and "unshare" in done.stderr:
         pytest.skip(f"no user namespace here: {done.stderr.strip()[:80]}")
     assert done.stdout.split()[-2:] == ["True", "True"], done.stderr[-400:]

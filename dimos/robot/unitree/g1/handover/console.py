@@ -376,6 +376,9 @@ class Scorer:
 # ---- the console --------------------------------------------------------------------------------------------------
 
 
+KEY_READ = 64  # bytes of the terminal read per look (a tick has one or two looks)
+
+
 class Console:
     """One 50 Hz step at a time (`step`), or the timed loop (`run`). The I/O objects are injected for tests."""
 
@@ -441,16 +444,21 @@ class Console:
             words.append(line)
 
     def _pull(self) -> None:
-        """Move what the terminal holds now to the key queue, without waiting."""
-        while self.key_fd is not None and select.select([self.key_fd], [], [], 0)[0]:
-            try:
-                data = os.read(self.key_fd, 64)
-            except OSError:
-                data = b""
-            if not data:  # closed: no more keys
-                self.key_fd = None
-            for ch in data.decode("utf-8", errors="ignore"):
-                self.keys.put(ch)
+        """Move what the terminal holds now to the key queue, without waiting: one read of at most `KEY_READ` bytes
+        (more keys wait for the next look, so a flood of input cannot hold the tick). A closed or invalid terminal
+        ends the reads."""
+        if self.key_fd is None:
+            return
+        try:
+            if not select.select([self.key_fd], [], [], 0)[0]:
+                return
+            data = os.read(self.key_fd, KEY_READ)
+        except (OSError, ValueError):
+            data = b""
+        if not data:
+            self.key_fd = None
+        for ch in data.decode("utf-8", errors="ignore"):
+            self.keys.put(ch)
 
     def _read_keys(self, now: float) -> tuple[str, list[str]]:
         """Drain the key queue; in word mode letters go to the typed line, SPACE is always the stop key."""

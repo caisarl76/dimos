@@ -1401,23 +1401,47 @@ def test_clock_is_read_after_the_key_drain_of_the_first_mode_command(tmp_path, m
 
 
 def test_tick_reads_the_terminal_itself() -> None:
-    """No reader thread: a key in the terminal is in the queue as soon as the tick (or `go`) looks, and a closed
-    terminal ends the reads."""
+    """No reader thread: a key in the terminal is in the queue as soon as the tick (`_read_keys`) or `go`
+    (`_space_typed`) looks; one look reads a bounded amount, so a flood cannot hold the tick; a closed or an invalid
+    terminal ends the reads without an exception."""
     none: Any = None
-    console = Console(
-        core=none,
-        link=none,
-        receiver=none,
-        relay=none,
-        writer=none,
-        scorer=none,
-        out=print,
-        run_id="c",
-    )
-    console.key_fd, w = os.pipe()
+
+    def make() -> tuple[Console, int]:
+        console = Console(
+            core=none,
+            link=none,
+            receiver=none,
+            relay=none,
+            writer=DiskWriterStub(),
+            scorer=none,
+            out=print,
+            run_id="c",
+        )
+        console.key_fd, w = os.pipe()
+        return console, w
+
+    console, w = make()
+    r = console.key_fd
+    assert r is not None
     try:
         os.write(w, b"x ")
         assert console._space_typed() and list(console._early) == ["x", " "]
+        os.write(w, b" ")
+        assert console._read_keys(0.0)[0] == "  "  # the tick's own read pulls too
+        os.write(w, b"a" * 1000)
+        console._pull()
+        assert console.keys.qsize() == 64  # bounded
     finally:
         os.close(w)
-    assert console._space_typed() and console.key_fd is None
+    for _ in range(20):
+        console._pull()
+    assert console.key_fd is None  # end of input
+    os.close(r)
+    console.key_fd = r  # an invalid descriptor
+    console._pull()
+    assert console.key_fd is None
+
+
+class DiskWriterStub:
+    def event(self, *_: Any, **__: Any) -> None:
+        pass
