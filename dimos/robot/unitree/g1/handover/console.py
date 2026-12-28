@@ -443,19 +443,20 @@ class Console:
         else:
             words.append(line)
 
-    def _pull(self) -> None:
+    def _pull(self) -> int:
         """Move what the terminal holds now to the key queue, without waiting: one read of at most `KEY_READ` bytes,
         which is all a terminal can hold (so a SPACE behind held or pasted keys is seen in the same look). An error
         that passes (the read would block, a signal) is tried again at the next look. A closed or invalid terminal
-        ends the reads, and the operator has no keys any more: the stop key is put in for them and they are told."""
+        ends the reads, and the operator has no keys any more: the stop key is put in for them and they are told.
+        Returns the bytes read."""
         if self.key_fd is None:
-            return
+            return 0
         try:
             if not select.select([self.key_fd], [], [], 0)[0]:
-                return
+                return 0
             data = os.read(self.key_fd, KEY_READ)
         except (BlockingIOError, InterruptedError):
-            return
+            return 0
         except (OSError, ValueError):
             data = b""
         if not data:
@@ -466,6 +467,7 @@ class Console:
             )
         for ch in data.decode("utf-8", errors="ignore"):
             self.keys.put(ch)
+        return len(data)
 
     def _read_keys(self, now: float) -> tuple[str, list[str]]:
         """Drain the key queue; in word mode letters go to the typed line, SPACE is always the stop key."""
@@ -576,13 +578,14 @@ class Console:
         return actions
 
     def _space_typed(self) -> bool:
-        """The keys typed since this tick's read, kept in order for the next tick's read."""
-        self._pull()
+        """The keys typed since this tick's read, kept in order for the next tick's read. A look that filled the read
+        (a terminal gives at most `KEY_READ - 1` bytes) may have a SPACE behind it: it counts as one."""
+        full = self._pull() >= KEY_READ - 1
         while True:
             try:
                 self._early.append(self.keys.get_nowait())
             except queue.Empty:
-                return " " in self._early
+                return full or " " in self._early
 
     def _log(self, now: float, actions: list[Action], status: Status) -> None:
         assert self.core is not None

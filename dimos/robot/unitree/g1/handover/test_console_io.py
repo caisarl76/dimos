@@ -1433,8 +1433,14 @@ def test_tick_reads_the_terminal_itself(monkeypatch: pytest.MonkeyPatch) -> None
         assert console._space_typed()
         console._early.clear()
         os.write(w, b"a" * 5000)
-        console._pull()
-        assert console.keys.qsize() == 4096  # bounded
+        assert console._pull() == 4096  # bounded
+        assert not console._space_typed() and len(console._early) == 5000
+        console._early.clear()
+        os.write(
+            w, b"a" * 4095
+        )  # a full terminal read: a SPACE may be behind it, the guard refuses
+        assert console._space_typed()
+        console._early.clear()
         with monkeypatch.context() as patch:  # an error that passes: the terminal is kept
 
             def blocked(*_: Any) -> bytes:
