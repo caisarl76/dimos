@@ -170,6 +170,9 @@ PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/
 Open the printed URL, `http://localhost:9878/?url=rerun%2Bhttp://localhost:9877/proxy`.
 Restart the viewer after each new harness session.
 
+Monitoring: `agent_monitor.py` shows topic age, LLM wait time, stop confirmation and goal
+outcomes beside the viewer. See `docs/platforms/humanoid/g1/agent-monitoring.md`.
+
 The workstation peer needs the PointLIO and ray-map native binaries at
 `dimos/hardware/sensors/lidar/pointlio/rust/result/bin/pointlio_native` and
 `dimos/mapping/ray_tracing/rust/result/bin/voxel_ray_tracing`. They are built by nix. On

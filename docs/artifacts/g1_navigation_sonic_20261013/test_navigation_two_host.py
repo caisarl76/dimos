@@ -370,3 +370,51 @@ def test_corridor_geometry_for_obstacle_cases(monkeypatch):
     # Straight ahead along the centre line passes 0.12 m from the box's left edge.
     assert clearance([(1.0, 1.0 + d / 10) for d in range(40)], box) == pytest.approx(0.12)
     assert clearance([(1.0 + 0.5, 1.0 + 1.8)], box) == 0.0  # inside
+
+
+@pytest.mark.parametrize("silent", ["get_feedback", "get_navigation_status"])
+def test_native_sampler_gives_up_on_a_silent_owner_within_its_own_timeout(monkeypatch, silent):
+    monkeypatch.syspath_prepend(str(HERE))
+    from demo_navigation_two_host import SonicExecutionModule, sampler_client
+
+    from dimos.core.rpc_client import RPCClient
+    from dimos.protocol.rpc.zenohrpc import ZenohRPC
+    from dimos.protocol.service.zenohservice import ZenohSessionPool
+    from dimos.robot.unitree.g1.deploy.sonic_navigation.pc2_tools.walk_agent import Agent
+
+    name = "test-sampler/SonicExecutionModule"
+    release = threading.Event()
+    replies = {
+        "get_feedback": lambda: None,
+        "get_navigation_status": lambda: {"phase": "idle", "fault": None, "pose_ready": True},
+    }
+    pool = ZenohSessionPool()
+    server = ZenohRPC(session_pool=pool)
+    harness = ZenohRPC(session_pool=pool)
+    server.start()
+    harness.start()
+    for method, reply in replies.items():
+
+        def serve(reply=reply, method=method):
+            if method == silent and not release.is_set():
+                release.wait(10.0)
+            return reply()
+
+        server.serve_rpc(serve, f"{name}/{method}")
+    execution = RPCClient.remote(SonicExecutionModule, name, rpc=harness)
+    sampler = sampler_client(execution, session_pool=pool)
+    try:
+        start = time.monotonic()
+        with pytest.raises(TimeoutError, match=f"{silent}' timed out after 0.5"):
+            Agent(sampler).sample()
+        assert time.monotonic() - start < 1.5
+        assert silent not in harness.rpc_timeouts  # the harness keeps the 120 s default
+        release.set()
+        row = Agent(sampler).sample()
+        assert row["feedback"] is False and row["phase"] == "idle"
+    finally:
+        release.set()
+        sampler.rpc.stop()
+        server.stop()
+        harness.stop()
+        pool.close_all()
