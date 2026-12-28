@@ -276,7 +276,7 @@ Review 9 found that the round-8 guard took a refused decision back field by fiel
 - Camera (finding 4): the receipt time of an image is read right after `recv()`, before the JPEG decoding, and goes unchanged to `ingest()`.
 - Policy reply (minor 6): the wire shape must be a list of two positive integers before the reshape; else `MalformedReplyError`.
 - Exception to rule A (minor 7), kept on purpose: messages without motion are retried with no time limit, and a release is one of them. A release that arrives late (it was retried) lets a frame that waits at the console run, when that frame is still younger than 1 s. It is at most one slew step. A SPACE newer than the release makes the release void.
-- The terminal-key race the review suspects is not bounded by the code. The keyboard thread blocks in `os.read` and puts each key in a queue; the tick drains the queue, and `go` drains it again right before the first mode command of a switch. A key that the thread has read from the terminal but not yet put in the queue is handled one tick later (20 ms). Nothing limits how long the operating system can keep that thread from running; the measured SPACE-to-wire time is p99 19 ms (25 samples).
+- The terminal-key race the review suspected (2026-12-28 update): there is no keyboard thread any more. The tick reads the terminal itself without waiting (`Console._pull`), and `go` reads it again right before the first mode command of a switch. So a key that the terminal holds when the tick looks is in that tick's decision; a key typed after that is handled one tick later (20 ms). No thread scheduling is between the terminal and the tick.
 
 ## Rulings after Codex branch review 10 (2026-12-22)
 

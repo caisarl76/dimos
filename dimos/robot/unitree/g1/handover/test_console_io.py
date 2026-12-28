@@ -1398,3 +1398,26 @@ def test_clock_is_read_after_the_key_drain_of_the_first_mode_command(tmp_path, m
         assert list(s.console._early) == ["x"]
     finally:
         s.writer.close()
+
+
+def test_tick_reads_the_terminal_itself() -> None:
+    """No reader thread: a key in the terminal is in the queue as soon as the tick (or `go`) looks, and a closed
+    terminal ends the reads."""
+    none: Any = None
+    console = Console(
+        core=none,
+        link=none,
+        receiver=none,
+        relay=none,
+        writer=none,
+        scorer=none,
+        out=print,
+        run_id="c",
+    )
+    console.key_fd, w = os.pipe()
+    try:
+        os.write(w, b"x ")
+        assert console._space_typed() and list(console._early) == ["x", " "]
+    finally:
+        os.close(w)
+    assert console._space_typed() and console.key_fd is None

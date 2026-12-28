@@ -37,6 +37,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import select
 import struct
 import sys
 import termios
@@ -394,6 +395,9 @@ class Console:
         self.writer, self.scorer, self.out, self.run_id = writer, scorer, out, run_id
         self.keys: queue.SimpleQueue[str] = queue.SimpleQueue()
         self._early: deque[str] = deque()  # keys read ahead of a tick (`_space_typed`)
+        self.key_fd: int | None = (
+            None  # the terminal: read by the tick itself, no reader thread to schedule
+        )
         self.quit = False
         self._word: str | None = None  # the word typed + Enter we wait for
         self._buffer = ""
@@ -436,9 +440,22 @@ class Console:
         else:
             words.append(line)
 
+    def _pull(self) -> None:
+        """Move what the terminal holds now to the key queue, without waiting."""
+        while self.key_fd is not None and select.select([self.key_fd], [], [], 0)[0]:
+            try:
+                data = os.read(self.key_fd, 64)
+            except OSError:
+                data = b""
+            if not data:  # closed: no more keys
+                self.key_fd = None
+            for ch in data.decode("utf-8", errors="ignore"):
+                self.keys.put(ch)
+
     def _read_keys(self, now: float) -> tuple[str, list[str]]:
         """Drain the key queue; in word mode letters go to the typed line, SPACE is always the stop key."""
         keys, words = "", list[str]()
+        self._pull()
         if self.core is not None:
             wanted = self.core.wanted_word
             if wanted is None:
@@ -545,6 +562,7 @@ class Console:
 
     def _space_typed(self) -> bool:
         """The keys typed since this tick's read, kept in order for the next tick's read."""
+        self._pull()
         while True:
             try:
                 self._early.append(self.keys.get_nowait())
@@ -666,18 +684,6 @@ class Printer:
             sys.stdout.flush()
 
 
-def _read_keys(fd: int, keys: "queue.SimpleQueue[str]") -> None:
-    while True:
-        try:
-            data = os.read(fd, 64)
-        except OSError:
-            return
-        if not data:
-            return
-        for ch in data.decode("utf-8", errors="ignore"):
-            keys.put(ch)
-
-
 def _open_link(endpoint: str) -> DeployLink | None:
     """Bind the deploy port; a restarted console retries for up to 1 s (the killed one's socket may still close)."""
     link = DeployLink(endpoint)
@@ -766,9 +772,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         mode = termios.tcgetattr(stdin)
         mode[3] &= ~termios.ISIG  # Ctrl-C arrives as a key: it follows the quit rule
         termios.tcsetattr(stdin, termios.TCSANOW, mode)
-    threading.Thread(
-        target=_read_keys, args=(stdin, console.keys), name="console-keys", daemon=True
-    ).start()
+    console.key_fd = stdin
     printer(
         f"console {run_id}{' (restarted)' if args.restart else ''}"
         f"{' LISTEN ONLY' if args.listen_only else ''}: session {session_dir}"
