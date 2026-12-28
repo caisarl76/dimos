@@ -376,7 +376,7 @@ class Scorer:
 # ---- the console --------------------------------------------------------------------------------------------------
 
 
-KEY_READ = 64  # bytes of the terminal read per look (a tick has one or two looks)
+KEY_READ = 4096  # bytes read per look: the whole input buffer of a Linux terminal
 
 
 class Console:
@@ -444,19 +444,26 @@ class Console:
             words.append(line)
 
     def _pull(self) -> None:
-        """Move what the terminal holds now to the key queue, without waiting: one read of at most `KEY_READ` bytes
-        (more keys wait for the next look, so a flood of input cannot hold the tick). A closed or invalid terminal
-        ends the reads."""
+        """Move what the terminal holds now to the key queue, without waiting: one read of at most `KEY_READ` bytes,
+        which is all a terminal can hold (so a SPACE behind held or pasted keys is seen in the same look). An error
+        that passes (the read would block, a signal) is tried again at the next look. A closed or invalid terminal
+        ends the reads, and the operator has no keys any more: the stop key is put in for them and they are told."""
         if self.key_fd is None:
             return
         try:
             if not select.select([self.key_fd], [], [], 0)[0]:
                 return
             data = os.read(self.key_fd, KEY_READ)
+        except (BlockingIOError, InterruptedError):
+            return
         except (OSError, ValueError):
             data = b""
         if not data:
             self.key_fd = None
+            self.keys.put(" ")
+            self.out(
+                "KEYBOARD LOST: stop key put in; no more keys are read. End with O in the SONIC terminal"
+            )
         for ch in data.decode("utf-8", errors="ignore"):
             self.keys.put(ch)
 

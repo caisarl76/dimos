@@ -1400,11 +1400,12 @@ def test_clock_is_read_after_the_key_drain_of_the_first_mode_command(tmp_path, m
         s.writer.close()
 
 
-def test_tick_reads_the_terminal_itself() -> None:
+def test_tick_reads_the_terminal_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     """No reader thread: a key in the terminal is in the queue as soon as the tick (`_read_keys`) or `go`
     (`_space_typed`) looks; one look reads a bounded amount, so a flood cannot hold the tick; a closed or an invalid
     terminal ends the reads without an exception."""
     none: Any = None
+    lines: list[str] = []
 
     def make() -> tuple[Console, int]:
         console = Console(
@@ -1414,7 +1415,7 @@ def test_tick_reads_the_terminal_itself() -> None:
             relay=none,
             writer=DiskWriterStub(),
             scorer=none,
-            out=print,
+            out=lines.append,
             run_id="c",
         )
         console.key_fd, w = os.pipe()
@@ -1428,18 +1429,34 @@ def test_tick_reads_the_terminal_itself() -> None:
         assert console._space_typed() and list(console._early) == ["x", " "]
         os.write(w, b" ")
         assert console._read_keys(0.0)[0] == "  "  # the tick's own read pulls too
-        os.write(w, b"a" * 1000)
+        os.write(w, b"a" * 4000 + b" ")  # held or pasted keys, then SPACE: one look sees it
+        assert console._space_typed()
+        console._early.clear()
+        os.write(w, b"a" * 5000)
         console._pull()
-        assert console.keys.qsize() == 64  # bounded
+        assert console.keys.qsize() == 4096  # bounded
+        with monkeypatch.context() as patch:  # an error that passes: the terminal is kept
+
+            def blocked(*_: Any) -> bytes:
+                raise BlockingIOError
+
+            patch.setattr(os, "read", blocked)
+            console._pull()
+        assert console.key_fd == r and not lines
     finally:
         os.close(w)
+    last = ""
     for _ in range(20):
         console._pull()
-    assert console.key_fd is None  # end of input
+    while not console.keys.empty():
+        last = console.keys.get()
+    assert (
+        console.key_fd is None and last == " " and "KEYBOARD LOST" in lines[0]
+    )  # end of input: the stop key
     os.close(r)
     console.key_fd = r  # an invalid descriptor
     console._pull()
-    assert console.key_fd is None
+    assert console.key_fd is None and console.keys.get_nowait() == " " and len(lines) == 2
 
 
 class DiskWriterStub:
