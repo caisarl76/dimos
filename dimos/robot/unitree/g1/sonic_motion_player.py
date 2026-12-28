@@ -277,11 +277,11 @@ class SonicMotionExecutorConfig(ModuleConfig):
     enter_blend: bool = True
     # Operator walking between motions (the walk skill). Off: the module never sends a walking
     # message and its planner idle bytes are the kit's. The yaw-rate bound is the
-    # envelope sonic_navigation commissioned (0.20 rad/s). The speed goes to 0.30 m/s (the user's
-    # choice for the show, 2026-12-17; SONIC's SLOW_WALK itself spans 0.1-0.8 m/s): above the
-    # 0.20 m/s sonic_navigation commissioned, and first run on robot 224.
+    # envelope sonic_navigation commissioned (0.20 rad/s). The speed goes to 0.40 m/s (the user's
+    # choice after the event, 2026-12-23; 0.30 ran on 224 at the event; SONIC's SLOW_WALK itself
+    # spans 0.1-0.8 m/s): above the 0.20 m/s sonic_navigation commissioned.
     walk_enabled: bool = False
-    walk_speed: float = Field(default=0.30, ge=0.10, le=0.30)  # m/s, forward and backward
+    walk_speed: float = Field(default=0.40, ge=0.10, le=0.40)  # m/s, forward and backward
     walk_yaw_rate: float = Field(default=0.20, ge=0.05, le=0.20)  # rad/s, turn in place
     # One walk call moves the robot this long at most; the keys repeat the call to keep moving.
     walk_burst_s: float = Field(default=0.8, ge=0.1, le=1.0)

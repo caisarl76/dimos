@@ -21,12 +21,13 @@ SSH link does not end it), from the checkout whose code it should run:
     cd ~/work/dimos-g1-aix1223 && python -m dimos.robot.unitree.g1.demo_event_sync \\
         --robot 224=http://<224 PC2 IP>:7793 --robot 222=http://<222 PC2 IP>:7793 \\
         --pairs ~/aix-1223/sync-pairs.json [--correct-clock] \\
-        [--loop bad catch kiss --after applause --closing closing]
+        [--loop bad catch kiss --rounds 100 --after applause --closing closing]
 
 Keys: p <song>  start the song on both robots;  s  stop both;  r  report;  q  quit (stops a
 run first). With --loop also: l  play the show once (each song's announcement, dance and applause,
 then the closing), or go on with its next act;  w  the running dance plays to its end, then the show
-waits. The robots stop by their lease 1 s after this console ends without stopping them.
+waits;  c  no more rounds (--rounds): the closing comes after the running dance and its applause.
+The robots stop by their lease 1 s after this console ends without stopping them.
 """
 
 from __future__ import annotations
@@ -66,10 +67,13 @@ class Console:
         songs: list[str] | None = None,
         applause: str | None = None,
         closing: str | None = None,
+        rounds: int = 1,
     ) -> None:
         self.fleet, self.say = fleet, say
-        self.loop = DanceLoop(fleet, songs, applause, say, closing) if songs else None
-        self.legend = ("l (show) | w (wait) | " if songs else "") + "p <song> | s | r | q"
+        self.loop = DanceLoop(fleet, songs, applause, say, closing, rounds) if songs else None
+        self.legend = (
+            "l (show) | w (wait) | c (closing next) | " if songs else ""
+        ) + "p <song> | s | r | q"
         self.starting: threading.Thread | None = None
 
     def key(self, line: str) -> bool:
@@ -98,6 +102,8 @@ class Console:
                 self.loop.go()
         elif line == "w" and self.loop is not None:
             self.loop.wait()
+        elif line == "c" and self.loop is not None:
+            self.loop.finish()
         elif line == "r":
             self.say(json.dumps(self.fleet.event_report(), indent=1))
         elif line == "q":
@@ -124,6 +130,7 @@ def main() -> None:
     parser.add_argument("--pairs", type=Path, required=True, help="the approved table (JSON)")
     parser.add_argument("--loop", nargs="+", default=[], metavar="SONG", help="the l key's songs")
     parser.add_argument("--closing", help="a table entry played once after the last loop song")
+    parser.add_argument("--rounds", type=int, default=1, help="how often the loop songs play")
     parser.add_argument("--after", help="the applause: a table entry played after each loop song")
     parser.add_argument("--correct-clock", action="store_true", help="no chrony: correct per robot")
     parser.add_argument("--show-robot", default="224", help="the robot whose show loop must wait")
@@ -147,12 +154,14 @@ def main() -> None:
         songs=args.loop,
         applause=args.after,
         closing=args.closing,
+        rounds=args.rounds,
     )
     console.fleet.start()
     if args.loop:
         after = f", each with {args.after}" if args.after else ""
         end = f" -> {args.closing}" if args.closing else ""
-        print(f"show (l), once: {' -> '.join(args.loop)}{after}{end}")
+        times = "once" if args.rounds == 1 else f"{args.rounds} rounds"
+        print(f"show (l), {times}: {' -> '.join(args.loop)}{after}{end}; c: the closing next")
     print(f"songs: {', '.join(console.fleet.pairs)}.  {console.legend}")
     try:
         while console.key(input("> ").strip()):

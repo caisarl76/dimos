@@ -13,6 +13,8 @@
 #   PC2           pc2-dance.sh keys [--port N]     key console, open it before Play: p pause, i return,
 #                                                  q quit (one keypress, no start-up). f/SPACE (freeze)
 #                                                  only with --enable-freeze (not yet validated on hardware)
+#                                                  --walk-max-s N adds the walk keys 8 2 4 6 5 (blueprint
+#                                                  with --sonicmotionplayer.walk-enabled=true)
 #   PC2           pc2-dance.sh show <motion>[:<line>]... [options]   show console: each act is its
 #                                                  voice line, then its dance, in a loop. s start or
 #                                                  go on, w wait after the running dance, e end the

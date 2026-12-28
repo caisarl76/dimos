@@ -27,7 +27,7 @@ from typing import Any
 
 import pytest
 
-from dimos.robot.unitree.g1.sonic_dance_keys import KEYS, Console
+from dimos.robot.unitree.g1.sonic_dance_keys import KEYS, Console, WalkConsole, run
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -261,5 +261,185 @@ def test_key_right_after_the_ready_line_is_sent_once_while_the_mcp_check_is_slow
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+        os.close(master)
+        os.close(slave)
+
+
+class _WalkSession:
+    """Answers walk calls as the player does; records every call's params."""
+
+    def __init__(self) -> None:
+        self.posted: list[dict[str, Any]] = []
+
+    def post(self, url: str, json: dict[str, Any], timeout: float) -> _Reply:
+        params = json["params"]
+        self.posted.append(params)
+        if params["name"] != "walk":
+            return _Reply(f"{params['name']} done")
+        direction = params["arguments"]["direction"]
+        if direction == "stop":
+            return _Reply("Walk stopped; the robot stands.")
+        return _Reply(f"Walking {direction} at 0.4 m/s for up to 0.8 s; repeat to keep moving.")
+
+
+def test_the_walk_console_switches_a_walk_on_and_off_and_stops_it_for_other_keys() -> None:
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    walks = lambda: [c["arguments"]["direction"] for c in session.posted if c["name"] == "walk"]  # noqa: E731
+    assert console.press("8") is not None
+    _wait(lambda: len(walks()) >= 3)  # one press: the console repeats the call
+    assert set(walks()) == {"forward"} and console.walking
+    time.sleep(1.1)  # a second press, not the key held
+    console.press("8").join(2)  # type: ignore[union-attr]
+    assert walks()[-1] == "stop" and not console.walking
+    time.sleep(1.1)
+    console.press("4")
+    _wait(lambda: "left" in walks())
+    console.press("p").join(2)  # type: ignore[union-attr]
+    _wait(lambda: walks()[-1] == "stop")
+    assert not console.walking
+    assert session.posted[-1]["name"] in ("pause_motion", "walk")
+    assert any(c["name"] == "pause_motion" for c in session.posted)
+    assert "8 2 4 6" in console.ready_line() and "f SPACE" not in console.legend()
+    assert console.wanted_tools() == {"pause_motion", "stop_motion", "walk"}
+
+
+def test_the_walk_console_stops_a_walk_by_itself_after_walk_max_s() -> None:
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 0.5, session=session, out=said.append)
+    console.press("2").join(5)  # type: ignore[union-attr]
+    assert not console.walking
+    last = session.posted[-1]
+    assert last["name"] == "walk" and last["arguments"]["direction"] == "stop"
+    assert all(c["arguments"].get("max_s") == 0.5 for c in session.posted[:-1])
+    assert "0.5 s limit" in said[-1]
+
+
+def test_the_walk_keys_need_the_flag_and_refuse_freeze(tmp_path: Path) -> None:
+    run = [sys.executable, "-m", "dimos.robot.unitree.g1.sonic_dance_keys"]
+    for extra in (["--enable-freeze"], ["--local-port", "1"]):
+        out = subprocess.run(
+            [*run, "--walk-max-s", "2", *extra], capture_output=True, text=True, timeout=60
+        )
+        assert out.returncode == 2 and "--walk-max-s goes with neither" in out.stderr
+    out = subprocess.run([*run, "--walk-max-s", "31"], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 2
+
+
+def test_quit_ends_the_repeats_at_once_and_waits_for_a_stop() -> None:
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    thread = console.press("8")
+    _wait(lambda: len(session.posted) >= 2)
+    console.shutdown()
+    assert session.posted[-1]["arguments"]["direction"] == "stop"
+    n = len(session.posted)
+    thread.join(2)  # type: ignore[union-attr]
+    time.sleep(0.4)
+    assert len(session.posted) == n  # no walk call after the stop
+    assert console.quit.is_set() and not console.walking
+
+
+def test_quit_right_after_a_stand_still_sends_its_own_stop() -> None:
+    """A stand() whose call is still out: quit does not take it as done."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    console.press("8")
+    _wait(lambda: len(session.posted) >= 1)
+    session_post = session.post
+    held = threading.Event()
+
+    def slow(url: str, json: dict[str, Any], timeout: float) -> _Reply:
+        if json["params"]["arguments"].get("direction") == "stop" and not held.is_set():
+            held.set()
+            time.sleep(3)  # the key's stop hangs
+        return session_post(url, json, timeout)
+
+    session.post = slow  # type: ignore[method-assign]
+    console.stand()
+    _wait(held.is_set)
+    console.shutdown()  # sends a second stop and waits for it
+    assert [c["arguments"]["direction"] for c in session.posted][-1] == "stop"
+
+
+def test_a_quit_without_a_walk_sends_nothing() -> None:
+    session = _WalkSession()
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=lambda line: None)
+    console.shutdown()
+    assert session.posted == []
+
+
+def test_a_walk_key_typed_before_ready_is_dropped_even_when_handled_late() -> None:
+    """Codex review: keys buffered before READY never start a walk, however slow the console
+    is to handle them; a fresh press after READY does."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    press = console.press
+
+    def slow(ch: str) -> Any:
+        if ch == "x":
+            time.sleep(0.6)  # longer than any time-based guard
+        return press(ch)
+
+    console.press = slow  # type: ignore[method-assign]
+    master, slave = os.openpty()
+    try:
+        os.write(master, b"x8")  # typed before the console is up
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any("before READY is dropped" in line for line in said))
+        assert not [c for c in session.posted if c["name"] == "walk"]
+        time.sleep(1.1)  # a fresh press, not a held key
+        os.write(master, b"8")
+        _wait(lambda: any(c["name"] == "walk" for c in session.posted))
+        os.write(master, b"q")
+        reader.join(5)
+        assert session.posted[-1]["arguments"]["direction"] == "stop"  # quit stood the robot
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_quit_while_the_first_walk_reply_is_out_still_sends_a_stop() -> None:
+    """Codex review: the first walk call reached the player but its reply is late."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    post, release = session.post, threading.Event()
+
+    def late(url: str, json: dict[str, Any], timeout: float) -> _Reply:
+        reply = post(url, json, timeout)
+        if json["params"]["arguments"]["direction"] != "stop":
+            release.wait(5)
+        return reply
+
+    session.post = late  # type: ignore[method-assign]
+    thread = console.press("8")
+    _wait(lambda: len(session.posted) == 1)
+    console.shutdown()
+    release.set()
+    thread.join(5)  # type: ignore[union-attr]
+    assert [c["arguments"]["direction"] for c in session.posted] == ["forward", "stop"]
+
+
+def test_a_walk_key_held_since_before_ready_never_starts_a_walk() -> None:
+    """Codex review: the repeats of a held key arrive after the buffered one was dropped."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        os.write(master, b"8")  # held before the console is up
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        i = next(n for n, line in enumerate(said) if line.startswith("READY"))
+        assert any("before READY is dropped" in line for line in said[:i])  # before READY
+        for _ in range(10):  # the keyboard's repeats, 0.1 s apart
+            time.sleep(0.1)
+            os.write(master, b"8")
+        time.sleep(0.3)
+        assert not [c for c in session.posted if c["name"] == "walk"]
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
         os.close(master)
         os.close(slave)

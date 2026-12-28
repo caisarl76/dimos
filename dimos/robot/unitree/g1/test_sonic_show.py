@@ -346,7 +346,7 @@ def test_a_wait_key_is_handled_after_a_start_in_flight_has_its_answer() -> None:
 
 
 def _walk_console(
-    reply: str = "Walking {} at 0.3 m/s for up to 0.8 s; repeat to keep moving.", **kwargs: Any
+    reply: str = "Walking {} at 0.4 m/s for up to 0.8 s; repeat to keep moving.", **kwargs: Any
 ) -> tuple[ShowConsole, Show, list[dict[str, Any]], list[str]]:
     """A console on a fake MCP session: (console, show, the walk calls posted, the lines said)."""
     posted: list[dict[str, Any]] = []
@@ -462,7 +462,7 @@ def test_a_walk_stops_by_itself_after_the_time_limit_and_when_a_call_is_refused(
 
     # A burst shorter than the repeat gap: the robot would start and stop, so the walk ends with
     # the reason. One burst alone (the first hardware step, --walk-max-s 0.1) is still allowed.
-    short = "Walking {} at 0.3 m/s for up to 0.1 s; repeat to keep moving."
+    short = "Walking {} at 0.4 m/s for up to 0.1 s; repeat to keep moving."
     console, show, posted, said = _walk_console(reply=short)
     thread = console.press("8")
     assert thread is not None
@@ -959,7 +959,7 @@ def test_a_lost_link_stops_the_walk(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def send(direction: str, *args: Any) -> str:
         sent.append(direction)
-        return f"Walking {direction} at 0.3 m/s for up to 0.8 s"
+        return f"Walking {direction} at 0.4 m/s for up to 0.8 s"
 
     monkeypatch.setattr(console, "_send_walk", send)
     walk = console.walk("forward")

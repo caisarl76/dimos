@@ -523,3 +523,94 @@ def test_a_robot_stop_while_p_is_set_up_cancels_it(rig: Rig, who: str) -> None:
     rig.robots[who].status["stops"] += 1
     wait_until(lambda: any("pressed at the robot" in x for x in said))
     assert all("sync_commit" not in r.methods() for r in rig.robots.values())
+
+
+def test_rounds_repeat_the_songs_then_the_closing(rig: Rig) -> None:
+    for robot in rig.robots.values():
+        robot.auto = True
+    said: list[str] = []
+    console = Console(rig.fleet, said.append, ["bad", "catch"], "clap", "bye", rounds=2)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
+    console.key("l")
+    assert any("(round 1/2)" in line for line in said)
+    wait_until(lambda: not console.loop.going(), timeout=30.0)  # type: ignore[union-attr]
+    dances = [("bad", "line_bad"), ("clap", ""), ("catch", "line_catch"), ("clap", "")]
+    assert rig.robots["224"].prepared == [*dances, *dances, ("bye", "")]
+    assert said[-1] == "THE SHOW IS OVER; l starts it again with 'bad'"
+    console.close()
+
+
+def test_c_plays_the_closing_after_the_running_dance(rig: Rig) -> None:
+    for robot in rig.robots.values():
+        robot.auto = True
+    said: list[str] = []
+    console = Console(rig.fleet, said.append, ["bad", "catch"], "clap", "bye", rounds=100)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
+    console.key("l")
+    wait_until(lambda: len(rig.robots["224"].prepared) >= 1)
+    console.key("c")
+    wait_until(lambda: not console.loop.going(), timeout=20.0)  # type: ignore[union-attr]
+    assert rig.robots["224"].prepared == [("bad", "line_bad"), ("clap", ""), ("bye", "")]
+    assert said[-1] == "THE SHOW IS OVER; l starts it again with 'bad'"
+    console.key("l")  # a new show: all rounds again
+    wait_until(lambda: len(rig.robots["224"].prepared) == 4)
+    assert rig.robots["224"].prepared[3] == ("bad", "line_bad")
+    console.close()
+
+
+def test_c_while_waiting_makes_l_play_the_closing(rig: Rig) -> None:
+    for robot in rig.robots.values():
+        robot.auto = True
+    said: list[str] = []
+    console = Console(rig.fleet, said.append, ["bad", "catch"], "clap", "bye", rounds=100)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
+    console.key("c")
+    assert said[-1] == "l goes on with bye."
+    console.key("l")
+    assert "The show goes on with 'bye'." in said
+    wait_until(lambda: not console.loop.going(), timeout=20.0)  # type: ignore[union-attr]
+    assert rig.robots["224"].prepared == [("bye", "")]
+    console.close()
+
+
+def test_c_in_the_last_applause_without_a_closing_leaves_the_next_show_whole(rig: Rig) -> None:
+    """Codex review: c after the last dance ended the show must not end the next one at once."""
+    for robot in rig.robots.values():
+        robot.auto = True
+    said: list[str] = []
+    console = Console(rig.fleet, said.append, ["bad", "catch"], "clap", None, rounds=1)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
+    console.key("l")
+    wait_until(lambda: len(rig.robots["224"].prepared) == 4, timeout=20.0)  # the last applause
+    console.key("c")
+    assert console.loop.going()  # type: ignore[union-attr]
+    wait_until(lambda: not console.loop.going(), timeout=20.0)  # type: ignore[union-attr]
+    assert said[-1] == "THE SHOW IS OVER; l starts it again with 'bad'"
+    console.key("l")
+    wait_until(lambda: len(rig.robots["224"].prepared) == 5)
+    assert rig.robots["224"].prepared[4] == ("bad", "line_bad")
+    console.close()
+
+
+def test_c_in_a_stopped_last_applause_without_a_closing_is_spent(rig: Rig) -> None:
+    """Codex review: the show was over at the last dance; a stopped applause must not keep c."""
+    for robot in rig.robots.values():
+        robot.auto = True
+    said: list[str] = []
+    console = Console(rig.fleet, said.append, ["bad", "catch"], "clap", None, rounds=1)
+    wait_until(lambda: rig.fleet.stop_counts() is not None)
+    console.key("l")
+    wait_until(lambda: len(rig.robots["224"].prepared) == 4, timeout=20.0)  # the last applause
+    for robot in rig.robots.values():
+        robot.auto = False
+    wait_until(lambda: rig.robots["224"]._status()["state"] == "play")
+    console.key("c")
+    console.key("s")
+    wait_until(lambda: not console.loop.going(), timeout=20.0)  # type: ignore[union-attr]
+    assert "WAITING" in said[-1] and "'bad'" in said[-1]
+    for robot in rig.robots.values():
+        robot.auto = True
+    console.key("l")
+    wait_until(lambda: len(rig.robots["224"].prepared) == 5, timeout=10.0)
+    assert rig.robots["224"].prepared[4] == ("bad", "line_bad")
+    console.close()

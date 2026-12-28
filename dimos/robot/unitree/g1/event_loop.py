@@ -12,10 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The two-robot show (sync-test/loop-plan.md): 224's solo show order on both robots, once.
+"""The two-robot show (sync-test/loop-plan.md): 224's solo show order on both robots.
 
-[224 says which dance comes -> both dance -> both do the applause motion] for every song, then the
-closing (224 speaks and moves, 222 stands), then the show is over. It never goes on by itself after
+[224 says which dance comes -> both dance -> both do the applause motion] for every song, `rounds`
+times, then the closing (224 speaks and moves, 222 stands), then the show is over. `finish` skips
+the rounds that are left: the closing comes after the running dance and its applause. It never goes on by itself after
 a stop, a robot's own stop, a refused start or an unclean ending: `go` is needed again, and the
 next act follows. An act that no robot has played yet comes again.
 """
@@ -51,7 +52,10 @@ class DanceLoop:
         applause: str | None,
         say: Callable[[str], None],
         closing: str | None = None,
+        rounds: int = 1,
     ) -> None:
+        if rounds < 1:
+            raise ValueError("rounds must be 1 or more")
         for song in [*songs, *(s for s in (applause, closing) if s)]:
             if song not in fleet.pairs:
                 raise ValueError(f"{song!r} is not in the approved table")
@@ -61,11 +65,13 @@ class DanceLoop:
         if not songs:
             raise ValueError("the loop needs a song")
         self.fleet, self.songs, self.applause, self.say = fleet, songs, applause, say
-        self.closing = closing
+        self.closing, self.rounds = closing, rounds
         self.acts = [*songs, *([closing] if closing else [])]
         self._lock = threading.Lock()  # going and waiting change together
         self._going = self._waiting = False
         self._next = 0  # the act that starts next
+        self._round = 0  # of the songs, from 0
+        self._finishing = False  # the operator asked for the closing
         self._thread: threading.Thread | None = None
 
     def going(self) -> bool:
@@ -83,7 +89,7 @@ class DanceLoop:
             elif counts is None:
                 said = NO_COUNTS
             else:
-                said = f"The show goes on with {self.acts[self._next]!r}."
+                said = f"The show goes on with {self._upcoming()!r}{self._where()}."
                 self._going, self._waiting = True, False
                 self._thread = threading.Thread(
                     target=self._run, args=counts, name="dance-loop", daemon=True
@@ -103,6 +109,53 @@ class DanceLoop:
             )
         self.say(said)
 
+    def finish(self) -> None:
+        """No more rounds: the closing comes after the running dance and its applause."""
+        with self._lock:
+            self._finishing = True
+            going = self._going
+        then = self.closing or "the end of the show"
+        self.say(
+            f"After the running dance and its applause: {then}."
+            if going
+            else f"l goes on with {then}."
+        )
+
+    def _upcoming(self) -> str:
+        """The act the next start plays (under _lock): c moves it to the closing."""
+        if self._finishing and self._next < len(self.songs):
+            return self.closing or "the end of the show"
+        return self.acts[self._next]
+
+    def _where(self) -> str:
+        if self._next >= len(self.songs) or self._finishing or self.rounds == 1:
+            return ""
+        return f" (round {self._round + 1}/{self.rounds})"
+
+    def _advance(self) -> bool:
+        """The act after the played one. True: the show is over, the next l starts it again."""
+        last = len(self.songs) - 1
+        with self._lock:
+            finishing = self._finishing
+        if self._next > last:  # the closing
+            return self._restart()
+        if not finishing and self._next < last:
+            self._next += 1
+        elif not finishing and self._round + 1 < self.rounds:
+            self._next, self._round = 0, self._round + 1
+        elif self.closing:
+            self._next = len(self.songs)
+        else:
+            return self._restart()
+        return False
+
+    def _restart(self) -> bool:
+        """The show is over. _run clears c again when the show ends: a c in the last applause."""
+        with self._lock:
+            self._next = self._round = 0
+            self._finishing = False
+        return True
+
     def close(self) -> None:
         """Nothing starts any more; a running dance is stopped."""
         if self.going():
@@ -121,35 +174,49 @@ class DanceLoop:
         with self._lock:
             if self._thread is threading.current_thread():  # else: l has started the next one
                 self._going = self._waiting = False
+                if why is None:
+                    self._finishing = False
+            upcoming = self._upcoming()
         self.say(
             f"THE SHOW IS OVER; l starts it again with {self.acts[0]!r}"
             if why is None
-            else f"WAITING ({why}); l goes on with {self.acts[self._next]!r}"
+            else f"WAITING ({why}); l goes on with {upcoming!r}"
         )
 
     def _acts(self, after: int, stops: dict[str, int]) -> str | None:
         """Act after act; returns why the show waits now, None at its end."""
         while not self._ends():
+            with self._lock:
+                skip = self._finishing and self._next < len(self.songs)
+            if skip and not self.closing:  # c with no dance played after it
+                self._restart()
+                return None
+            if skip:
+                self._next = len(self.songs)
             act = self.acts[self._next]
             dance = act != self.closing
             lead_s = LINE_LEAD_S if dance else APPLAUSE_LEAD_S  # the closing speaks as it moves
             if not self._start(act, after, stops, dance, lead_s).startswith(STARTED):
                 return "w" if self._wanted() else f"{act} did not start"
             why = self._over()
-            if self.fleet.event_report()["played"]:
-                self._next = (self._next + 1) % len(self.acts)
+            over = self.fleet.event_report()["played"] and self._advance()
             if why is not None:
                 return f"{act} did not end clean: {why}"
             if dance and self.applause is not None and not self._wanted():
-                reply = self._start(self.applause, after, stops, False, APPLAUSE_LEAD_S)
-                if reply.startswith(STARTED):
-                    why = self._over()
-                    if why is not None:
-                        return f"{self.applause} did not end clean: {why}"
-                elif not reply.startswith(CLOCK_FAILED):
-                    # Only the clock check leaves an applause out: anything else may be a stop.
-                    return "w" if self._wanted() else f"{self.applause} did not start"
-            if self._next == 0:
+                try:
+                    reply = self._start(self.applause, after, stops, False, APPLAUSE_LEAD_S)
+                    if reply.startswith(STARTED):
+                        why = self._over()
+                        if why is not None:
+                            return f"{self.applause} did not end clean: {why}"
+                    elif not reply.startswith(CLOCK_FAILED):
+                        # Only the clock check leaves an applause out: anything else may be a stop.
+                        return "w" if self._wanted() else f"{self.applause} did not start"
+                finally:
+                    if over:  # the show is already over: a c in its last applause is spent
+                        with self._lock:
+                            self._finishing = False
+            if over:
                 return None
         return "w"
 
