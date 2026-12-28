@@ -1441,13 +1441,15 @@ def test_tick_reads_the_terminal_itself(monkeypatch: pytest.MonkeyPatch) -> None
         )  # a full terminal read: a SPACE may be behind it, the guard refuses
         assert console._space_typed()
         console._early.clear()
+        os.write(w, b"z")  # something to read, so the read below is called
         with monkeypatch.context() as patch:  # an error that passes: the terminal is kept
 
             def blocked(*_: Any) -> bytes:
                 raise BlockingIOError
 
             patch.setattr(os, "read", blocked)
-            console._pull()
+            assert console._pull() == 0
+        assert console._pull() == 1  # and the key is read at the next look
         assert console.key_fd == r and not lines
     finally:
         os.close(w)
