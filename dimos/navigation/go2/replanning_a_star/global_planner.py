@@ -34,6 +34,7 @@ from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.goal_validator import find_safe_goal
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, StopMessage
 from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
+from dimos.navigation.go2.replanning_a_star.module_spec import TURN_FRAME
 from dimos.navigation.go2.replanning_a_star.navigation_map import NavigationMap
 from dimos.navigation.go2.replanning_a_star.position_tracker import PositionTracker
 from dimos.navigation.go2.replanning_a_star.replan_limiter import ReplanLimiter
@@ -160,16 +161,17 @@ class GlobalPlanner(Resource):
         self._navigation_map_near.update(msg)
 
     def handle_goal_request(self, goal: PoseStamped) -> None:
-        """A goal in the map frame. A base_link goal at offset zero is a turn in place
+        """A goal in the map frame. A TURN_FRAME goal at offset zero is a turn in place
         by `goal`'s yaw, placed at the planner's own latest pose."""
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
             current_odom = self._current_odom
-            turn = goal.frame_id == "base_link" and math.hypot(goal.x, goal.y) < 1e-6
-            if turn:
-                if current_odom is None:
-                    logger.warning("Cannot turn in place: missing odometry.")
-                    return
+            turn = goal.frame_id == TURN_FRAME and math.hypot(goal.x, goal.y) < 1e-6
+            if turn and current_odom is None:
+                self._current_goal = goal
+                self.cancel_goal(reason="GlobalPlanner: missing odometry", failed=True)
+                return
+            if turn and current_odom is not None:
                 goal = PoseStamped(
                     ts=goal.ts,
                     frame_id=current_odom.frame_id,
@@ -498,7 +500,7 @@ class GlobalPlanner(Resource):
         else:
             safe_goal = self._find_safe_goal(current_goal.position)
 
-        if not safe_goal:
+        if safe_goal is None:  # a Vector3 at (0, 0, 0) is falsy
             logger.warning(
                 "No safe goal found.", x=round(current_goal.x, 3), y=round(current_goal.y, 3)
             )

@@ -297,6 +297,37 @@ def test_a_base_link_turn_is_placed_at_the_planner_pose(
     assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
 
 
+def test_a_base_link_turn_without_odometry_fails_with_a_reason(planner: GlobalPlanner) -> None:
+    planner.handle_goal_request(PoseStamped(frame_id="base_link"))
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: missing odometry"
+    assert not planner.is_goal_reached()
+
+
+def test_a_turn_at_the_odometry_origin_is_planned(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """A Vector3 at (0, 0, 0) is falsy: the safe-goal check must test for None."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8),
+            resolution=0.05,
+            origin=Pose(position=Vector3(-1.5, -1.5, 0.0)),
+            frame_id="world",
+        )
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[0.0, 0.0, 0.0]))
+
+    planner.handle_goal_request(
+        PoseStamped(
+            frame_id="base_link",
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+
+    assert start.call_count == 1, planner.get_goal_cancel_reason()
+
+
 def test_a_turn_that_drifts_off_its_spot_fails_while_running(
     planner: GlobalPlanner, mocker: MockerFixture
 ) -> None:

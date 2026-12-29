@@ -42,7 +42,10 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.base import NavigationState
-from dimos.navigation.go2.replanning_a_star.module_spec import ReplanningAStarPlannerSpec
+from dimos.navigation.go2.replanning_a_star.module_spec import (
+    TURN_FRAME,
+    ReplanningAStarPlannerSpec,
+)
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
 from dimos.robot.unitree.g1.sonic_navigation_link import (
     MAX_FRAME_BYTES,
@@ -383,8 +386,12 @@ class SonicNavigationPeerModule(Module):
             if converted is None:
                 reason: str | None = "no current pose for a base-relative goal"
             else:
-                goal = goal if turn else converted
                 reason = self._goal_refusal(request_id, converted)
+                goal = (
+                    PoseStamped(ts=goal.ts, frame_id=TURN_FRAME, orientation=goal.orientation)
+                    if turn
+                    else converted
+                )
             if reason is not None:
                 logger.warning("Navigation goal refused", reason=reason, request_id=request_id)
                 return False
