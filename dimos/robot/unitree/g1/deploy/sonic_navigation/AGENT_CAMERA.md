@@ -90,8 +90,9 @@ Steps 1 to 3 are on pc2. Steps 4 to 7 are on the workstation.
    `<pc2 ip>` is `192.168.0.222` on 222 and `192.168.0.223` on 223. The default model
    (`openai/gpt-6.1-terra`) is served by genon: set `OPENAI_BASE_URL=https://api.genon.ai/v1`.
    The log must show `Discovered tools from MCP server` with `observe`, `walk_to`,
-   `stop_walking` and `navigation_status` in the list. If `observe` is missing, the
-   graph of step 3 is not the camera graph: stop here.
+   `turn_in_place`, `stop_walking` and `navigation_status` in the list. If `observe`
+   is missing, the graph of step 3 is not the camera graph: stop here. A payload
+   built before `turn_in_place` was added lacks only that tool.
 
 6. Type to the agent with `dimos humancli` in one more terminal. First message:
 

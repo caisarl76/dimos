@@ -448,7 +448,13 @@ class GlobalPlanner(Resource):
             logger.warning("Cannot handle goal request.", reason=reason)
             return reason
 
-        safe_goal = self._find_safe_goal(current_goal.position)
+        if _planar_distance(current_goal.position, current_odom.position) < self._goal_tolerance:
+            # A turn in place. The safe-goal search would move it up to
+            # _safe_goal_tolerance away when an obstacle is near, so the robot
+            # would walk instead of turning.
+            safe_goal: Vector3 | None = current_odom.position
+        else:
+            safe_goal = self._find_safe_goal(current_goal.position)
 
         if not safe_goal:
             logger.warning(

@@ -19,6 +19,7 @@ peer's telemetry file; the operator's answers are scripted.
 """
 
 import builtins
+from collections.abc import Callable
 from datetime import date
 import json
 import math
@@ -45,6 +46,7 @@ class World:
         self.plans = plans
         self.waypoints = waypoints
         self.grid = np.zeros((SIZE, SIZE), dtype=np.int8)
+        self.points = np.empty((0, 3), dtype=np.float32)  # map points, floor at z=0
         self.pose = [0.0, 0.0, 0.0]
         self.phase = "idle"
         self.ops: list[str] = []
@@ -100,16 +102,23 @@ class FakePeer:
         w.ops.append(op)
         if op == "costmap":
             values = [w.value(x, y) for x, y in fields["points"]]
-            summary = {"robot_cell": 0, "values": values, "occupied_within_0.5m": 0}
+            rows, cols = np.indices(w.grid.shape)
+            dist = np.hypot(
+                ORIGIN[0] + (cols + 0.5) * RES - w.pose[0],
+                ORIGIN[1] + (rows + 0.5) * RES - w.pose[1],
+            )
+            near = int((w.grid[dist <= 0.5] >= 100).sum())
+            summary = {"robot_cell": 0, "values": values, "occupied_within_0.5m": near}
             return {"op": op, "costmap": summary}
         if op == "snapshot":
             np.savez(
                 fields["path"], grid=w.grid, origin=np.array(ORIGIN), resolution=RES,
-                robot=np.array([*w.pose[:2], 0.0, w.pose[2]]),
+                robot=np.array([*w.pose[:2], 0.0, w.pose[2]]), points=w.points,
             )  # fmt: skip
             return {"op": op, "saved": True}
         if op == "refresh_map":
-            return {"op": op, "region": {"x": w.pose[0], "y": w.pose[1], "radius": 2.5}}
+            region = {"x": w.pose[0], "y": w.pose[1], "radius": 2.5, "floor": 0.0}
+            return {"op": op, "region": region}
         if op == "record_lidar":
             Path(fields["path"]).write_bytes(b"npz")
             return {"op": op, "scans": 10 * fields["seconds"], "points": 0, "poses": 0}
@@ -165,6 +174,7 @@ def run(
     waypoints: list[tuple[float, float]] | None = None,
     box: bool = False,
     hold_s: float = 0.0,
+    near: Callable[[World], None] | None = None,
 ) -> tuple[dict[str, Any], World]:
     earlier = tmp_path / "earlier"
     earlier.mkdir()
@@ -180,6 +190,8 @@ def run(
             world = World(Path(command[1]), plans=plans, waypoints=waypoints or [(1.0, 0.0)])
             if box:
                 world.box((1.1, 1.3), (-0.3, 0.3))
+            if near:
+                near(world)
             worlds.append(world)
             time.sleep(0.15)  # a few odometry rows before the first case
             return FakePeer(world)
@@ -229,6 +241,48 @@ def test_goal_1m_refreshes_the_map_before_the_pre_check_and_walks(tmp_path, monk
     # Refresh, then the pre-check costmap, then begin and the goal.
     ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal")]
     assert ops == ["refresh_map", "costmap", "begin", "goal"]
+
+
+def _near_object(world: World, *, height: float | None) -> None:
+    """Occupied cells 0.2-0.3 m ahead, 0.35-0.45 m right: off the probed line ahead."""
+    world.box((0.2, 0.3), (-0.45, -0.35))
+    if height is not None:
+        world.points = np.array([[0.25, -0.4, 0.0], [0.25, -0.4, height]], dtype=np.float32)
+
+
+def test_near_cells_without_lidar_points_are_refreshed_once_then_ignored(
+    tmp_path, monkeypatch
+) -> None:
+    results, world = run(
+        tmp_path,
+        monkeypatch,
+        ["goal_1m", "y", "walked 1 m", "y", "quit"],
+        prior=CURVES,
+        near=lambda w: _near_object(w, height=None),
+    )
+    (record,) = results["cases"]
+    assert record["passed"], record
+    assert record["near_ignored"] and record["near_refresh"]["region"] is not None
+    assert all(c["points"] == 0 for c in record["near_cells"]) and record["near_cells"]
+    ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal")]
+    assert ops == ["refresh_map", "costmap", "refresh_map", "costmap", "begin", "goal"]
+
+
+@pytest.mark.parametrize("answer, walks", [("n", True), ("y", False), ("", False)])
+def test_near_cells_the_lidar_sees_go_to_the_operator(tmp_path, monkeypatch, answer, walks) -> None:
+    script = ["goal_1m", "y", answer, *(["walked 1 m", "y"] if walks else []), "quit"]
+    results, world = run(
+        tmp_path, monkeypatch, script, prior=CURVES, near=lambda w: _near_object(w, height=0.7)
+    )
+    (record,) = results["cases"]
+    assert record["near_operator_answer"] == answer and "near_refresh" not in record
+    seen = [c for c in record["near_cells"] if c["points"]]
+    assert seen and max(c["top_m"] for c in seen) == pytest.approx(0.7, abs=1e-3)
+    assert ("goal" in world.ops) is walks
+    if walks:
+        assert record["near_override"] is True and record["passed"], record
+    else:
+        assert "seen by the lidar" in record["error"], record
 
 
 def test_agent_session_opens_a_session_and_sends_no_goal_of_its_own(tmp_path, monkeypatch) -> None:
