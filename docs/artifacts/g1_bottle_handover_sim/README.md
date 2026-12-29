@@ -782,7 +782,18 @@ a. **The two new false verdicts are not decided.** Both are the arm speed while 
    rules keep 0.5. `kill-planner-case-out` was true in the earlier sets; `kill-planner-in-01` of this set (posture A)
    gave 0.282 rad/s, so the posture dependence of "h174-r2" item d is a likely cause, measured in one run only.
    `console-kill-planner-command` gave 0.478 and 0.361 rad/s on the workstation; the cause of 0.551 is not known.
-   Neither was run again: GPU 2 was taken by another user's job after the set ended.
+   Run again on 2026-12-29, five more runs each (`-02` to `-06`, same commit, same reference; 70 true, 1 false,
+   5 n/a; no stall or write-guard line):
+
+   | Scenario | Rule | Runs | Values (rad/s) | Limit |
+   |---|---|---|---|---|
+   | `kill-planner-case-out` | hold: arm joint speed | 6 | posture B (2 runs: `-01`, `-03`): **0.515, 0.570, false**; posture A (4 runs): 0.274-0.363, true | 0.5 |
+   | `console-kill-planner-command` | restart window: arm joint speed | 6 | 0.322, 0.392, 0.462, 0.465, 0.498, **0.551 (false)**; no relation to the startup posture | 0.5 |
+
+   `kill-planner-case-out` repeats the posture dependence of "h174-r2" item d (posture B 0.395-0.682 rad/s in
+   `cross-packets-planner`): both false runs are posture B, no posture A run is over 0.36. In
+   `console-kill-planner-command` the kill comes in the hand-back itself and the peak spreads over 0.32-0.55 around the
+   limit. The limit for these two rules is a user decision and stays 0.5 here.
 b. **Console checks added by the reviews:** no `not sent within 60 ms`, `CONSOLE STALLED` or `KEYBOARD LOST` line in
    any of the 38 runs. In the three `normal` runs the only freeze is the scripted agent stop; no policy deadline or
    timeout line; pace share >= 99.93 %, never two misses in a row; send gap max 30.8 ms.
