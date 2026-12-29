@@ -2,10 +2,10 @@
   "run": "h174-r3-ck-planner-cmd-01",
   "scenario": "console-kill-planner-command",
   "slow": 4,
-  "all_true": false,
+  "all_true": true,
   "verdicts": {
-    "true": 4,
-    "false": 1,
+    "true": 5,
+    "false": 0,
     "inconclusive": 0,
     "n/a": 0
   },
@@ -40,9 +40,9 @@
     },
     {
       "rule": "restart window: arm joint speed",
-      "verdict": "false",
+      "verdict": "true",
       "value": 0.55134,
-      "limit": "< 0.5 rad/s",
+      "limit": "< 1.0 rad/s",
       "window": "restart window (6.3 s)"
     },
     {

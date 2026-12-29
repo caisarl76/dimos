@@ -832,7 +832,9 @@ def analyze_kill(
     if row == "planner-pending":  # the hold goes on until the issued switch is confirmed
         hold_end = run.line(r"PLANNER confirmed", lost)
     if hold_end is not None:
-        out.extend(hold_rule(run, lost, hold_end, "hold"))
+        # The user, 2026-12-29: 1.0 rad/s in the `planner` row (the deploy is in PLANNER; posture B 0.515-0.570 rad/s
+        # in 2 of 6 `kill-planner-case-out` runs, as in `cross-packets-planner`); 0.5 rad/s in the other rows.
+        out.extend(hold_rule(run, lost, hold_end, "hold", 1.0 if row == "planner" else 0.5))
     if row not in ("planner", "planner-pending"):
         peak, t1 = lowering_peak(run, lowering)
         limit = None if reference is None else reference / 2
@@ -1085,7 +1087,9 @@ def analyze_console_kill(run: Run) -> list[dict[str, Any]]:
             end = conf + 5 if conf is not None else None
             out.extend(hold_rule(run, kill, end, "kill to PLANNER confirmed + 5 s"))
         else:
-            out.extend(hold_rule(run, kill, kill_end, "restart window"))
+            # The user, 2026-12-29: 1.0 rad/s in `console-kill-planner-command` (the kill comes in the hand-back;
+            # 0.322-0.551 rad/s in 6 runs); 0.5 rad/s in `console-kill-pose-command`.
+            out.extend(hold_rule(run, kill, kill_end, "restart window", 1.0 if planner else 0.5))
     out.append(no_deploy_stop(run))
     out.append(one_engage(run))
     return out

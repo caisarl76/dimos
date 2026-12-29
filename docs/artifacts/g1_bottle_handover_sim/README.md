@@ -217,6 +217,10 @@ Applied to `analyze.py`; all 148 `result.json` (95 older runs and the 53 `h174-r
    `kill-pose-pending` runs, and in `h174-r2-kill-pose-pending-*` (value 0.0 or 0.0625).
 3. **`cross-packets-planner` restart-window arm joint speed:** 1.0 rad/s (was 0.5). Every other scenario and window
    keeps 0.5. The speed depends on the standing posture (see "h174-r2" item d).
+   **Extended 2026-12-29 (user):** 1.0 rad/s also in the hold of `kill-planner-case-in/out` and in the restart window
+   of `console-kill-planner-command`, where the deploy is in PLANNER too (see "h174-r3"). 24 stored runs of these
+   three scenarios were judged again; three verdicts changed from false to true (`h174-r3-kill-planner-out-01`,
+   `-03`, `h174-r3-ck-planner-cmd-01`), no other verdict changed.
 
 Re-judged totals (true / false / inconclusive / n/a):
 
@@ -765,8 +769,8 @@ e. **Wrist findings:** see "POSE entry transient" above.
 
 38 runs of the suite on `h100_174` (sim only), code at commit `38ed8015a1`: the fixes of the Codex branch reviews
 1-11, and the console reads the terminal in its own tick (reviews 12-15). Reference for the slow lowering:
-`h174-r3-normal-01`. All 38 runs ran to their end at the first try: **315 true, 10 false, 0 inconclusive, 6 n/a**.
-No deploy stop in any run.
+`h174-r3-normal-01`. All 38 runs ran to their end at the first try: **315 true, 10 false, 0 inconclusive, 6 n/a**
+with the rules of 12-22; **317 true, 8 false** with the limit of 2026-12-29 (item a). No deploy stop in any run.
 
 | Run | Rule | Value | Limit | Why |
 |---|---|---|---|---|
@@ -774,12 +778,12 @@ No deploy stop in any run.
 | `h174-r3-pl-delay-rs-hb-01` | hand-back: arm / finger motion | 0.110 / 0.406 rad | 0.1 / 0.3 rad | accepted delivery risk |
 | `h174-r3-pl-drop-hb-01` | hand-back: arm / finger motion | 0.115 / 1.723 rad | 0.1 / 0.3 rad | accepted delivery risk |
 | `h174-r3-pl-drop-rs-hb-01` | hand-back: arm / finger motion | 0.110 / 1.721 rad | 0.1 / 0.3 rad | accepted delivery risk |
-| `h174-r3-kill-planner-out-01` | hold: arm joint speed | 0.515 rad/s (arm motion 0.083 rad, info) | 0.5 rad/s | **new, open**: the deploy is in PLANNER, standing posture B (right wrist roll -0.2) |
-| `h174-r3-ck-planner-cmd-01` | restart window: arm joint speed | 0.551 rad/s (arm motion 0.239 rad, info) | 0.5 rad/s | **new, open**: console killed at the PLANNER command; posture A (+0.3) |
+| `h174-r3-kill-planner-out-01` | hold: arm joint speed | 0.515 rad/s (arm motion 0.083 rad, info) | 0.5 rad/s (now 1.0: true) | the deploy is in PLANNER, standing posture B (right wrist roll -0.2) |
+| `h174-r3-ck-planner-cmd-01` | restart window: arm joint speed | 0.551 rad/s (arm motion 0.239 rad, info) | 0.5 rad/s (now 1.0: true) | console killed at the PLANNER command; posture A (+0.3) |
 
-a. **The two new false verdicts are not decided.** Both are the arm speed while the deploy is in PLANNER and the
+a. **The two new false verdicts: decided 2026-12-29 (user), the limit is 1.0 rad/s in these two rules.** Both are the arm speed while the deploy is in PLANNER and the
    console sends planner holds; the limit 1.0 rad/s (user 12-22) applies to `cross-packets-planner` only, these two
-   rules keep 0.5. `kill-planner-case-out` was true in the earlier sets; `kill-planner-in-01` of this set (posture A)
+   rules kept 0.5 until then. `kill-planner-case-out` was true in the earlier sets; `kill-planner-in-01` of this set (posture A)
    gave 0.282 rad/s, so the posture dependence of "h174-r2" item d is a likely cause, measured in one run only.
    `console-kill-planner-command` gave 0.478 and 0.361 rad/s on the workstation; the cause of 0.551 is not known.
    Run again on 2026-12-29, five more runs each (`-02` to `-06`, same commit, same reference; 70 true, 1 false,
@@ -793,7 +797,7 @@ a. **The two new false verdicts are not decided.** Both are the arm speed while 
    `kill-planner-case-out` repeats the posture dependence of "h174-r2" item d (posture B 0.395-0.682 rad/s in
    `cross-packets-planner`): both false runs are posture B, no posture A run is over 0.36. In
    `console-kill-planner-command` the kill comes in the hand-back itself and the peak spreads over 0.32-0.55 around the
-   limit. The limit for these two rules is a user decision and stays 0.5 here.
+   limit. With 1.0 rad/s all 12 runs pass (largest value 0.570); the table shows the verdicts at 0.5.
 b. **Console checks added by the reviews:** no `not sent within 60 ms`, `CONSOLE STALLED` or `KEYBOARD LOST` line in
    any of the 38 runs. In the three `normal` runs the only freeze is the scripted agent stop; no policy deadline or
    timeout line; pace share >= 99.93 %, never two misses in a row; send gap max 30.8 ms.

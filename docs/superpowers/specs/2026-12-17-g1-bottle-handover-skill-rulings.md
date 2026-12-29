@@ -6,8 +6,9 @@ These rulings belong to the design `2026-12-17-g1-bottle-handover-skill-design.m
 
 - Between the engage and the module's first frame the console sends no packet, as the original. The send-gap rule is
   counted from the session's acceptance.
-- The 1.0 rad/s restart-window limit applies to the scenario `cross-packets-planner` only; every other restart window
-  keeps 0.5 rad/s.
+- The 1.0 rad/s arm-speed limit applies to three windows where the deploy is in PLANNER: the restart window of
+  `cross-packets-planner` (user 12-22), and the hold of `kill-planner-case-in/out` and the restart window of
+  `console-kill-planner-command` (user 2026-12-29). Every other window keeps 0.5 rad/s.
 - Simulation harness: model files are byte copies; LFS files come from the local store; the
   grounded startup follows the first `g1_debug` message; a console exit (0, 2 or 3) ends a run; the recorder stores
   every feedback topic; files copied from the original keep their code (`ruff: noqa`).

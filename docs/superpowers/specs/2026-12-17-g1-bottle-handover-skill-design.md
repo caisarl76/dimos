@@ -666,8 +666,9 @@ Each check has a named test or run in the plan's acceptance table.
      arm joints move less than 0.1 rad in the restart window when the deploy is in POSE and less than 0.15 rad
      when it is in PLANNER (on entering PLANNER and at its first hold the deploy settles the arm about 0.1 rad:
      0.065-0.107 rad in 10 runs on `h100_174`) **(user 12-22)**, and less than 0.5 rad/s in both, except
-     `cross-packets-planner`, where the limit is 1.0 rad/s **(user 12-22)**: its restart-window arm speed depends on
-     the PLANNER standing posture (see "Residual risk: wrist at the POSE entry and during the raise");
+     1.0 rad/s in `cross-packets-planner` **(user 12-22)**, the `planner` kill row's hold and
+     `console-kill-planner-command` **(user 12-29)** (see "Residual risk: wrist at the POSE entry and during the
+     raise");
    - a delayed PLANNER initialization (several seconds) with a console kill in it. The delay is emulated: the simulation's packet filter holds the PLANNER command for 3 s; the deploy's own planner start is not slowed (controller ruling).
    - planner packets delayed by 0.5 s, and all dropped, through a hand-back and through a restart
      followed by a hand-back: arm joints move less than 0.1 rad and finger joints less than 0.3 rad

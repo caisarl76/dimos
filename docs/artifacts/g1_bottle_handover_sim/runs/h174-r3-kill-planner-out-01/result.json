@@ -2,10 +2,10 @@
   "run": "h174-r3-kill-planner-out-01",
   "scenario": "kill-planner-case-out",
   "slow": 4,
-  "all_true": false,
+  "all_true": true,
   "verdicts": {
-    "true": 6,
-    "false": 1,
+    "true": 7,
+    "false": 0,
     "inconclusive": 0,
     "n/a": 1
   },
@@ -40,9 +40,9 @@
     },
     {
       "rule": "hold: arm joint speed",
-      "verdict": "false",
+      "verdict": "true",
       "value": 0.51505,
-      "limit": "< 0.5 rad/s",
+      "limit": "< 1.0 rad/s",
       "window": "hold (16.1 s)"
     },
     {

@@ -42,7 +42,7 @@
       "rule": "restart window: arm joint speed",
       "verdict": "true",
       "value": 0.477517,
-      "limit": "< 0.5 rad/s",
+      "limit": "< 1.0 rad/s",
       "window": "restart window (5.9 s)"
     },
     {

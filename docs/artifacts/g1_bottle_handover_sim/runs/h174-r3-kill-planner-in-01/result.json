@@ -42,7 +42,7 @@
       "rule": "hold: arm joint speed",
       "verdict": "true",
       "value": 0.281724,
-      "limit": "< 0.5 rad/s",
+      "limit": "< 1.0 rad/s",
       "window": "hold (16.0 s)"
     },
     {
