@@ -31,10 +31,10 @@
 
 ## Review Focus
 
-1. Single-run Host after its run ended: a retry of the same `run_id` must also be refused (upstream would start it again) — test in Task 2.
-2. A heartbeat with a repeated or lower `seq` (re-delivery, a second root with the same run id) must not refresh freshness — test in Task 3.
-3. A namespaced skill whose `_execution` or `_peer` Spec resolves to the other robot's module — Task 9 asserts each namespace's references resolve inside it, and the fleet validator rejects a graph where they do not.
-4. A goal for the old `request_id` arriving after a heartbeat expiry, while heartbeats are fresh again — refused (Task 8).
+1. Single-run Host after its run ended: a retry of the same `run_id` must also be refused (upstream would start it again) - test in Task 2.
+2. A heartbeat with a repeated or lower `seq` (re-delivery, a second root with the same run id) must not refresh freshness - test in Task 3.
+3. A namespaced skill whose `_execution` or `_peer` Spec resolves to the other robot's module - Task 9 asserts each namespace's references resolve inside it, and the fleet validator rejects a graph where they do not.
+4. A goal for the old `request_id` arriving after a heartbeat expiry, while heartbeats are fresh again - refused (Task 8).
 5. Final configuration differs from the blueprint. Seen by the root (root CLI or config overrides) → refused before any fragment starts (Task 9). Only on a Host (a pc2 Host's own environment sets `require_root_heartbeat=false` or `heartbeat_drop_flag`) → the module refuses to start in that fragment, sends no reference, and the run's other fragments are stopped (Task 8 unit test, Task 9 hosted test).
 
 ## Execution order
@@ -63,11 +63,11 @@
 
 ---
 
-### Task 0: S0 — fork main `3832d343fe` + upstream `2e3d6a9508`
+### Task 0: S0 - fork main `3832d343fe` + upstream `2e3d6a9508`
 
 **Files:** whole tree (merge); `dimos/robot/all_blueprints.py` (regenerated); `docs/artifacts/g1_multi_upstream_20261210/s0/` (evidence).
 
-- [ ] **Step 1: Branch** — `jihun/feat/g1-multi-upstream` = fork main `3832d343fe` + the design/plan commit only. Earlier S0 fixes are re-applied only where the problem shows again on this base.
+- [ ] **Step 1: Branch** - `jihun/feat/g1-multi-upstream` = fork main `3832d343fe` + the design/plan commit only. Earlier S0 fixes are re-applied only where the problem shows again on this base.
 
 - [ ] **Step 2: Baseline at the branch head (fork main code)**
 
@@ -77,7 +77,7 @@ uv run pytest -q -p no:cacheprovider --junitxml=$B/baseline-junit.xml > $B/basel
 ```
 Plus one 101-case two-host sim on h100 at the same SHA (image `20261208`), with the memlock of the sim processes recorded (`h100-memlock-*.txt`). Expected: the known failures only; sim 101/101, or the failing cases recorded as the baseline.
 
-- [ ] **Step 3: Merge and resolve** — `git merge --no-ff --no-commit 2e3d6a9508`. Rule: take upstream code; keep fork main's G1 SONIC behavior and the #41 decisions (dependency policy and mount above, upstream `ci.yml` with fork policy). `uv lock` if `pyproject.toml` changed. Rebuild the Rust natives if their sources changed (`cargo build --release` in the pointlio and ray_tracing crates, rustup 1.92; `result/bin/<name>` links to `target/release/<name>`). Then `uv sync && uv run pytest dimos/robot/test_all_blueprints_generation.py -q` (regenerates the registry).
+- [ ] **Step 3: Merge and resolve** - `git merge --no-ff --no-commit 2e3d6a9508`. Rule: take upstream code; keep fork main's G1 SONIC behavior and the #41 decisions (dependency policy and mount above, upstream `ci.yml` with fork policy). `uv lock` if `pyproject.toml` changed. Rebuild the Rust natives if their sources changed (`cargo build --release` in the pointlio and ray_tracing crates, rustup 1.92; `result/bin/<name>` links to `target/release/<name>`). Then `uv sync && uv run pytest dimos/robot/test_all_blueprints_generation.py -q` (regenerates the registry).
 
 - [ ] **Step 4: Commit the merge before any test**
 
@@ -96,14 +96,14 @@ uv run pytest dimos/robot/unitree/g1 -q --junitxml=$B/g1-junit.xml > $B/g1-pytes
 ```
 Expected: failing ids in `merge-junit.xml` ⊆ baseline failing ids, or each extra one shown to be environmental (a direct check in the evidence); `g1-exit.txt` is `0` (includes SONIC navigation and dual-arm tests).
 
-- [ ] **Step 6: 101-case two-host sim on h100 at the same SHA** — sync the worktree at `merge-sha.txt` (rsync, `sync_h100_multi.sh` pattern) and record `git rev-parse HEAD` in the evidence; same CPU set, GPU and memlock as Step 2; image `20261208` or a derived one if the lock changed.
+- [ ] **Step 6: 101-case two-host sim on h100 at the same SHA** - sync the worktree at `merge-sha.txt` (rsync, `sync_h100_multi.sh` pattern) and record `git rev-parse HEAD` in the evidence; same CPU set, GPU and memlock as Step 2; image `20261208` or a derived one if the lock changed.
 Expected: one full pass. A case from issue #34 that fails counts as flaky only if it also fails at `baseline-sha.txt`; re-run it there to show it.
 
-- [ ] **Step 7: Commit the evidence** — copy `~/g1-fleet-evidence/s0` to `docs/artifacts/g1_multi_upstream_20261210/s0/`; `git commit -m "test(g1): S0 merge evidence"`.
+- [ ] **Step 7: Commit the evidence** - copy `~/g1-fleet-evidence/s0` to `docs/artifacts/g1_multi_upstream_20261210/s0/`; `git commit -m "test(g1): S0 merge evidence"`.
 
 ---
 
-### Task 1: S1 — qualified MCP tool names
+### Task 1: S1 - qualified MCP tool names
 
 **Files:** Modify `dimos/agents/mcp/mcp_server.py` (`on_system_modules`, `_handle_tools_list`, tool lookup). Test `dimos/agents/mcp/test_mcp_server_qualified_names.py`.
 
@@ -135,13 +135,13 @@ def test_real_collision_fails_at_startup(fake_modules_same_namespace):
         server.on_system_modules(fake_modules_same_namespace)
 ```
 - [ ] **Step 2: Run** `uv run pytest dimos/agents/mcp/test_mcp_server_qualified_names.py -v` → FAIL (`qualified_tool_name` not defined).
-- [ ] **Step 3: Implement** — namespace = `instance_name.rpartition("/")[0]`; empty → `func_name`, else `namespace.replace("/", "__") + "__" + func_name`. `on_system_modules` raises `RuntimeError` naming the tool and both modules on a duplicate. The description prefix only when namespaced. Capability holders and `dimos mcp call` use the qualified name.
+- [ ] **Step 3: Implement** - namespace = `instance_name.rpartition("/")[0]`; empty → `func_name`, else `namespace.replace("/", "__") + "__" + func_name`. `on_system_modules` raises `RuntimeError` naming the tool and both modules on a duplicate. The description prefix only when namespaced. Capability holders and `dimos mcp call` use the qualified name.
 - [ ] **Step 4: Run** `uv run pytest dimos/agents/mcp -q` → PASS.
 - [ ] **Step 5: Commit** `feat(mcp): qualified tool names for namespaced skills; collisions fail at startup`
 
 ---
 
-### Task 2: S2 (c) — single-run Host
+### Task 2: S2 (c) - single-run Host
 
 **Files:** Modify `dimos/hosted/config.py` (`HostConfig.single_run: bool = False`), `dimos/hosted/daemon.py` (`HostDaemon.start`). Test `dimos/hosted/test_daemon.py`.
 
@@ -179,13 +179,13 @@ def test_default_keeps_upstream_behavior(daemon, fragment_for):
     assert set(daemon.describe().active_run_ids) == {"run-a", "run-b"}
 ```
 - [ ] **Step 2: Run** `uv run pytest dimos/hosted/test_daemon.py -k single_run -v` → FAIL.
-- [ ] **Step 3: Implement** — `_accepted_run_id: str | None`. Inside the existing `with self._lock:` block of `start()`, after `_refresh_locked()` and before the de-dup check: if `single_run`, `_accepted_run_id` is set, and (`fragment.run_id != _accepted_run_id` or the accepted run is no longer in `_deployments`) → raise. Set `_accepted_run_id` in the same block before `process.start()`.
+- [ ] **Step 3: Implement** - `_accepted_run_id: str | None`. Inside the existing `with self._lock:` block of `start()`, after `_refresh_locked()` and before the de-dup check: if `single_run`, `_accepted_run_id` is set, and (`fragment.run_id != _accepted_run_id` or the accepted run is no longer in `_deployments`) → raise. Set `_accepted_run_id` in the same block before `process.start()`.
 - [ ] **Step 4: Run** `uv run pytest dimos/hosted -q` → PASS.
 - [ ] **Step 5: Commit** `feat(hosted): HOST__SINGLE_RUN accepts one run per Host start`
 
 ---
 
-### Task 3: S2 (d) — root heartbeat
+### Task 3: S2 (d) - root heartbeat
 
 **Files:** Modify `dimos/hosted/protocol.py` (`RUN_HEARTBEAT_KEY = "dimos/runs/{run_id}/heartbeat"`), `dimos/hosted/deploy.py` (start the publisher right after the run liveliness token, in the same `ExitStack`). Create `dimos/hosted/heartbeat.py`. Test `dimos/hosted/test_heartbeat.py`.
 
@@ -231,7 +231,7 @@ def test_sigkill_root_expires_within_1s():       # S2 (d)
 
 ---
 
-### Task 4: S2 (a) — Host runtime and shared pc2 refusals
+### Task 4: S2 (a) - Host runtime and shared pc2 refusals
 
 **Files:**
 - Create `dimos/robot/unitree/g1/deploy/sonic_navigation/pc2/checks.sh`: move `foreign_controllers`, `verify_package` and the `graph`-branch refusals out of `launch.sh` **unchanged**, as functions: `refuse_unaccepted_mount` (payload `package/package/config/probe.json` `torso_to_sensor` null), `refuse_foreign_controllers` (`foreign_controllers` non-empty), `refuse_existing_container <name>`. `launch.sh` sources it; its behavior and messages stay the same.
@@ -275,16 +275,16 @@ def test_isolated_base_without_cache_uses_isolated_tag(tmp_path):
 - [ ] **Step 2: Run** `uv run pytest dimos/robot/unitree/g1/deploy -q` → new tests FAIL, existing launch tests PASS.
 - [ ] **Step 3: Implement** the files above.
 - [ ] **Step 4: Run** `uv run pytest dimos/robot/unitree/g1/deploy -q` → PASS; `bash -n` on every script.
-- [ ] **Step 5: Stand-in check** — `bash dimos/robot/unitree/g1/deploy/fleet/stand_in_hosts.sh --robots 222,224`, then `dimos host ls`. Expected: names `workstation`, `g1-222`, `g1-224`; three different Host ids; one revision (this commit).
+- [ ] **Step 5: Stand-in check** - `bash dimos/robot/unitree/g1/deploy/fleet/stand_in_hosts.sh --robots 222,224`, then `dimos host ls`. Expected: names `workstation`, `g1-222`, `g1-224`; three different Host ids; one revision (this commit).
 - [ ] **Step 6: Commit** `feat(g1): fleet Host runtime; pc2 refusals shared with launch.sh`
 
 ---
 
-### Task 5: S2 (b) — cross-Host skills check
+### Task 5: S2 (b) - cross-Host skills check
 
 **Files:** Test `dimos/robot/unitree/g1/test_fleet_cross_host_skills.py` (multi-Host pattern of `dimos/hosted/test_hosted_routing.py`). Its fixture `three_hosts` (workstation, `g1-222`, `g1-224` in-process on loopback, `single_run=True` on the stand-ins) is reused by Task 9.
 
-- [ ] **Step 1: Write the test** — per namespace a toy blueprint: fake execution module (`set_navigation_goal`, `get_navigation_status`, `end_navigation`) and fake relay (`get_navigation_peer_status` returning `"relay-<ns>"`) hosted on the stand-in; the existing `SonicNavigationSkills` local; one `McpServer` local.
+- [ ] **Step 1: Write the test** - per namespace a toy blueprint: fake execution module (`set_navigation_goal`, `get_navigation_status`, `end_navigation`) and fake relay (`get_navigation_peer_status` returning `"relay-<ns>"`) hosted on the stand-in; the existing `SonicNavigationSkills` local; one `McpServer` local.
 
 ```python
 def test_tools_route_to_own_namespace(three_hosts):
@@ -299,14 +299,14 @@ def test_tools_route_to_own_namespace(three_hosts):
 
 ---
 
-### Task 6: S2 (a2) — sim controller DDS domain
+### Task 6: S2 (a2) - sim controller DDS domain
 
 **Files:** Modify `docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_sim_worker.py` (`--dds-domain`, default 0; assert `config["DOMAIN_ID"] == args.dds_domain`), `demo_navigation_sim.py` (pass it to worker and controller). Create, only if needed, `native-dds-domain.patch`.
 
 - [ ] **Step 1: Find the binary the harness runs on h100** (`--groot` path in `run_two_host.sh` / `demo_navigation_sim.py`). Record path, sha256 and source revision in `~/g1-fleet-evidence/s2/sim-controller.json`.
-- [ ] **Step 2: Check its source** — `grep -n "ChannelFactory::Instance()->Init" <source>/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp`. If `Init(0, …)`: write the patch adding `--dds-domain <int>` (default 0) passed to `Init`; build the sim binary only, into the sim runtime path; never the pc2 binaries. Record the new sha256.
-- [ ] **Step 3: One pair on domain 1** — the existing `goal_1m` sim case with `--dds-domain 1` on worker and controller. Expected: pass; `sim-config.json` shows `DOMAIN_ID: 1`.
-- [ ] **Step 4: Default unchanged** — same case without the flag passes on domain 0.
+- [ ] **Step 2: Check its source** - `grep -n "ChannelFactory::Instance()->Init" <source>/src/g1/g1_deploy_onnx_ref/src/g1_deploy_onnx_ref.cpp`. If `Init(0, …)`: write the patch adding `--dds-domain <int>` (default 0) passed to `Init`; build the sim binary only, into the sim runtime path; never the pc2 binaries. Record the new sha256.
+- [ ] **Step 3: One pair on domain 1** - the existing `goal_1m` sim case with `--dds-domain 1` on worker and controller. Expected: pass; `sim-config.json` shows `DOMAIN_ID: 1`.
+- [ ] **Step 4: Default unchanged** - same case without the flag passes on domain 0.
 - [ ] **Step 5: Commit** code + patch; evidence follows the Task 14 rule. `feat(sim): per-pair DDS domain for the G1 SONIC sim`
 
 **S2 gate:** Tasks 2–6 all passed. Only then Task 7.
@@ -341,7 +341,7 @@ def test_walk_to_goal_frame_is_namespaced(skills_g1_222, fake_execution):
 ```
 Existing single-robot frame tests stay unchanged and green.
 - [ ] **Step 2: Run** `uv run pytest dimos/robot/unitree/g1 -k namespace -v` → FAIL.
-- [ ] **Step 3: Implement** — every raw use goes through `namespaced_frame(self, ...)`.
+- [ ] **Step 3: Implement** - every raw use goes through `namespaced_frame(self, ...)`.
 - [ ] **Step 4: Run** `uv run pytest dimos/robot/unitree/g1 -q` → PASS.
 - [ ] **Step 5: Commit** `feat(g1): SONIC navigation frames follow the module namespace`
 
@@ -399,7 +399,7 @@ def test_hosted_fragment_drop_flag_on_hardware_fails_start():  # hosted, g.simul
 The refusal happens before the reference socket is bound.
 Peer: with `require_root_heartbeat`, on expiry it calls its existing cancel path once (`cancel_goal()`); without it, nothing changes.
 - [ ] **Step 2: Run** → FAIL.
-- [ ] **Step 3: Implement** — in `start()`, before binding the reference socket: hosted + `navigation_enabled` + (not `require_root_heartbeat`, or `heartbeat_drop_flag` set while `g.simulation` is unset) → raise; required → subscribe (no run id → raise). `begin_navigation` refuses unless `fresh()`. Each `_drive` tick with phase `rearming`/`active` and `not fresh()` calls `self._navigation.fail("root heartbeat expired", now=time.monotonic())` (ends, records the fault; the existing peer-cancel path then runs). The drop flag makes `observe` a no-op while the file exists.
+- [ ] **Step 3: Implement** - in `start()`, before binding the reference socket: hosted + `navigation_enabled` + (not `require_root_heartbeat`, or `heartbeat_drop_flag` set while `g.simulation` is unset) → raise; required → subscribe (no run id → raise). `begin_navigation` refuses unless `fresh()`. Each `_drive` tick with phase `rearming`/`active` and `not fresh()` calls `self._navigation.fail("root heartbeat expired", now=time.monotonic())` (ends, records the fault; the existing peer-cancel path then runs). The drop flag makes `observe` a no-op while the file exists.
 - [ ] **Step 4: Run** `uv run pytest dimos/robot/unitree/g1 -q` → PASS.
 - [ ] **Step 5: Commit** `feat(g1): fleet-mode root heartbeat in SONIC execution and peer`
 
@@ -473,37 +473,37 @@ def test_single_robot_blueprints_unchanged():
 
 ---
 
-### Task 10: S3 — one-robot fleet sim
+### Task 10: S3 - one-robot fleet sim
 
 **Files:** Create in `docs/artifacts/g1_multi_upstream_20261210/`: `run_fleet.sh` (h100: `unshare --user --map-root-user --net`, `lo` only, 16 CPUs, GPU 4; starts `stand_in_hosts.sh`, sim pair(s) with `--dds-domain`, the root), `demo_navigation_fleet.py` (`--robots 222` or `222,224`; writes `results.json`), `hosts-sim.json` (via `G1_SONIC_HOSTS_FILE`; per-robot sim ports for reference/feedback, sensor `cloud_bind`/`state_bind`, peer link).
 
 Each case returns `{"name", "pass": bool, "evidence": {...}}`:
 
-- [ ] **Step 1: `frames_base_odometry`** (S3 a) — `g1_222/odom -> g1_222/base_link` seen; readiness `base_tf` OK.
-- [ ] **Step 2: `goal_1m`, `agent_session`** (S3 b) — pass rules of `demo_navigation_two_host.py`, through scripted MCP calls (`g1_222__walk_to`) after the operator-side `begin_navigation`.
-- [ ] **Step 3: `root_sigkill_stop`** (S3 c) — while walking, `SIGKILL` the root; last non-zero walk command at the reference port ≤ 2.0 s after the kill.
-- [ ] **Step 4: `workstation_lost_stop`** (S3 d) — kill root + workstation Host; same 2.0 s limit.
-- [ ] **Step 5: `latch_same_run`** (S3 e) — non-zero commands in the 0.5 s before; `SIGSTOP` the root 1.5 s; idle ≤ 2.0 s after `SIGSTOP`; after `SIGCONT` a goal with the old `request_id` is refused and the robot stays idle; after a new `begin_navigation`, `walk_to` moves it.
-- [ ] **Step 6: `fragment_cleanup`** (S3 f) — after `root_sigkill_stop`: record first-absent poll, `_stop_run` start, process tree gone (Host log + `psutil`); tree gone ≤ 90 s after the kill; robot idle throughout.
-- [ ] **Step 7: `pc2_only_stop`** (S3 g) — touch the drop file; pass: peer heartbeat, readiness and non-zero commands valid up to the pc2 expiry; pc2 fault `"root heartbeat expired"`; idle ≤ 2.0 s after the drop; no non-zero reference again until a new operator request.
-- [ ] **Step 8: `single_robot_path`** (S3 h) — same session: the existing `demo_navigation_two_host.py` `goal_1m` (no `dimos run`) passes with heartbeat not required.
-- [ ] **Step 9: Run on h100** at a clean commit (Task 14 rule) — `bash docs/artifacts/g1_multi_upstream_20261210/run_fleet.sh --robots 222`. Expected: every case passes. Record CPU load in `results.json`.
+- [ ] **Step 1: `frames_base_odometry`** (S3 a) - `g1_222/odom -> g1_222/base_link` seen; readiness `base_tf` OK.
+- [ ] **Step 2: `goal_1m`, `agent_session`** (S3 b) - pass rules of `demo_navigation_two_host.py`, through scripted MCP calls (`g1_222__walk_to`) after the operator-side `begin_navigation`.
+- [ ] **Step 3: `root_sigkill_stop`** (S3 c) - while walking, `SIGKILL` the root; last non-zero walk command at the reference port ≤ 2.0 s after the kill.
+- [ ] **Step 4: `workstation_lost_stop`** (S3 d) - kill root + workstation Host; same 2.0 s limit.
+- [ ] **Step 5: `latch_same_run`** (S3 e) - non-zero commands in the 0.5 s before; `SIGSTOP` the root 1.5 s; idle ≤ 2.0 s after `SIGSTOP`; after `SIGCONT` a goal with the old `request_id` is refused and the robot stays idle; after a new `begin_navigation`, `walk_to` moves it.
+- [ ] **Step 6: `fragment_cleanup`** (S3 f) - after `root_sigkill_stop`: record first-absent poll, `_stop_run` start, process tree gone (Host log + `psutil`); tree gone ≤ 90 s after the kill; robot idle throughout.
+- [ ] **Step 7: `pc2_only_stop`** (S3 g) - touch the drop file; pass: peer heartbeat, readiness and non-zero commands valid up to the pc2 expiry; pc2 fault `"root heartbeat expired"`; idle ≤ 2.0 s after the drop; no non-zero reference again until a new operator request.
+- [ ] **Step 8: `single_robot_path`** (S3 h) - same session: the existing `demo_navigation_two_host.py` `goal_1m` (no `dimos run`) passes with heartbeat not required.
+- [ ] **Step 9: Run on h100** at a clean commit (Task 14 rule) - `bash docs/artifacts/g1_multi_upstream_20261210/run_fleet.sh --robots 222`. Expected: every case passes. Record CPU load in `results.json`.
 - [ ] **Step 10: Commit** harness, then evidence. `test(g1): one-robot fleet sim (S3)`
 
 ---
 
-### Task 11: S4 — two-robot fleet sim + LLM tool choice
+### Task 11: S4 - two-robot fleet sim + LLM tool choice
 
 **Files:** Modify `demo_navigation_fleet.py`, `run_fleet.sh` (two pairs, domains 1/2, two disjoint 16-CPU sets). Create `demo_fleet_llm_choice.py`.
 
 - [ ] **Step 0: Ask the user for the S4 cpuset**, with the S3 load numbers. Wait for the answer.
-- [ ] **Step 1: `dds_isolation`** (S4 0) — one recorder per domain; each first counts > 0 `rt/lowcmd` and `rt/lowstate` from its own pair; then, while 222 walks, the 224-domain recorder counts 0 messages from 222's writers, and the reverse. S4 stops if this fails.
-- [ ] **Step 2: `tf_isolation`** (S4 a) — 224's other inputs fresh, only 224's TF blocked, 222's TF flowing: 224 `base_tf` not refreshed, 224 not ready; 224's TF restored: `base_tf` OK.
-- [ ] **Step 3: `two_goals`** (S4 b) — scripted `g1_222__walk_to(1.0, 0)` and `g1_224__walk_to(0, 0.5)`; both arrive.
-- [ ] **Step 4: `stop_one`** (S4 c) — `g1_222__stop_walking`; 224 keeps walking.
-- [ ] **Step 5: `sim_one_down`** (S4 d) — stop 224's sim; 222 keeps walking.
-- [ ] **Step 6: `demo_fleet_llm_choice.py`** (S4 e) — outside the sim namespace; McpServer with recording stubs exposing the two-robot tool list; prompt "222: walk 1 m forward. 224: walk 0.5 m left."; 5 tries with `gpt-6.2-astra`. Pass: each try calls exactly `g1_222__walk_to(forward_m=1.0, left_m=0)` and `g1_224__walk_to(forward_m=0, left_m=0.5)`, nothing else. On failure, report to the user before changing naming (spec 6.3 fallback).
-- [ ] **Step 7: Run on h100** — `run_fleet.sh --robots 222,224`. Expected: all pass.
+- [ ] **Step 1: `dds_isolation`** (S4 0) - one recorder per domain; each first counts > 0 `rt/lowcmd` and `rt/lowstate` from its own pair; then, while 222 walks, the 224-domain recorder counts 0 messages from 222's writers, and the reverse. S4 stops if this fails.
+- [ ] **Step 2: `tf_isolation`** (S4 a) - 224's other inputs fresh, only 224's TF blocked, 222's TF flowing: 224 `base_tf` not refreshed, 224 not ready; 224's TF restored: `base_tf` OK.
+- [ ] **Step 3: `two_goals`** (S4 b) - scripted `g1_222__walk_to(1.0, 0)` and `g1_224__walk_to(0, 0.5)`; both arrive.
+- [ ] **Step 4: `stop_one`** (S4 c) - `g1_222__stop_walking`; 224 keeps walking.
+- [ ] **Step 5: `sim_one_down`** (S4 d) - stop 224's sim; 222 keeps walking.
+- [ ] **Step 6: `demo_fleet_llm_choice.py`** (S4 e) - outside the sim namespace; McpServer with recording stubs exposing the two-robot tool list; prompt "222: walk 1 m forward. 224: walk 0.5 m left."; 5 tries with `gpt-6.2-astra`. Pass: each try calls exactly `g1_222__walk_to(forward_m=1.0, left_m=0)` and `g1_224__walk_to(forward_m=0, left_m=0.5)`, nothing else. On failure, report to the user before changing naming (spec 6.3 fallback).
+- [ ] **Step 7: Run on h100** - `run_fleet.sh --robots 222,224`. Expected: all pass.
 - [ ] **Step 8: Commit** harness, then evidence. `test(g1): two-robot fleet sim and LLM tool choice (S4)`
 
 ---
@@ -513,11 +513,11 @@ Each case returns `{"name", "pass": bool, "evidence": {...}}`:
 **Files:**
 - Create `dimos/robot/unitree/g1/sonic_navigation_telemetry.py`: module `SonicNavigationTelemetry(output_dir: Path)` writing the `peer-telemetry.jsonl` rows `peer_host.py` writes today (cmd_vel, odometry, lio, path); the row code moves here and `peer_host.py` uses it.
 - Create `deploy/sonic_navigation/workstation/fleet_walk_agent.py`: the JSON-lines protocol of `pc2_tools/walk_agent.py` (`begin`, `end`, `status`, `goal`, `mark`, `since`, `quit`) by RPC to `g1_<id>/sonicexecutionmodule` in the running fleet (attach the way the merged tree's `dimos shell` attaches to a hosted run).
-- Modify `walk_harness.py`: `--fleet` — no `peer_command`; agent = `fleet_walk_agent.py --robot <id>`; telemetry from the fleet's telemetry dir.
+- Modify `walk_harness.py`: `--fleet` - no `peer_command`; agent = `fleet_walk_agent.py --robot <id>`; telemetry from the fleet's telemetry dir.
 - Modify the fleet blueprint and fleet validator: `SonicNavigationTelemetry` per robot, local, in the peer role.
 - Tests: `test_walk_harness.py`, `test_peer_host.py` (unchanged behavior), new `test_fleet_walk_agent.py`.
 
-- [ ] **Step 1: Write the failing tests** — fake RPC handle records calls; `{"op":"begin"}` → `begin_navigation()`; reply keys equal `walk_agent.py`'s for the same op.
+- [ ] **Step 1: Write the failing tests** - fake RPC handle records calls; `{"op":"begin"}` → `begin_navigation()`; reply keys equal `walk_agent.py`'s for the same op.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.**
 - [ ] **Step 4: Run** `uv run pytest dimos/robot/unitree/g1 -q` → PASS; then in the sim, `run_fleet.sh --robots 222` with the harness in `--fleet` mode: `goal_1m` passes.
 - [ ] **Step 5: Commit** `feat(g1): walk harness drives one robot inside a fleet run`
@@ -526,7 +526,7 @@ Each case returns `{"name", "pass": bool, "evidence": {...}}`:
 
 ### Task 13: 224 profile (mount pending)
 
-**Files:** Modify `deploy/sonic_navigation/pc2/hosts.json` — add `"224"`: `ip 192.168.0.224`, `ssh pc2_1`, `peer_endpoint tcp://192.168.0.62:17105`, `guard_stage /home/unitree/dimos-multi-upstream/guard-stage` (a copy), `shared_controllers` hashes read from 224, `dex3_hands` as on 224, `torso_to_sensor: null`.
+**Files:** Modify `deploy/sonic_navigation/pc2/hosts.json` - add `"224"`: `ip 192.168.0.224`, `ssh pc2_1`, `peer_endpoint tcp://192.168.0.62:17105`, `guard_stage /home/unitree/dimos-multi-upstream/guard-stage` (a copy), `shared_controllers` hashes read from 224, `dex3_hands` as on 224, `torso_to_sensor: null`.
 
 - [ ] **Step 1: Ask the user** to read, on 224, the controller hashes and whether Dex3 hands are fitted (read-only commands in `deploy/fleet/README.md`). Fill the entry.
 - [ ] **Step 2: Run** `uv run pytest dimos/robot/unitree/g1 -q` → PASS (a `null` mount keeps 224 refused by `refuse_unaccepted_mount`).
@@ -557,7 +557,7 @@ Session order (README; the user runs pc2 lines):
 
 ---
 
-### Task 15: S5 — 222 on hardware, one robot
+### Task 15: S5 - 222 on hardware, one robot
 
 - [ ] **Step 1:** Session per Task 14 with `--robots 222`, `ROBOT_IPS=192.168.0.222`.
 - [ ] **Step 2:** `walk_harness.py --fleet --pc2 222` cases `goal_1m`, `agent_session` → pass as in PR #36. Record heartbeat expiry count over the session (Wi-Fi drops; spec 9).
@@ -565,23 +565,23 @@ Session order (README; the user runs pc2 lines):
 
 ---
 
-### Task 16: S6 — 224 isolated install, mount, 224 alone
+### Task 16: S6 - 224 isolated install, mount, 224 alone
 
 Needs the user's go-ahead that day. Nothing outside `/home/unitree/dimos-multi-upstream/` before 12/23.
 
 - [ ] **Step 1: Event baseline** (user, read-only) into `224-event-before.json`: sha256 of every file under the event folders (the greeter/dance guard stage and task folders the event session uses; the user confirms the list); for each event image: ID and repo digests; for each event container: ID, image ID, `Config`, `HostConfig`, `Mounts` (`docker inspect`). Not the whole `docker image ls` / `docker ps -a` output.
-- [ ] **Step 2: Outside-path report** — with the Task 4 overrides set to the isolated folder (`SONIC_NAV_TASK_ROOT`, `SONIC_NAV_VERIFY_ROOT`, `SONIC_NAV_IMAGE_TAG`), list every path `provision.sh`, `launch.sh` and `stop.sh` read and every path they write outside `/home/unitree/dimos-multi-upstream/` (expected: reads only of system paths such as `/proc`, `/sys`, the SONIC controller binary for hashing; no writes). Report the list to the user; continue only on their go-ahead.
-- [ ] **Step 3: Instrumentation install** (mount still `null`) — workstation: assemble a 224 payload from the Task 13 profile; user on 224: copy the guard stage into `/home/unitree/dimos-multi-upstream/guard-stage`, unpack the payload there, run `provision.sh` with the three overrides. Result: `host.env` for 224, `provision/image-inspect.json`, the probe image under its own tag, manifest and controller hashes in place.
-- [ ] **Step 4: Mount check** — `launch.sh --mount-check 224 <N>` (same overrides), 3 captures accepted; write `torso_to_sensor` into hosts.json; commit.
-- [ ] **Step 5: Release** — `release.sh --robots 222,224` at the commit from Step 4; this SHA is the S6 and S7 release. Load payload + Host image on 224 (and 222 for S7). The probe image copies `probe.json` into itself, so the instrumentation probe image keeps `torso_to_sensor: null`: on 224 run `provision.sh` again from the final payload with a new `SONIC_NAV_IMAGE_TAG` (release-SHA tag), so `provision/image-inspect.json` points at a probe image built with the accepted mount.
-- [ ] **Step 5b: Switch check** — before Step 5, `launch.sh --check-only` reports `extrinsic_uncommissioned` (probe reads `null`); after Step 5, it does not, and the readiness report shows the accepted `torso_to_sensor`. The image ID in `provision/image-inspect.json` changed between the two.
+- [ ] **Step 2: Outside-path report** - with the Task 4 overrides set to the isolated folder (`SONIC_NAV_TASK_ROOT`, `SONIC_NAV_VERIFY_ROOT`, `SONIC_NAV_IMAGE_TAG`), list every path `provision.sh`, `launch.sh` and `stop.sh` read and every path they write outside `/home/unitree/dimos-multi-upstream/` (expected: reads only of system paths such as `/proc`, `/sys`, the SONIC controller binary for hashing; no writes). Report the list to the user; continue only on their go-ahead.
+- [ ] **Step 3: Instrumentation install** (mount still `null`) - workstation: assemble a 224 payload from the Task 13 profile; user on 224: copy the guard stage into `/home/unitree/dimos-multi-upstream/guard-stage`, unpack the payload there, run `provision.sh` with the three overrides. Result: `host.env` for 224, `provision/image-inspect.json`, the probe image under its own tag, manifest and controller hashes in place.
+- [ ] **Step 4: Mount check** - `launch.sh --mount-check 224 <N>` (same overrides), 3 captures accepted; write `torso_to_sensor` into hosts.json; commit.
+- [ ] **Step 5: Release** - `release.sh --robots 222,224` at the commit from Step 4; this SHA is the S6 and S7 release. Load payload + Host image on 224 (and 222 for S7). The probe image copies `probe.json` into itself, so the instrumentation probe image keeps `torso_to_sensor: null`: on 224 run `provision.sh` again from the final payload with a new `SONIC_NAV_IMAGE_TAG` (release-SHA tag), so `provision/image-inspect.json` points at a probe image built with the accepted mount.
+- [ ] **Step 5b: Switch check** - before Step 5, `launch.sh --check-only` reports `extrinsic_uncommissioned` (probe reads `null`); after Step 5, it does not, and the readiness report shows the accepted `torso_to_sensor`. The image ID in `provision/image-inspect.json` changed between the two.
 - [ ] **Step 6:** Session per Task 14 with `ROBOT_IPS=192.168.0.224`; `goal_1m` passes.
-- [ ] **Step 7: Event after** — same collection as Step 1; equal to the before file. New images under the isolated tags (probe image, fleet Host image) are allowed.
+- [ ] **Step 7: Event after** - same collection as Step 1; equal to the before file. New images under the isolated tags (probe image, fleet Host image) are allowed.
 - [ ] **Step 8:** After the session, commit evidence (development worktree; the release checkout stays at its SHA).
 
 ---
 
-### Task 17: S7 — both robots on hardware, one agent
+### Task 17: S7 - both robots on hardware, one agent
 
 - [ ] **Step 1:** Session per Task 14 with `release.sh --reuse <Task 16 Step 5 SHA>`, `ROBOT_IPS=192.168.0.222,192.168.0.224`; workstation Host and root started from `~/g1-fleet-release/<sha>`; `dimos host ls` shows three Hosts on that SHA.
 - [ ] **Step 2:** Operator opens a request on each robot. Agent text "222: walk 1 m forward. 224: walk 0.5 m left." Both arrive at their own goals.

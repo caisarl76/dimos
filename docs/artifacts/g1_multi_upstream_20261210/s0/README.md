@@ -6,7 +6,7 @@
 |---|---|---|
 | Fast suite | 27 failed, 8 errors, 11367 passed | 27 failed, 8 errors, 11406 passed |
 | Failing ids | `baseline-failed.txt` (35) | `merge-failed.txt` (35), identical set |
-| G1 suite (`dimos/robot/unitree/g1`) | — | 1269 passed, 4 skipped, exit 0 |
+| G1 suite (`dimos/robot/unitree/g1`) | - | 1269 passed, 4 skipped, exit 0 |
 
 Removed on 2026-12-12: `baseline-junit.xml`, `baseline-pytest.log`, `merge-junit.xml` and
 `merge-pytest.log`. pytest printed an API key from the workstation environment into them. The

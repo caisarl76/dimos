@@ -940,6 +940,9 @@ ignore = [
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
     "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
+    # multi-robot B (two-robot fleet sim harness) and the CI file after the upstream 2e3d6a9508 merge
+    "docs/artifacts/g1_multi_upstream_20261210/demo_navigation_fleet.py",
+    ".github/workflows/ci.yml",
     # dance contact check (#51): two long test files and the saved run reports
     "dimos/robot/unitree/g1/test_sonic_dance_check.py",
     "dimos/robot/unitree/g1/test_sonic_dance_fix.py",
