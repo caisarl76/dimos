@@ -48,7 +48,9 @@ class FakePc2:
         shutil.copy2(HERE / "checks.sh", task / "package/checks.sh")
         self.task_binary = task / "native/gear_sonic_deploy/target/release/g1_deploy_onnx_ref"
         self.pids = ""
-        ip = Path(env["PATH"].split(":")[0]) / "ip"  # `ip -4 -o addr show dev X`, from STUB_IP_ADDRS="if=addr ..."
+        ip = (
+            Path(env["PATH"].split(":")[0]) / "ip"
+        )  # `ip -4 -o addr show dev X`, from STUB_IP_ADDRS="if=addr ..."
         ip.write_text(
             "#!/usr/bin/env bash\ndev=${@: -1}\nfor e in $STUB_IP_ADDRS; do\n"
             '[[ "${e%%=*}" == "$dev" ]] && echo "2: $dev    inet ${e#*=}/24 brd 192.168.0.255 scope global $dev"\n'
@@ -68,10 +70,17 @@ class FakePc2:
         self.pids = f"{self.pids} {pid}".strip()
 
     def run(self, *args: str, **extra: str) -> subprocess.CompletedProcess[str]:
-        env = {**self.env, "STUB_SONIC_PIDS": self.pids,
-               "STUB_IP_ADDRS": "wlan0=192.168.0.223 eth0=192.168.123.164", "FLEET_HOST_IMAGE": "host-img",
-               "FLEET_HOST_ROOT": str(self.root / "fleet"), **extra}
-        return subprocess.run(["bash", str(HOST_START), *args], env=env, capture_output=True, text=True)
+        env = {
+            **self.env,
+            "STUB_SONIC_PIDS": self.pids,
+            "STUB_IP_ADDRS": "wlan0=192.168.0.223 eth0=192.168.123.164",
+            "FLEET_HOST_IMAGE": "host-img",
+            "FLEET_HOST_ROOT": str(self.root / "fleet"),
+            **extra,
+        }
+        return subprocess.run(
+            ["bash", str(HOST_START), *args], env=env, capture_output=True, text=True
+        )
 
     def docker_runs(self) -> list[str]:
         log = self.root / "calls.log"
@@ -80,7 +89,7 @@ class FakePc2:
 
 
 @pytest.fixture
-def fake_pc2(host) -> FakePc2:  # noqa: F811
+def fake_pc2(host) -> FakePc2:
     return FakePc2(*host)
 
 
@@ -113,7 +122,10 @@ def test_unaccepted_mount_refuses(fake_pc2) -> None:
 def test_existing_container_refuses(fake_pc2) -> None:
     r = fake_pc2.run(*ARGS, STUB_CONTAINER="1")  # the stub reports every container as existing
     assert r.returncode != 0 and "already exists" in r.stderr and fake_pc2.docker_runs() == []
-    assert "container inspect dimos-g1-sonic-navigation-graph-20261013" in (fake_pc2.root / "calls.log").read_text()
+    assert (
+        "container inspect dimos-g1-sonic-navigation-graph-20261013"
+        in (fake_pc2.root / "calls.log").read_text()
+    )
 
 
 def test_host_container_is_checked_too(fake_pc2) -> None:
@@ -154,22 +166,28 @@ def test_other_robot_or_missing_iface_refuses(fake_pc2) -> None:
 
 
 def test_payload_ip_must_be_on_the_chosen_iface(fake_pc2) -> None:
-    other = fake_pc2.run(*ARGS, STUB_IP_ADDRS="wlan0=10.0.0.5 eth0=192.168.0.223")  # IP on another iface
+    other = fake_pc2.run(
+        *ARGS, STUB_IP_ADDRS="wlan0=10.0.0.5 eth0=192.168.0.223"
+    )  # IP on another iface
     assert other.returncode == 1 and "not an address of interface wlan0" in other.stderr
-    prefix = fake_pc2.run(*ARGS, STUB_IP_ADDRS="wlan0=192.168.0.22 eth0=192.168.0.223")  # .22 is not .223
+    prefix = fake_pc2.run(
+        *ARGS, STUB_IP_ADDRS="wlan0=192.168.0.22 eth0=192.168.0.223"
+    )  # .22 is not .223
     assert prefix.returncode == 1 and "not an address of interface wlan0" in prefix.stderr
     assert fake_pc2.docker_runs() == []
     assert fake_pc2.run(*ARGS).returncode == 0 and fake_pc2.docker_runs() == ["host"]
 
 
-def test_assembled_payload_launcher_loads_checks(host, tmp_path) -> None:  # noqa: F811
+def test_assembled_payload_launcher_loads_checks(host, tmp_path) -> None:
     # The payload copies only PACKAGE_FILES: launch.sh must find checks.sh next to itself.
     _, env = host
     payload = tmp_path / "payload"
     payload.mkdir()
     for name in PACKAGE_FILES:
         shutil.copy2(HERE / name, payload / name)
-    r = subprocess.run(["bash", str(payload / "launch.sh")], env=env, capture_output=True, text=True)
+    r = subprocess.run(
+        ["bash", str(payload / "launch.sh")], env=env, capture_output=True, text=True
+    )
     assert r.returncode == 2 and "checks.sh" not in r.stderr  # usage, not a missing file
 
 
@@ -183,9 +201,16 @@ def test_stand_in_hosts_script_with_fake_dimos(tmp_path) -> None:
     (bin_dir / "dimos").chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
     logs: dict[str, str] = {}
-    for n, mode in enumerate((["--robots", "222,224"], ["--workstation-only", "--lan-iface", "wlan0"])):
+    for n, mode in enumerate(
+        (["--robots", "222,224"], ["--workstation-only", "--lan-iface", "wlan0"])
+    ):
         root = tmp_path / f"r{n}"
-        proc = subprocess.Popen(["bash", str(STAND_IN), *mode], env={**env, "STAND_IN_ROOT": str(root)}, stdout=subprocess.PIPE, text=True)
+        proc = subprocess.Popen(
+            ["bash", str(STAND_IN), *mode],
+            env={**env, "STAND_IN_ROOT": str(root)},
+            stdout=subprocess.PIPE,
+            text=True,
+        )
         assert proc.stdout is not None
         assert "Hosts running" in proc.stdout.readline()
         want = 3 if "--robots" in mode else 1
@@ -206,8 +231,14 @@ def stand_in(tmp_path, stub_body: str, *args: str, timeout: int = 30):
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "dimos").write_text("#!/usr/bin/env bash\n" + stub_body)
     (bin_dir / "dimos").chmod(0o755)
-    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "STAND_IN_ROOT": str(tmp_path / "r")}
-    return subprocess.run(["bash", str(STAND_IN), *args], env=env, capture_output=True, text=True, timeout=timeout)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "STAND_IN_ROOT": str(tmp_path / "r"),
+    }
+    return subprocess.run(
+        ["bash", str(STAND_IN), *args], env=env, capture_output=True, text=True, timeout=timeout
+    )
 
 
 def test_stand_in_hosts_fail_when_every_host_fails_to_start(tmp_path) -> None:
@@ -230,7 +261,13 @@ def test_stand_in_hosts_stop_the_rest_when_one_host_fails(tmp_path) -> None:
 
 @pytest.mark.parametrize("iface", ["", "wlan0,tcp/0.0.0.0:7447", ".", "wlané"])
 def test_stand_in_hosts_refuse_bad_iface(tmp_path, iface) -> None:
-    r = stand_in(tmp_path, 'echo called > "$(dirname "$0")/called"\n', "--workstation-only", "--lan-iface", iface)
+    r = stand_in(
+        tmp_path,
+        'echo called > "$(dirname "$0")/called"\n',
+        "--workstation-only",
+        "--lan-iface",
+        iface,
+    )
     assert r.returncode == 2 and not (tmp_path / "bin/called").exists()
 
 
@@ -314,7 +351,9 @@ def tree(root: Path, skip: tuple[str, ...]) -> set[str]:
 def test_isolated_roots_write_nowhere_else(tmp_path) -> None:
     package, env, task = isolated_provision(tmp_path, base_cached=True)
     before = tree(tmp_path, ("iso", "stub"))
-    done = subprocess.run(["bash", f"{package}/provision.sh"], env=env, capture_output=True, text=True)
+    done = subprocess.run(
+        ["bash", f"{package}/provision.sh"], env=env, capture_output=True, text=True
+    )
     assert done.returncode == 0, done.stderr
     assert tree(tmp_path, ("iso", "stub")) == before
     assert (task / "provision/image-inspect.json").exists()
@@ -323,7 +362,9 @@ def test_isolated_roots_write_nowhere_else(tmp_path) -> None:
     # launch.sh --mount-check, same roots: its capture lands under the isolated task root only
     mount = subprocess.run(
         ["bash", str(HERE / "launch.sh"), "--mount-check", "223", "1"],
-        env=env, capture_output=True, text=True,
+        env=env,
+        capture_output=True,
+        text=True,
     )
     assert mount.returncode == 0, mount.stderr
     assert tree(tmp_path, ("iso", "stub")) == before
@@ -332,7 +373,9 @@ def test_isolated_roots_write_nowhere_else(tmp_path) -> None:
 
 def test_isolated_base_without_cache_uses_isolated_tag(tmp_path) -> None:
     package, env, _ = isolated_provision(tmp_path, base_cached=False)
-    done = subprocess.run(["bash", f"{package}/provision.sh"], env=env, capture_output=True, text=True)
+    done = subprocess.run(
+        ["bash", f"{package}/provision.sh"], env=env, capture_output=True, text=True
+    )
     assert done.returncode == 0, done.stderr
     tags = [
         line.split("--tag ")[1].split()[0]

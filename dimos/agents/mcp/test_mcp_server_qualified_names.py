@@ -114,9 +114,7 @@ def test_real_collision_fails_at_startup() -> None:
 
 
 @pytest.mark.parametrize("robot,other", [("g1_224", "g1_222"), ("g1_222", "g1_224")])
-def test_qualified_call_reaches_own_module(
-    fake_modules: list[Any], robot: str, other: str
-) -> None:
+def test_qualified_call_reaches_own_module(fake_modules: list[Any], robot: str, other: str) -> None:
     fake_rpc = _register(fake_modules)
     remote = {"g1_222": "runs/a/222", "g1_224": "runs/a/224"}
 

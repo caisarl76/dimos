@@ -382,4 +382,8 @@ def test_native_command_passes_dds_domain_only_when_non_zero(monkeypatch, tmp_pa
     default = native_command(args, tmp_path / "bin", tmp_path, 18557)
     assert "--dds-domain" not in default  # unpatched binaries still run on domain 0
     args.dds_domain = 1
-    assert native_command(args, tmp_path / "bin", tmp_path, 18557) == [*default, "--dds-domain", "1"]
+    assert native_command(args, tmp_path / "bin", tmp_path, 18557) == [
+        *default,
+        "--dds-domain",
+        "1",
+    ]

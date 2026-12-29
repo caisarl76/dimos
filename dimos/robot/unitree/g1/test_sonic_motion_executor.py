@@ -166,6 +166,7 @@ STATUS_KEYS = {
     "state",
     "hold_ready",
     "released",
+    "stops",
     "run_id",
     "name",
     "music",

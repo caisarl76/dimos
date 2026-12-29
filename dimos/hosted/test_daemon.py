@@ -725,7 +725,9 @@ def _try(fn: Any, arg: Any) -> str | None:
 
 def test_single_run_refuses_other_run(single_run_daemon: HostDaemon) -> None:
     single_run_daemon.start(_fragment_for("run-a"))
-    with pytest.raises(RuntimeError, match="Host lab-host accepts one run per start; it took run-a"):
+    with pytest.raises(
+        RuntimeError, match="Host lab-host accepts one run per start; it took run-a"
+    ):
         single_run_daemon.start(_fragment_for("run-b"))
     assert single_run_daemon.status("run-a").state == "running"
 
