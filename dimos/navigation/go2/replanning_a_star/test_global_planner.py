@@ -238,8 +238,35 @@ def test_a_turn_in_place_stays_in_place_or_is_refused(
     assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
 
 
-def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
+def test_a_turn_in_place_counts_an_obstacle_from_the_robot_not_its_cell(
     planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """Robot at the far corner of its cell (1.549, 1.549): the cell 6 columns over and
+    2 rows up is 0.26 m away at its nearest, inside the 0.3 m clearance; a disc of
+    whole cells around the robot's cell (6^2 + 2^2 > 6^2) left it out."""
+    grid = np.zeros((60, 60), dtype=np.int8)
+    grid[32, 36] = 100
+    planner.handle_global_costmap(
+        OccupancyGrid(grid=grid, resolution=0.05, origin=Pose(), frame_id="world")
+    )
+    planner._reset_safe_goal_clearance()
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[1.549, 1.549, 0.3]))
+
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.549, 1.549, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+
+    start.assert_not_called()
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: no room to turn in place"
+
+
+@pytest.mark.parametrize("moved", [0.95, 0.3])
+def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
+    planner: GlobalPlanner, mocker: MockerFixture, moved: float
 ) -> None:
     """A replan (off-path deviation, obstacle) after the robot moved past the goal
     tolerance would plan a walk back to the turn's spot. It cancels the turn instead."""
@@ -258,7 +285,14 @@ def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
     )
     assert start.call_count == 1
 
-    planner.handle_odom(PoseStamped(position=[2.45, 1.5, 0.3]))  # moved 0.95 m
+    # Moved 0.95 m (off-path replan) or 0.3 m (within the 0.5 m arrival shortcut), and
+    # turned to within 10 degrees of the goal heading.
+    planner.handle_odom(
+        PoseStamped(
+            position=[1.5 + moved, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(80))),
+        )
+    )
     planner._replan_path("Robot veered off track")
 
     assert start.call_count == 1

@@ -375,6 +375,15 @@ class GlobalPlanner(Resource):
                 return
 
             logger.info("Replanning.", attempt=self._replan_limiter.get_attempt())
+            if self._goal_is_turn and (
+                _planar_distance(current_goal.position, current_odom.position)
+                >= self._goal_tolerance
+            ):
+                # Before the arrival shortcut, whose 0.5 m would accept the turn.
+                self.cancel_goal(
+                    reason="GlobalPlanner: the robot moved off its turn in place", failed=True
+                )
+                return
             if (
                 _planar_distance(current_goal.position, current_odom.position)
                 < self._replan_goal_tolerance
@@ -539,15 +548,19 @@ class GlobalPlanner(Resource):
         """No observed obstacle within the safe-goal clearance (rotation_diameter/2).
         Unknown cells do not count, as for a walking goal."""
         costmap = self._navigation_map.binary_costmap
-        center = costmap.world_to_grid(position)
+        center = costmap.world_to_grid(position)  # fractional cells
+        radius = self._safe_goal_clearance / costmap.resolution
+        r = int(np.ceil(radius)) + 1
         cx, cy = int(center.x), int(center.y)
-        r = int(np.ceil(self._safe_goal_clearance / costmap.resolution))
         height, width = costmap.grid.shape
         y0, y1 = max(0, cy - r), min(height, cy + r + 1)
         x0, x1 = max(0, cx - r), min(width, cx + r + 1)
         rows, columns = np.ogrid[y0:y1, x0:x1]
-        disc = (rows - cy) ** 2 + (columns - cx) ** 2 <= r**2
-        return not bool((costmap.grid[y0:y1, x0:x1][disc] >= CostValues.OCCUPIED).any())
+        # From the robot to the nearest point of each cell.
+        dx = np.maximum(np.maximum(columns - center.x, center.x - (columns + 1)), 0.0)
+        dy = np.maximum(np.maximum(rows - center.y, center.y - (rows + 1)), 0.0)
+        within = dx**2 + dy**2 <= radius**2 + 1e-6  # 0.3 / 0.05 is 5.999...
+        return not bool((costmap.grid[y0:y1, x0:x1][within] >= CostValues.OCCUPIED).any())
 
     def _find_safe_goal(self, goal: Vector3) -> Vector3 | None:
         costmap = self._navigation_map.binary_costmap

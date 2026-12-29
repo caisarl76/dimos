@@ -286,16 +286,19 @@ def test_near_cells_without_snapshot_points_are_refused(tmp_path, monkeypatch) -
     assert "no map points" in record["error"] and "goal" not in world.ops, record
 
 
-def test_near_cells_from_a_grid_newer_than_the_points_are_refused(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("grid_ts", [0.5, 2.0])
+def test_near_cells_from_another_map_than_the_points_are_refused(
+    tmp_path, monkeypatch, grid_ts
+) -> None:
     def newer_grid(world: World) -> None:
         _near_object(world, height=None)
-        world.grid_ts = 2.0
+        world.grid_ts = grid_ts
 
     results, world = run(
         tmp_path, monkeypatch, ["goal_1m", "y", "quit"], prior=CURVES, near=newer_grid
     )
     (record,) = results["cases"]
-    assert "older than its grid" in record["error"] and "goal" not in world.ops, record
+    assert "not the ones its grid" in record["error"] and "goal" not in world.ops, record
 
 
 def test_near_cells_missing_from_the_later_snapshot_are_refused(tmp_path, monkeypatch) -> None:

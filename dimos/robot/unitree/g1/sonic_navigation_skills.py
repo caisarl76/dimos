@@ -113,7 +113,8 @@ class SonicNavigationSkills(Module):
         The planner refuses the turn when an obstacle is within about 0.4 m, or
         cancels it if the robot moves off the spot; it never walks during a turn. A
         refused turn leaves the planner idle within seconds with the robot facing the
-        same way: check with observe before the next step. For more than 90 degrees, wait until navigation_status shows the planner idle,
+        same way: before the next step, check with observe if you have it, or ask
+        the operator. For more than 90 degrees, wait until navigation_status shows the planner idle,
         then turn again.
 
         Args:

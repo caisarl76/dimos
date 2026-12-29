@@ -24,6 +24,7 @@ robot (walk_harness.py) only after the operator accepted it that day.
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from functools import partial
 import hashlib
 import importlib
@@ -339,6 +340,8 @@ def main() -> None:
     )
     lock = threading.Lock()
     latest: dict[str, Any] = {}
+    # The costmap is made from one of these, not always the newest (it takes time).
+    recent_maps: deque[PointCloud2] = deque(maxlen=4)
     counts: dict[str, int] = {}
     tele: list[Twist | None] = [None]
     recording: list[LidarRecording | None] = [None]
@@ -350,6 +353,8 @@ def main() -> None:
         now = time.monotonic()
         with lock:
             latest[name] = msg
+            if name == "global_map":
+                recent_maps.append(msg)
             counts[name] = counts.get(name, 0) + 1
             if name == "cmd_vel":
                 telemetry.write(
@@ -517,6 +522,9 @@ def main() -> None:
                         latest.get("global_costmap"),
                         latest.get("odometry"),
                     )
+                    # The cloud the grid was made from (the same stamp), if still held.
+                    if grid is not None:
+                        cloud = next((c for c in recent_maps if c.ts == grid.ts), cloud)
                 saved = None
                 if cloud is not None and grid is not None and odom is not None:
                     save_snapshot(command["path"], cloud, grid, odom)

@@ -294,8 +294,8 @@ def near_cell_evidence(snapshot: Path, floor: float, *, ignore_rear: bool) -> li
     with np.load(snapshot) as saved:
         if not {"points", "cloud_ts", "grid_ts"} <= set(saved.files):
             raise ValueError("the snapshot has no map points or stamps to check them")
-        if float(saved["cloud_ts"]) < float(saved["grid_ts"]):
-            raise ValueError("the snapshot's map points are older than its grid")
+        if float(saved["cloud_ts"]) != float(saved["grid_ts"]):
+            raise ValueError("the snapshot's map points are not the ones its grid came from")
         grid, (ox, oy), res = saved["grid"], saved["origin"], float(saved["resolution"])
         x, y, _, yaw = saved["robot"]
         points = saved["points"]
