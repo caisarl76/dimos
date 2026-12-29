@@ -77,7 +77,8 @@ MOUNT = "sonic_navigation_mount.torso_to_mid360"  # what the peer host configure
 MIN_MOTION = 0.02  # m or rad: below this the robot "stayed in place"
 IDLE_POSITION_M = 0.02  # operator decision 2026-10-15: a one-time stance settle is IDLE
 IDLE_YAW_RAD = math.radians(3.0)
-AGENT_TURN_DEG = 20.0  # turn_in_place ends within the planner's 20 degree tolerance
+# turn_in_place turns 30 degrees or more and may stop 20 short; idle drifts under 3.
+AGENT_TURN_DEG = 10.0
 SETTLE_DWELL_S = 0.5
 SETTLE_TIMEOUT_S = 3.0
 CANCEL_IDLE_S = 0.5
@@ -285,15 +286,16 @@ def goal_admissible(
     return None
 
 
-def near_cell_evidence(
-    snapshot: Path, floor: float, *, ignore_rear: bool
-) -> list[dict[str, Any]] | None:
+def near_cell_evidence(snapshot: Path, floor: float, *, ignore_rear: bool) -> list[dict[str, Any]]:
     """The occupied cells within 0.5 m of the robot in a peer snapshot (without the rear
     half when ignore_rear, as goal_admissible counts them), each with the number of map
-    points above the floor near it and the highest of them. None without map points."""
+    points above the floor near it and the highest of them. ValueError when the saved
+    points cannot explain the grid."""
     with np.load(snapshot) as saved:
-        if "points" not in saved.files:
-            return None
+        if not {"points", "cloud_ts", "grid_ts"} <= set(saved.files):
+            raise ValueError("the snapshot has no map points or stamps to check them")
+        if float(saved["cloud_ts"]) < float(saved["grid_ts"]):
+            raise ValueError("the snapshot's map points are older than its grid")
         grid, (ox, oy), res = saved["grid"], saved["origin"], float(saved["resolution"])
         x, y, _, yaw = saved["robot"]
         points = saved["points"]
@@ -787,18 +789,19 @@ def run_session(args: Any) -> None:
                     return reason
             if not record.get("snapshot"):
                 return f"{NEAR_REFUSAL} (no snapshot to check them)"
-            cells = near_cell_evidence(
-                out / record["snapshot"], floor, ignore_rear=args.ignore_rear_occupancy
-            )
-            if cells is None:
-                return f"{NEAR_REFUSAL} (the snapshot has no map points to check them)"
+            try:
+                cells = near_cell_evidence(
+                    out / record["snapshot"], floor, ignore_rear=args.ignore_rear_occupancy
+                )
+            except ValueError as exc:
+                return f"{NEAR_REFUSAL} ({exc})"
+            if not cells:
+                # The summary and the snapshot are separate reads of the latest map.
+                return f"{NEAR_REFUSAL} (the snapshot taken after it shows none; check again)"
             record["near_cells"] = cells
             seen = [c for c in cells if c["points"]]
             if seen:
                 break
-        if not cells:
-            # The summary and the snapshot are separate reads of the latest map.
-            return f"{NEAR_REFUSAL} (the snapshot taken after it shows none; check again)"
         if not seen:
             record["near_ignored"] = "no lidar point above the floor, after a second refresh"
             print(json.dumps({"near_cells_ignored": describe_cells(cells)}))
@@ -1006,10 +1009,18 @@ def run_session(args: Any) -> None:
             question = "Did the robot turn under teleop, then stand still (goal cancelled)?"
         elif case.event == "agent":
             record["moved_m"] = math.dist(end[:2], (x, y))
-            record["turned_deg"] = math.degrees(math.remainder(end[2] - h, 2 * math.pi))
+            # The largest facing change of the session: a left and a right turn cancel
+            # out at the end.
+            record["max_turn_deg"] = max(
+                (
+                    abs(math.degrees(math.remainder(r["odom"][2] - h, 2 * math.pi)))
+                    for r in odometry(started)
+                ),
+                default=0.0,
+            )
             # An agent goal was accepted and walked, or turned in place (an idle facing
             # change, as motion_case_ok counts a pure turn).
-            ok = record["native"]["walked"] or abs(record["turned_deg"]) >= AGENT_TURN_DEG
+            ok = record["native"]["walked"] or record["max_turn_deg"] >= AGENT_TURN_DEG
             question = "Did the robot do only what the agent was asked, and stand at the end?"
         else:
             ok = reached is not None

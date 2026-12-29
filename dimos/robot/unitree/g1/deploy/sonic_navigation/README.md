@@ -160,10 +160,12 @@ PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/
   height) and asks the operator. Only `n` (nothing real there) lets the goal go
   ahead (`near_override`); any other answer refuses it. `near_cells` keeps the cells,
   and `near_first` the check before the second refresh. A snapshot without map
-  points, or one that shows no near cells while the summary counts some, refuses the
-  goal.
+  points or stamps, one whose points are older than its grid, or one that shows no
+  near cells while the summary counts some, refuses the goal.
 - `turn_in_place` keeps the goal at the robot and never walks. The planner refuses
-  it when an obstacle is within half the rotation diameter (0.4 m on the G1).
+  it when an observed obstacle is within half the rotation diameter (0.4 m on the
+  G1), and cancels it if a replan finds the robot off the spot. `agent_session`
+  counts a facing change of 10 degrees or more (`max_turn_deg`) as motion.
 - `record_lidar` records 30 s of PointLio scans and sensor poses, plus the map within
   3 m before and after, into `lidar-NN.npz` while the operator steps about 1 m in front
   of the robot and leaves. The robot does not move. The recording can be replayed

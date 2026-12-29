@@ -48,6 +48,7 @@ class World:
         self.grid = np.zeros((SIZE, SIZE), dtype=np.int8)
         # Map points, floor at z=0; None: a snapshot without them.
         self.points: np.ndarray | None = np.empty((0, 3), dtype=np.float32)
+        self.grid_ts = 1.0  # the cloud's is 1.0: a later grid did not come from it
         self.pose = [0.0, 0.0, 0.0]
         self.phase = "idle"
         self.ops: list[str] = []
@@ -114,7 +115,7 @@ class FakePeer:
         if op == "snapshot":
             np.savez(
                 fields["path"], grid=w.grid, origin=np.array(ORIGIN), resolution=RES,
-                robot=np.array([*w.pose[:2], 0.0, w.pose[2]]),
+                robot=np.array([*w.pose[:2], 0.0, w.pose[2]]), cloud_ts=1.0, grid_ts=w.grid_ts,
                 **({} if w.points is None else {"points": w.points}),
             )  # fmt: skip
             return {"op": op, "saved": True}
@@ -285,8 +286,21 @@ def test_near_cells_without_snapshot_points_are_refused(tmp_path, monkeypatch) -
     assert "no map points" in record["error"] and "goal" not in world.ops, record
 
 
+def test_near_cells_from_a_grid_newer_than_the_points_are_refused(tmp_path, monkeypatch) -> None:
+    def newer_grid(world: World) -> None:
+        _near_object(world, height=None)
+        world.grid_ts = 2.0
+
+    results, world = run(
+        tmp_path, monkeypatch, ["goal_1m", "y", "quit"], prior=CURVES, near=newer_grid
+    )
+    (record,) = results["cases"]
+    assert "older than its grid" in record["error"] and "goal" not in world.ops, record
+
+
 def test_near_cells_missing_from_the_later_snapshot_are_refused(tmp_path, monkeypatch) -> None:
-    """The summary counts near cells, the snapshot read after it has none."""
+    """The summary counts near cells, the snapshot read after it has none: refused at
+    once, not refreshed (a clear second summary would leave it unexplained)."""
     monkeypatch.setattr(walk, "near_cell_evidence", lambda *args, **kwargs: [])
     results, world = run(
         tmp_path,
@@ -297,6 +311,7 @@ def test_near_cells_missing_from_the_later_snapshot_are_refused(tmp_path, monkey
     )
     (record,) = results["cases"]
     assert "shows none" in record["error"] and "goal" not in world.ops, record
+    assert world.ops.count("refresh_map") == 1, world.ops
 
 
 @pytest.mark.parametrize(
@@ -341,13 +356,15 @@ def test_agent_session_opens_a_session_and_sends_no_goal_of_its_own(tmp_path, mo
 
 
 def test_agent_session_turn_in_place_passes_without_walking(tmp_path, monkeypatch) -> None:
-    """turn_in_place is an idle facing change (native mode 0), not a walk."""
+    """turn_in_place is an idle facing change (native mode 0), not a walk. A left and a
+    right turn end where they started."""
     original = FakeAgent.call
 
     def call(self, op, timeout=10.0, **fields):  # type: ignore[no-untyped-def]
         if op == "end":
-            self.world.pose[2] += math.radians(90)  # the agent turned the robot left
-            time.sleep(0.15)  # odometry rows of the new heading
+            for turn in (90, -90):  # the agent turned the robot left, then back right
+                self.world.pose[2] += math.radians(turn)
+                time.sleep(0.15)  # odometry rows of each heading
         reply = original(self, op, timeout, **fields)
         if op == "since":
             reply["rows"] = [{**row, "mode": 0} for row in reply["rows"]]
@@ -362,7 +379,7 @@ def test_agent_session_turn_in_place_passes_without_walking(tmp_path, monkeypatc
     )
     (record,) = results["cases"]
     assert not record["native"]["walked"] and record["passed"], record
-    assert record["turned_deg"] == pytest.approx(90, abs=1)
+    assert record["max_turn_deg"] == pytest.approx(90, abs=1)
 
 
 def test_agent_session_end_does_not_wait_behind_a_stalled_status(tmp_path, monkeypatch) -> None:

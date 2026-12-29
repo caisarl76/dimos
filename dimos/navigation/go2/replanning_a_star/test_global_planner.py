@@ -204,15 +204,17 @@ def test_replan_near_goal_checks_heading(
     assert planner._replan_limiter.get_attempt() == int(not arrived)
 
 
-@pytest.mark.parametrize("wall_column, room", [(36, False), (40, True)])
+@pytest.mark.parametrize(
+    "wall_column, unknown, room", [(36, False, False), (36, True, False), (40, False, True)]
+)
 def test_a_turn_in_place_stays_in_place_or_is_refused(
-    planner: GlobalPlanner, mocker: MockerFixture, wall_column: int, room: bool
+    planner: GlobalPlanner, mocker: MockerFixture, wall_column: int, unknown: bool, room: bool
 ) -> None:
     """The safe-goal search needs rotation_diameter/2 of clearance. Beside a wall it
     moved the goal off the robot (up to 4 m away) and the short path lost the goal
     heading, so the robot walked or did nothing instead of turning. Now a turn stays
-    at the robot, and is refused without room to turn."""
-    grid = np.zeros((60, 60), dtype=np.int8)
+    at the robot, and is refused without room to turn, also on unseen floor."""
+    grid = np.full((60, 60), -1 if unknown else 0, dtype=np.int8)
     grid[:, wall_column] = 100  # a wall 0.3 m (36) or 0.5 m (40) beside the robot at x=1.5 m
     planner.handle_global_costmap(
         OccupancyGrid(grid=grid, resolution=0.05, origin=Pose(), frame_id="world")
@@ -234,6 +236,35 @@ def test_a_turn_in_place_stays_in_place_or_is_refused(
     (end,) = path.poses
     assert math.hypot(end.position.x - 1.5, end.position.y - 1.5) < 0.05
     assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
+
+
+def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """A replan (off-path deviation, obstacle) after the robot moved past the goal
+    tolerance would plan a walk back to the turn's spot. It cancels the turn instead."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8), resolution=0.05, origin=Pose(), frame_id="world"
+        )
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[1.5, 1.5, 0.3]))
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+    assert start.call_count == 1
+
+    planner.handle_odom(PoseStamped(position=[2.45, 1.5, 0.3]))  # moved 0.95 m
+    planner._replan_path("Robot veered off track")
+
+    assert start.call_count == 1
+    assert (
+        planner.get_goal_cancel_reason() == "GlobalPlanner: the robot moved off its turn in place"
+    )
 
 
 @pytest.mark.parametrize(

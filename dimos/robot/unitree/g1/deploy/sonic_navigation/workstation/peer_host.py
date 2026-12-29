@@ -202,6 +202,9 @@ def save_snapshot(path: str, cloud: PointCloud2, grid: OccupancyGrid, odom: Odom
         origin=[grid.origin.position.x, grid.origin.position.y],
         resolution=grid.resolution,
         robot=[odom.position.x, odom.position.y, odom.position.z, odom.yaw],
+        # The costmap keeps the stamp of the map cloud it was made from.
+        cloud_ts=cloud.ts,
+        grid_ts=grid.ts,
     )
 
 

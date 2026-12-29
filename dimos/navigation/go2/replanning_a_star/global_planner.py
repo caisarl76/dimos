@@ -52,6 +52,8 @@ class GlobalPlanner(Resource):
     _plan_id: int = 0
     _goal_reached: bool = False
     _goal_cancel_reason: str | None = None
+    # The current goal was at the robot when it came: a turn in place, on every replan.
+    _goal_is_turn: bool = False
     _goal_cancelled: bool = False
     _thread: Thread | None = None
 
@@ -165,6 +167,10 @@ class GlobalPlanner(Resource):
             self._no_path_since = None
             self._replan_limiter.reset()
             current_odom = self._current_odom
+            self._goal_is_turn = (
+                current_odom is not None
+                and _planar_distance(goal.position, current_odom.position) < self._goal_tolerance
+            )
             plan_id = self._begin_plan()
         self._plan_path(plan_id, goal, current_odom)
 
@@ -448,12 +454,16 @@ class GlobalPlanner(Resource):
             logger.warning("Cannot handle goal request.", reason=reason)
             return reason
 
-        if _planar_distance(current_goal.position, current_odom.position) < self._goal_tolerance:
-            # A turn in place stays at the robot. The safe-goal search would move it
-            # up to _safe_goal_tolerance away when an obstacle is near, so the robot
-            # would walk instead of turning. Without room to turn there, refuse it.
-            room = self._find_safe_goal(current_odom.position, max_search_distance=0.0)
-            safe_goal: Vector3 | None = current_odom.position if room else None
+        if self._goal_is_turn:
+            # A turn in place stays at the robot and never walks. The safe-goal search
+            # would move it up to _safe_goal_tolerance away when an obstacle is near.
+            if _planar_distance(current_goal.position, current_odom.position) >= (
+                self._goal_tolerance
+            ):
+                return "GlobalPlanner: the robot moved off its turn in place"
+            if not self._has_room_to_turn(current_odom.position):
+                return "GlobalPlanner: no room to turn in place"
+            safe_goal: Vector3 | None = current_odom.position
         else:
             safe_goal = self._find_safe_goal(current_goal.position)
 
@@ -525,9 +535,21 @@ class GlobalPlanner(Resource):
         clearable = disc & (region >= CostValues.OCCUPIED) & (binary_region < CostValues.OCCUPIED)
         region[clearable] = CostValues.OCCUPIED - 1
 
-    def _find_safe_goal(
-        self, goal: Vector3, max_search_distance: float | None = None
-    ) -> Vector3 | None:
+    def _has_room_to_turn(self, position: Vector3) -> bool:
+        """No observed obstacle within the safe-goal clearance (rotation_diameter/2).
+        Unknown cells do not count, as for a walking goal."""
+        costmap = self._navigation_map.binary_costmap
+        center = costmap.world_to_grid(position)
+        cx, cy = int(center.x), int(center.y)
+        r = int(np.ceil(self._safe_goal_clearance / costmap.resolution))
+        height, width = costmap.grid.shape
+        y0, y1 = max(0, cy - r), min(height, cy + r + 1)
+        x0, x1 = max(0, cx - r), min(width, cx + r + 1)
+        rows, columns = np.ogrid[y0:y1, x0:x1]
+        disc = (rows - cy) ** 2 + (columns - cx) ** 2 <= r**2
+        return not bool((costmap.grid[y0:y1, x0:x1][disc] >= CostValues.OCCUPIED).any())
+
+    def _find_safe_goal(self, goal: Vector3) -> Vector3 | None:
         costmap = self._navigation_map.binary_costmap
 
         if costmap.cell_value(goal) == CostValues.UNKNOWN:
@@ -539,9 +561,7 @@ class GlobalPlanner(Resource):
             algorithm="bfs_contiguous",
             cost_threshold=CostValues.OCCUPIED,
             min_clearance=self._safe_goal_clearance,
-            max_search_distance=self._safe_goal_tolerance
-            if max_search_distance is None
-            else max_search_distance,
+            max_search_distance=self._safe_goal_tolerance,
         )
 
         if safe_goal is None:
