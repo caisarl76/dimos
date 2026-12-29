@@ -18,6 +18,10 @@ from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.navigation.base import NavigationState
 from dimos.spec.utils import Spec
 
+# set_goal takes a goal in this frame at offset zero as a turn in place by its yaw,
+# placed at the planner's own pose.
+TURN_FRAME = "base_link"
+
 
 class ReplanningAStarPlannerSpec(Spec, Protocol):
     def set_goal(self, goal: PoseStamped) -> bool: ...

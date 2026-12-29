@@ -26,7 +26,10 @@ the walking commands.
 | `G1HeadCamera` against the live pc2_222 server | Checked: 20 frames in 2 s, colours correct |
 | Agent → MCP → `observe` → image → answer | Checked on the workstation with a saved pc2_222 frame and the real model |
 | `graph-agentic-camera` payload on pc2_222 | Installed from `3832d343fe` (2026-12-10); `--check-only` ready |
-| `graph-agentic-camera` run on the robot | **Not run yet** (222 and 223). 223 also needs a new payload |
+| Phase 1 on pc2_222: `observe` with no request open | Passed 2026-12-14 (`session-20261214-1`): one call, 0.10 s, 640x480 |
+| Phase 2 on pc2_222: `walk_to` inside `agent_session` | Passed 2026-12-28 (`session-20261228-4`): two sessions, 1.81 m and 1.25 m walked; `walk_to` refused 4 times with no request open |
+| `observe` and `stop_walking` inside an open request | **Not run yet** |
+| `graph-agentic-camera` on pc2_223 | **Not run.** 223 also needs a new payload |
 | Camera server on pc2_223 | **Not checked.** The path below is from pc2_222 |
 
 Do it in two phases. Phase 1 (steps 1 to 6) checks `observe` with the robot
@@ -87,8 +90,9 @@ Steps 1 to 3 are on pc2. Steps 4 to 7 are on the workstation.
    `<pc2 ip>` is `192.168.0.222` on 222 and `192.168.0.223` on 223. The default model
    (`openai/gpt-6.1-terra`) is served by genon: set `OPENAI_BASE_URL=https://api.genon.ai/v1`.
    The log must show `Discovered tools from MCP server` with `observe`, `walk_to`,
-   `stop_walking` and `navigation_status` in the list. If `observe` is missing, the
-   graph of step 3 is not the camera graph: stop here.
+   `turn_in_place`, `stop_walking` and `navigation_status` in the list. If `observe`
+   is missing, the graph of step 3 is not the camera graph: stop here. A payload
+   built before `turn_in_place` was added lacks only that tool.
 
 6. Type to the agent with `dimos humancli` in one more terminal. First message:
 

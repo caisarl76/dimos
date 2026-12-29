@@ -39,6 +39,7 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.base import NavigationState
+from dimos.navigation.go2.replanning_a_star.module_spec import TURN_FRAME
 from dimos.robot.unitree.g1 import sonic_navigation_peer_module as peer_module
 from dimos.robot.unitree.g1.sonic_navigation_link import (
     SonicNavigationLink,
@@ -89,8 +90,10 @@ def peer(peers):
     return peers()[0]
 
 
-def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, ns=""):
-    odom, base = (f"{ns}/odom", f"{ns}/base_link") if ns else ("odom", "base_link")
+def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, ns="", base=None):
+    odom = f"{ns}/odom" if ns else "odom"
+    if base is None:
+        base = f"{ns}/base_link" if ns else "base_link"
     cloud = PointCloud2.from_numpy(np.array([[1.0, 0.0, 0.0]], dtype=np.float32), frame_id=odom)
     cloud.ts = 100.0 if frozen == "global_map" else stamp
     peer.observe_global_map(cloud)
@@ -805,6 +808,21 @@ def test_peer_turns_a_base_relative_goal_into_odom(peers):
     assert sent.frame_id == "odom"
     assert (sent.position.x, sent.position.y) == pytest.approx((1.0 - 0.5, 2.0))
     assert sent.orientation.euler[2] == pytest.approx(math.pi / 2 + 0.3)
+
+
+@pytest.mark.parametrize("base_frame", ["base_link", "robot_base"])
+def test_a_turn_in_place_reaches_the_planner_as_a_base_relative_turn(peers, base_frame):
+    """The planner places it at its own pose; the peer's pose may be a tick apart. The
+    planner's turn frame is fixed, whatever the peer's base frame is called."""
+    peer, planner = peers(base_frame=base_frame)
+    feed_inputs(peer, x=1.0, yaw=math.pi / 2, base=base_frame)
+    goal = PoseStamped(
+        frame_id=base_frame, orientation=Quaternion.from_euler(Vector3(0, 0, math.pi / 2))
+    )
+    assert peer.set_goal("request-1", goal) is True
+    (sent,), _ = planner.set_goal.call_args
+    assert sent.frame_id == TURN_FRAME and math.hypot(sent.x, sent.y) == 0.0
+    assert sent.orientation.euler[2] == pytest.approx(math.pi / 2)
 
 
 def test_base_relative_goal_needs_a_pose(peers, mocker):

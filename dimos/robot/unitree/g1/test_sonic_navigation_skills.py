@@ -94,6 +94,31 @@ def test_walk_to_reports_an_execution_refusal(skills) -> None:
     assert "peer refused" in module.walk_to(1.0)
 
 
+@pytest.mark.parametrize("degrees", [45.0, -90.0])
+def test_turn_in_place_sends_a_heading_at_the_robot(skills, degrees) -> None:
+    module, execution = skills
+    reply = module.turn_in_place(degrees)
+    assert reply.startswith(f"Turning {abs(degrees):.0f} degrees")
+    ((request_id, goal),) = execution.goals
+    assert request_id == "req-1" and goal.frame_id == "base_link"
+    assert (goal.position.x, goal.position.y) == (0.0, 0.0)
+    assert goal.orientation.euler[2] == pytest.approx(math.radians(degrees))
+
+
+@pytest.mark.parametrize("degrees", [0.0, 20.0, -29.0, 91.0, -180.0, math.nan, math.inf])
+def test_turn_in_place_refuses_out_of_bounds_angles(skills, degrees) -> None:
+    module, execution = skills
+    assert module.turn_in_place(degrees).startswith("Refused")
+    assert execution.goals == []
+
+
+def test_turn_in_place_needs_an_operator_begun_request(skills) -> None:
+    module, execution = skills
+    execution.phase = "disarmed"
+    assert "operator" in module.turn_in_place(60.0)
+    assert execution.goals == [] and execution.begun == 0
+
+
 def test_stop_walking_ends_the_request(skills) -> None:
     module, execution = skills
     assert "stopping" in module.stop_walking()

@@ -153,6 +153,19 @@ PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/
   is cleared, and live scans rebuild what is still visible within 2 s. The
   `refresh_map` case does the same on its own. A real object nearer than about 0.7 m
   is not seen again after a refresh.
+- If the pre-check would refuse a goal for occupied cells within 0.5 m, the harness
+  looks for map points at least 0.12 m above the floor within 0.1 m of each cell.
+  Cells with none are map residue: it refreshes once more, and ignores them if they
+  stay (`near_ignored`). If the lidar sees something, it prints where (ahead, left,
+  height) and asks the operator. Only `n` (nothing real there) lets the goal go
+  ahead (`near_override`); any other answer refuses it. `near_cells` keeps the cells,
+  and `near_first` the check before the second refresh. A snapshot without map
+  points or stamps, one whose points are older than its grid, or one that shows no
+  near cells while the summary counts some, refuses the goal.
+- `turn_in_place` keeps the goal at the robot and never walks. The planner refuses
+  it when an observed obstacle is within half the rotation diameter (0.4 m on the
+  G1), and cancels it if a replan finds the robot off the spot. `agent_session`
+  counts a facing change of 10 degrees or more (`max_turn_deg`) as motion.
 - `record_lidar` records 30 s of PointLio scans and sensor poses, plus the map within
   3 m before and after, into `lidar-NN.npz` while the operator steps about 1 m in front
   of the robot and leaves. The robot does not move. The recording can be replayed
@@ -183,8 +196,8 @@ pc2's LAN address (`192.168.0.223:9990` on 223, `192.168.0.222:9990` on 222,
 `pc2/package/config/pc2-graph-agentic.json`).
 Use it in place of `graph`.
 
-- The skills are `walk_to(forward_m, left_m)`, `stop_walking()` and
-  `navigation_status()`.
+- The skills are `walk_to(forward_m, left_m)`, `turn_in_place(left_deg)`,
+  `stop_walking()` and `navigation_status()`.
 - They act only inside a navigation request the operator began, and never begin one
   themselves.
 - The validator refuses an MCP server bound to all interfaces. `--check-only` checks
