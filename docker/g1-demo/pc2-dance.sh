@@ -210,7 +210,7 @@ case ${1:-} in
     dimos stop
     ;;
   *)
-    sed -n '2,45p' "$0" >&2
+    sed -n '2,46p' "$0" >&2
     exit 2
     ;;
 esac
