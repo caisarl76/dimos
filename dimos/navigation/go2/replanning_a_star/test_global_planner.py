@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 import math
 from threading import Event
+import time
 
 import numpy as np
 import pytest
@@ -264,6 +265,72 @@ def test_a_turn_in_place_counts_an_obstacle_from_the_robot_not_its_cell(
     assert planner.get_goal_cancel_reason() == "GlobalPlanner: no room to turn in place"
 
 
+def test_a_base_link_turn_is_placed_at_the_planner_pose(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """The peer forwards a turn in base_link: the planner, not the peer, places it,
+    so a correction between the two cannot make it a walk."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8), resolution=0.05, origin=Pose(), frame_id="world"
+        )
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(30))),
+        )
+    )
+
+    planner.handle_goal_request(
+        PoseStamped(
+            frame_id="base_link",
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(60))),
+        )
+    )
+
+    assert planner._goal_is_turn
+    (path,) = start.call_args.args
+    (end,) = path.poses
+    assert math.hypot(end.position.x - 1.5, end.position.y - 1.5) < 0.05
+    assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
+
+
+def test_a_turn_that_drifts_off_its_spot_fails_while_running(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """No replan comes for a slow 0.3 m drift (the deviation limit is 0.9 m), and the
+    final rotation checks the heading only. The monitor fails the turn."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8), resolution=0.05, origin=Pose(), frame_id="world"
+        )
+    )
+    mocker.patch.object(LocalPlanner, "start_planning")
+    mocker.patch.object(LocalPlanner, "get_distance_to_path", return_value=0.3)
+    planner.handle_odom(PoseStamped(position=[1.5, 1.5, 0.3]))
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+    planner.handle_odom(PoseStamped(position=[1.8, 1.5, 0.3]))
+    planner.start()
+
+    deadline = time.monotonic() + 2.0
+    while planner.get_goal_cancel_reason() is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert planner.get_goal_cancel_reason() == global_planner.MOVED_OFF_TURN
+    assert not planner.is_goal_reached()
+
+    # A late "arrived" from the local planner does not make it reached either.
+    planner._current_goal = PoseStamped(position=[1.5, 1.5, 0.3])
+    planner._handle_stop_message("arrived")
+    assert not planner.is_goal_reached()
+
+
 @pytest.mark.parametrize("moved", [0.95, 0.3])
 def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
     planner: GlobalPlanner, mocker: MockerFixture, moved: float
@@ -296,9 +363,7 @@ def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
     planner._replan_path("Robot veered off track")
 
     assert start.call_count == 1
-    assert (
-        planner.get_goal_cancel_reason() == "GlobalPlanner: the robot moved off its turn in place"
-    )
+    assert planner.get_goal_cancel_reason() == global_planner.MOVED_OFF_TURN
 
 
 @pytest.mark.parametrize(

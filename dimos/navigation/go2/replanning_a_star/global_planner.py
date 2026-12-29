@@ -25,6 +25,7 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.resource import Resource
 from dimos.mapping.occupancy.path_resampling import smooth_resample_path
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
@@ -41,6 +42,7 @@ from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
 NO_PATH = "GlobalPlanner: no path found to the goal"
+MOVED_OFF_TURN = "GlobalPlanner: the robot moved off its turn in place"
 
 
 class GlobalPlanner(Resource):
@@ -158,16 +160,35 @@ class GlobalPlanner(Resource):
         self._navigation_map_near.update(msg)
 
     def handle_goal_request(self, goal: PoseStamped) -> None:
+        """A goal in the map frame. A base_link goal at offset zero is a turn in place
+        by `goal`'s yaw, placed at the planner's own latest pose."""
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
+            current_odom = self._current_odom
+            turn = goal.frame_id == "base_link" and math.hypot(goal.x, goal.y) < 1e-6
+            if turn:
+                if current_odom is None:
+                    logger.warning("Cannot turn in place: missing odometry.")
+                    return
+                goal = PoseStamped(
+                    ts=goal.ts,
+                    frame_id=current_odom.frame_id,
+                    position=current_odom.position,
+                    orientation=Quaternion.from_euler(
+                        Vector3(
+                            0.0,
+                            0.0,
+                            current_odom.orientation.euler[2] + goal.orientation.euler[2],
+                        )
+                    ),
+                )
             self._current_goal = goal
             self._goal_reached = False
             self._goal_cancel_reason = None
             self._goal_cancelled = False
             self._no_path_since = None
             self._replan_limiter.reset()
-            current_odom = self._current_odom
-            self._goal_is_turn = (
+            self._goal_is_turn = turn or (
                 current_odom is not None
                 and _planar_distance(goal.position, current_odom.position) < self._goal_tolerance
             )
@@ -284,6 +305,9 @@ class GlobalPlanner(Resource):
             if not current_goal or not current_odom:
                 continue
 
+            if self._cancel_moved_turn(current_goal, current_odom):
+                continue
+
             if no_path_since is not None:
                 if time.perf_counter() - last_stuck_check >= self._no_path_retry_period:
                     self._retry_no_path(plan_id)
@@ -354,6 +378,10 @@ class GlobalPlanner(Resource):
 
         self.path.on_next(Path())
 
+        with self._lock:
+            current_goal, current_odom = self._current_goal, self._current_odom
+        if current_goal and current_odom and self._cancel_moved_turn(current_goal, current_odom):
+            return
         if stop_message == "arrived":
             logger.info("Arrived at goal.")
             self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
@@ -375,14 +403,8 @@ class GlobalPlanner(Resource):
                 return
 
             logger.info("Replanning.", attempt=self._replan_limiter.get_attempt())
-            if self._goal_is_turn and (
-                _planar_distance(current_goal.position, current_odom.position)
-                >= self._goal_tolerance
-            ):
-                # Before the arrival shortcut, whose 0.5 m would accept the turn.
-                self.cancel_goal(
-                    reason="GlobalPlanner: the robot moved off its turn in place", failed=True
-                )
+            # Before the arrival shortcut, whose 0.5 m would accept the turn.
+            if self._cancel_moved_turn(current_goal, current_odom):
                 return
             if (
                 _planar_distance(current_goal.position, current_odom.position)
@@ -469,7 +491,7 @@ class GlobalPlanner(Resource):
             if _planar_distance(current_goal.position, current_odom.position) >= (
                 self._goal_tolerance
             ):
-                return "GlobalPlanner: the robot moved off its turn in place"
+                return MOVED_OFF_TURN
             if not self._has_room_to_turn(current_odom.position):
                 return "GlobalPlanner: no room to turn in place"
             safe_goal: Vector3 | None = current_odom.position
@@ -543,6 +565,17 @@ class GlobalPlanner(Resource):
         disc = (rows - center_y) ** 2 + (columns - center_x) ** 2 <= cells**2
         clearable = disc & (region >= CostValues.OCCUPIED) & (binary_region < CostValues.OCCUPIED)
         region[clearable] = CostValues.OCCUPIED - 1
+
+    def _cancel_moved_turn(self, goal: PoseStamped, odom: PoseStamped) -> bool:
+        """A turn in place whose robot moved off the spot fails: never walk back, never
+        accept it as reached."""
+        with self._lock:
+            if self._current_goal is not goal or not self._goal_is_turn:
+                return False
+            if _planar_distance(goal.position, odom.position) < self._goal_tolerance:
+                return False
+            self.cancel_goal(reason=MOVED_OFF_TURN, failed=True)
+            return True
 
     def _has_room_to_turn(self, position: Vector3) -> bool:
         """No observed obstacle within the safe-goal clearance (rotation_diameter/2).

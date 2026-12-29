@@ -375,13 +375,16 @@ class SonicNavigationPeerModule(Module):
         )
 
     def set_goal(self, request_id: str, goal: PoseStamped) -> bool:
+        # A base-relative goal at offset zero is a turn in place. The planner places it
+        # at its own pose and keeps it a turn (GlobalPlanner.handle_goal_request).
+        turn = goal.frame_id == self.config.base_frame and math.hypot(goal.x, goal.y) < 1e-6
         with self._lock:
             converted = self._in_odom(goal)
             if converted is None:
                 reason: str | None = "no current pose for a base-relative goal"
             else:
-                goal = converted
-                reason = self._goal_refusal(request_id, goal)
+                goal = goal if turn else converted
+                reason = self._goal_refusal(request_id, converted)
             if reason is not None:
                 logger.warning("Navigation goal refused", reason=reason, request_id=request_id)
                 return False

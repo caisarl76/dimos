@@ -805,6 +805,18 @@ def test_peer_turns_a_base_relative_goal_into_odom(peers):
     assert sent.orientation.euler[2] == pytest.approx(math.pi / 2 + 0.3)
 
 
+def test_a_turn_in_place_reaches_the_planner_as_a_base_relative_turn(peers):
+    """The planner places it at its own pose; the peer's pose may be a tick apart."""
+    peer, planner = peers()
+    feed_inputs(peer, x=1.0, yaw=math.pi / 2)
+    goal = PoseStamped(
+        frame_id="base_link", orientation=Quaternion.from_euler(Vector3(0, 0, math.pi / 2))
+    )
+    assert peer.set_goal("request-1", goal) is True
+    (sent,), _ = planner.set_goal.call_args
+    assert sent is goal
+
+
 def test_base_relative_goal_needs_a_pose(peers, mocker):
     from dimos.robot.unitree.g1 import sonic_navigation_peer_module
 
