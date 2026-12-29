@@ -77,6 +77,8 @@ MOUNT = "sonic_navigation_mount.torso_to_mid360"  # what the peer host configure
 MIN_MOTION = 0.02  # m or rad: below this the robot "stayed in place"
 IDLE_POSITION_M = 0.02  # operator decision 2026-10-15: a one-time stance settle is IDLE
 IDLE_YAW_RAD = math.radians(3.0)
+# turn_in_place turns 30 degrees or more and may stop 20 short; idle drifts under 3.
+AGENT_TURN_DEG = 10.0
 SETTLE_DWELL_S = 0.5
 SETTLE_TIMEOUT_S = 3.0
 CANCEL_IDLE_S = 0.5
@@ -86,6 +88,12 @@ GOAL_M = 1.0
 GOAL_TOLERANCE_M = 0.3
 # After a map refresh, live scans rebuild what is visible (10 Hz) before the pre-check.
 REFRESH_SETTLE_S = 2.0
+# Evidence for an occupied cell within 0.5 m: map points at least this far above the
+# floor (a refresh keeps the floor below 0.12 m, REFRESH_FLOOR_MARGIN_M in peer_host.py)
+# and within this distance of the cell centre.
+RAISED_MIN_M = 0.12
+EVIDENCE_RADIUS_M = 0.10
+NEAR_REFUSAL = "occupied cells within 0.5 m"
 # The planner plans within 0.2 s, or replans every 0.5 s for up to 3 s while no path
 # exists before it gives up (GlobalPlanner._no_path_retry_window).
 PLAN_WAIT_S = 4.5
@@ -271,11 +279,58 @@ def goal_admissible(
     if ignore_rear and near:
         ahead = near - summary.get("occupied_within_0.5m_behind", 0)
         if ahead:
-            return f"occupied cells within 0.5 m ({ahead} ahead, rear ignored)"
+            return f"{NEAR_REFUSAL} ({ahead} ahead, rear ignored)"
         return None
     if near:
-        return f"occupied cells within 0.5 m ({near})"
+        return f"{NEAR_REFUSAL} ({near})"
     return None
+
+
+def near_cell_evidence(snapshot: Path, floor: float, *, ignore_rear: bool) -> list[dict[str, Any]]:
+    """The occupied cells within 0.5 m of the robot in a peer snapshot (without the rear
+    half when ignore_rear, as goal_admissible counts them), each with the number of map
+    points above the floor near it and the highest of them. ValueError when the saved
+    points cannot explain the grid."""
+    with np.load(snapshot) as saved:
+        if not {"points", "cloud_ts", "grid_ts"} <= set(saved.files):
+            raise ValueError("the snapshot has no map points or stamps to check them")
+        if float(saved["cloud_ts"]) != float(saved["grid_ts"]):
+            raise ValueError("the snapshot's map points are not the ones its grid came from")
+        grid, (ox, oy), res = saved["grid"], saved["origin"], float(saved["resolution"])
+        x, y, _, yaw = saved["robot"]
+        points = saved["points"]
+    rows, cols = np.nonzero(grid >= 100)
+    dx, dy = ox + (cols + 0.5) * res - x, oy + (rows + 0.5) * res - y
+    ahead = dx * math.cos(yaw) + dy * math.sin(yaw)
+    left = -dx * math.sin(yaw) + dy * math.cos(yaw)
+    keep = (np.hypot(dx, dy) <= 0.5) & ((ahead >= 0) | (not ignore_rear))
+    raised = points[points[:, 2] >= floor + RAISED_MIN_M]
+    tree = cKDTree(raised[:, :2]) if len(raised) else None
+    cells = []
+    for a, lft, cx, cy in zip(ahead[keep], left[keep], dx[keep] + x, dy[keep] + y, strict=True):
+        near = tree.query_ball_point([cx, cy], EVIDENCE_RADIUS_M) if tree is not None else []
+        cells.append(
+            {
+                "ahead_m": round(float(a), 2),
+                "left_m": round(float(lft), 2),
+                "points": len(near),
+                "top_m": round(float(raised[near, 2].max() - floor), 2) if near else None,
+            }
+        )
+    return cells
+
+
+def describe_cells(cells: list[dict[str, Any]]) -> str:
+    ahead = [c["ahead_m"] for c in cells]
+    left = [c["left_m"] for c in cells]
+    tops = [c["top_m"] for c in cells if c["top_m"] is not None]
+    text = (
+        f"{len(cells)} cells, {min(ahead):+.2f} to {max(ahead):+.2f} m ahead, "
+        f"{min(left):+.2f} to {max(left):+.2f} m left"
+    )
+    if tops:
+        text += f", {sum(c['points'] for c in cells)} lidar points up to {max(tops):.2f} m high"
+    return text
 
 
 def jsonl_rows(path: Path) -> Iterator[dict[str, Any]]:
@@ -701,6 +756,66 @@ def run_session(args: Any) -> None:
         print(json.dumps({"refresh": reply.get("region")}))
         return record
 
+    def verify_near(
+        name: str, case: Case, probes: list[tuple[float, float]] | None, record: dict[str, Any]
+    ) -> str | None:
+        """The pre-check found occupied cells within 0.5 m: check them. Cells with no
+        map point above the floor are map residue: refresh once more and ignore them
+        if they stay. Cells the lidar sees go to the operator, who may declare them no
+        obstacle (recorded). Updates `record`; returns the refusal reason or None."""
+        floor = record["refresh"]["region"]["floor"]
+        for again in (False, True):
+            if again:
+                record["near_first"] = {
+                    k: record.get(k) for k in ("ahead_points", "costmap", "snapshot", "near_cells")
+                }
+                record.pop("near_cells", None)
+                refresh = record["near_refresh"] = refresh_record(name)
+                fresh = costmap_record(name, case.bearing, probes, suffix="-near")
+                record.update(
+                    ahead_points=fresh["ahead_points"],
+                    costmap=fresh.get("costmap"),
+                    snapshot=fresh["snapshot"],
+                )
+                if refresh.get("region") is None:
+                    return "map refresh found no mapped floor"
+                floor = refresh["region"]["floor"]
+                reason = goal_admissible(
+                    record.get("costmap"),
+                    ignore_rear=args.ignore_rear_occupancy,
+                    obstacle=case.event == "placed",
+                )
+                if reason is None or not reason.startswith(NEAR_REFUSAL):
+                    return reason
+            if not record.get("snapshot"):
+                return f"{NEAR_REFUSAL} (no snapshot to check them)"
+            try:
+                cells = near_cell_evidence(
+                    out / record["snapshot"], floor, ignore_rear=args.ignore_rear_occupancy
+                )
+            except ValueError as exc:
+                return f"{NEAR_REFUSAL} ({exc})"
+            if not cells:
+                # The summary and the snapshot are separate reads of the latest map.
+                return f"{NEAR_REFUSAL} (the snapshot taken after it shows none; check again)"
+            record["near_cells"] = cells
+            seen = [c for c in cells if c["points"]]
+            if seen:
+                break
+        if not seen:
+            record["near_ignored"] = "no lidar point above the floor, after a second refresh"
+            print(json.dumps({"near_cells_ignored": describe_cells(cells)}))
+            return None
+        answer = input(
+            f"The lidar sees something within 0.5 m: {describe_cells(seen)}. "
+            "Type n if nothing real is there (the goal goes ahead), or y if it is real: "
+        )
+        record["near_operator_answer"] = answer
+        if answer == "n":
+            record["near_override"] = True
+            return None
+        return f"{NEAR_REFUSAL}, seen by the lidar ({describe_cells(seen)})"
+
     def lidar_record(name: str, case: Case) -> dict[str, Any]:
         recording = out / f"lidar-{len(results['cases']) + 1:02d}.npz"
         record: dict[str, Any] = {"name": name, "started_unix": time.time()}
@@ -758,6 +873,8 @@ def run_session(args: Any) -> None:
                 ignore_rear=args.ignore_rear_occupancy,
                 obstacle=case.event == "placed",
             )
+            if reason is not None and reason.startswith(NEAR_REFUSAL):
+                reason = verify_near(name, case, probes, record)
         if reason is not None:
             record["error"] = f"goal refused before begin: {reason}"
             record["begin"] = {"error": record["error"]}
@@ -892,7 +1009,18 @@ def run_session(args: Any) -> None:
             question = "Did the robot turn under teleop, then stand still (goal cancelled)?"
         elif case.event == "agent":
             record["moved_m"] = math.dist(end[:2], (x, y))
-            ok = record["native"]["walked"]  # an agent goal was accepted and walked
+            # The largest facing change of the session: a left and a right turn cancel
+            # out at the end.
+            record["max_turn_deg"] = max(
+                (
+                    abs(math.degrees(math.remainder(r["odom"][2] - h, 2 * math.pi)))
+                    for r in odometry(started)
+                ),
+                default=0.0,
+            )
+            # An agent goal was accepted and walked, or turned in place (an idle facing
+            # change, as motion_case_ok counts a pure turn).
+            ok = record["native"]["walked"] or record["max_turn_deg"] >= AGENT_TURN_DEG
             question = "Did the robot do only what the agent was asked, and stand at the end?"
         else:
             ok = reached is not None

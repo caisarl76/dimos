@@ -42,7 +42,10 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.base import NavigationState
-from dimos.navigation.go2.replanning_a_star.module_spec import ReplanningAStarPlannerSpec
+from dimos.navigation.go2.replanning_a_star.module_spec import (
+    TURN_FRAME,
+    ReplanningAStarPlannerSpec,
+)
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
 from dimos.robot.unitree.g1.sonic_navigation_link import (
     MAX_FRAME_BYTES,
@@ -375,13 +378,20 @@ class SonicNavigationPeerModule(Module):
         )
 
     def set_goal(self, request_id: str, goal: PoseStamped) -> bool:
+        # A base-relative goal at offset zero is a turn in place. The planner places it
+        # at its own pose and keeps it a turn (GlobalPlanner.handle_goal_request).
+        turn = goal.frame_id == self.config.base_frame and math.hypot(goal.x, goal.y) < 1e-6
         with self._lock:
             converted = self._in_odom(goal)
             if converted is None:
                 reason: str | None = "no current pose for a base-relative goal"
             else:
-                goal = converted
-                reason = self._goal_refusal(request_id, goal)
+                reason = self._goal_refusal(request_id, converted)
+                goal = (
+                    PoseStamped(ts=goal.ts, frame_id=TURN_FRAME, orientation=goal.orientation)
+                    if turn
+                    else converted
+                )
             if reason is not None:
                 logger.warning("Navigation goal refused", reason=reason, request_id=request_id)
                 return False
