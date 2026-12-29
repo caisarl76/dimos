@@ -195,7 +195,7 @@ class LocalPlanner(Resource):
                 position_in_tolerance = (
                     path.poses[0].position.distance(current_odom.position) < 0.01
                 )
-                if position_in_tolerance:
+                if position_in_tolerance or len(path.poses) == 1:
                     new_state = "final_rotation"
                 else:
                     new_state = "path_following"
@@ -256,6 +256,12 @@ class LocalPlanner(Resource):
         yaw_error = angle_diff(first_yaw, robot_yaw)
 
         if abs(yaw_error) < self._initial_rotation_tolerance:
+            if len(path.poses) == 1:
+                # A turn in place (one pose at the robot): never walk, even if the
+                # robot drifted while it turned.
+                with self._lock:
+                    self._change_state("final_rotation")
+                return self._compute_final_rotation()
             with self._lock:
                 self._change_state("path_following")
             return self._compute_path_following()

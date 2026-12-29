@@ -204,14 +204,16 @@ def test_replan_near_goal_checks_heading(
     assert planner._replan_limiter.get_attempt() == int(not arrived)
 
 
-def test_a_turn_in_place_near_an_obstacle_stays_in_place(
-    planner: GlobalPlanner, mocker: MockerFixture
+@pytest.mark.parametrize("wall_column, room", [(36, False), (40, True)])
+def test_a_turn_in_place_stays_in_place_or_is_refused(
+    planner: GlobalPlanner, mocker: MockerFixture, wall_column: int, room: bool
 ) -> None:
     """The safe-goal search needs rotation_diameter/2 of clearance. Beside a wall it
     moved the goal off the robot (up to 4 m away) and the short path lost the goal
-    heading, so the robot walked or did nothing instead of turning."""
+    heading, so the robot walked or did nothing instead of turning. Now a turn stays
+    at the robot, and is refused without room to turn."""
     grid = np.zeros((60, 60), dtype=np.int8)
-    grid[:, 36] = 100  # a wall 0.3 m to the side of the robot at x=1.5 m
+    grid[:, wall_column] = 100  # a wall 0.3 m (36) or 0.5 m (40) beside the robot at x=1.5 m
     planner.handle_global_costmap(
         OccupancyGrid(grid=grid, resolution=0.05, origin=Pose(), frame_id="world")
     )
@@ -225,8 +227,11 @@ def test_a_turn_in_place_near_an_obstacle_stays_in_place(
         )
     )
 
+    if not room:
+        start.assert_not_called()
+        return
     (path,) = start.call_args.args
-    end = path.poses[-1]
+    (end,) = path.poses
     assert math.hypot(end.position.x - 1.5, end.position.y - 1.5) < 0.05
     assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
 

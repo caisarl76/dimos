@@ -46,7 +46,8 @@ class World:
         self.plans = plans
         self.waypoints = waypoints
         self.grid = np.zeros((SIZE, SIZE), dtype=np.int8)
-        self.points = np.empty((0, 3), dtype=np.float32)  # map points, floor at z=0
+        # Map points, floor at z=0; None: a snapshot without them.
+        self.points: np.ndarray | None = np.empty((0, 3), dtype=np.float32)
         self.pose = [0.0, 0.0, 0.0]
         self.phase = "idle"
         self.ops: list[str] = []
@@ -113,7 +114,8 @@ class FakePeer:
         if op == "snapshot":
             np.savez(
                 fields["path"], grid=w.grid, origin=np.array(ORIGIN), resolution=RES,
-                robot=np.array([*w.pose[:2], 0.0, w.pose[2]]), points=w.points,
+                robot=np.array([*w.pose[:2], 0.0, w.pose[2]]),
+                **({} if w.points is None else {"points": w.points}),
             )  # fmt: skip
             return {"op": op, "saved": True}
         if op == "refresh_map":
@@ -264,11 +266,42 @@ def test_near_cells_without_lidar_points_are_refreshed_once_then_ignored(
     assert record["passed"], record
     assert record["near_ignored"] and record["near_refresh"]["region"] is not None
     assert all(c["points"] == 0 for c in record["near_cells"]) and record["near_cells"]
+    # Both checks are kept: the first under near_first, the second in the record.
+    assert record["near_first"]["near_cells"] and record["snapshot"].endswith("-near.npz")
+    assert not record["near_first"]["snapshot"].endswith("-near.npz")
     ops = [op for op in world.ops if op in ("refresh_map", "costmap", "begin", "goal")]
     assert ops == ["refresh_map", "costmap", "refresh_map", "costmap", "begin", "goal"]
 
 
-@pytest.mark.parametrize("answer, walks", [("n", True), ("y", False), ("", False)])
+def test_near_cells_without_snapshot_points_are_refused(tmp_path, monkeypatch) -> None:
+    def no_points(world: World) -> None:
+        _near_object(world, height=None)
+        world.points = None
+
+    results, world = run(
+        tmp_path, monkeypatch, ["goal_1m", "y", "quit"], prior=CURVES, near=no_points
+    )
+    (record,) = results["cases"]
+    assert "no map points" in record["error"] and "goal" not in world.ops, record
+
+
+def test_near_cells_missing_from_the_later_snapshot_are_refused(tmp_path, monkeypatch) -> None:
+    """The summary counts near cells, the snapshot read after it has none."""
+    monkeypatch.setattr(walk, "near_cell_evidence", lambda *args, **kwargs: [])
+    results, world = run(
+        tmp_path,
+        monkeypatch,
+        ["goal_1m", "y", "quit"],
+        prior=CURVES,
+        near=lambda w: _near_object(w, height=None),
+    )
+    (record,) = results["cases"]
+    assert "shows none" in record["error"] and "goal" not in world.ops, record
+
+
+@pytest.mark.parametrize(
+    "answer, walks", [("n", True), ("y", False), ("", False), ("N", False), (" n", False)]
+)
 def test_near_cells_the_lidar_sees_go_to_the_operator(tmp_path, monkeypatch, answer, walks) -> None:
     script = ["goal_1m", "y", answer, *(["walked 1 m", "y"] if walks else []), "quit"]
     results, world = run(
@@ -305,6 +338,31 @@ def test_agent_session_opens_a_session_and_sends_no_goal_of_its_own(tmp_path, mo
     # The harness never knew the agent's goals: no metrics against a goal it did not send.
     assert "goal_xy" not in record and "final_error_m" not in record, record
     assert "max_cross_track_m" not in record and record["closed_itself_s"] is None
+
+
+def test_agent_session_turn_in_place_passes_without_walking(tmp_path, monkeypatch) -> None:
+    """turn_in_place is an idle facing change (native mode 0), not a walk."""
+    original = FakeAgent.call
+
+    def call(self, op, timeout=10.0, **fields):  # type: ignore[no-untyped-def]
+        if op == "end":
+            self.world.pose[2] += math.radians(90)  # the agent turned the robot left
+            time.sleep(0.15)  # odometry rows of the new heading
+        reply = original(self, op, timeout, **fields)
+        if op == "since":
+            reply["rows"] = [{**row, "mode": 0} for row in reply["rows"]]
+        return reply
+
+    monkeypatch.setattr(FakeAgent, "call", call)
+    results, _ = run(
+        tmp_path,
+        monkeypatch,
+        ["agent_session", "y", "", "agent turned", "y", "quit"],
+        prior=(*CURVES, "goal_1m"),
+    )
+    (record,) = results["cases"]
+    assert not record["native"]["walked"] and record["passed"], record
+    assert record["turned_deg"] == pytest.approx(90, abs=1)
 
 
 def test_agent_session_end_does_not_wait_behind_a_stalled_status(tmp_path, monkeypatch) -> None:

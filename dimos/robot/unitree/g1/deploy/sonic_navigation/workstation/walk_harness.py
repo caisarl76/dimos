@@ -77,6 +77,7 @@ MOUNT = "sonic_navigation_mount.torso_to_mid360"  # what the peer host configure
 MIN_MOTION = 0.02  # m or rad: below this the robot "stayed in place"
 IDLE_POSITION_M = 0.02  # operator decision 2026-10-15: a one-time stance settle is IDLE
 IDLE_YAW_RAD = math.radians(3.0)
+AGENT_TURN_DEG = 20.0  # turn_in_place ends within the planner's 20 degree tolerance
 SETTLE_DWELL_S = 0.5
 SETTLE_TIMEOUT_S = 3.0
 CANCEL_IDLE_S = 0.5
@@ -284,14 +285,18 @@ def goal_admissible(
     return None
 
 
-def near_cell_evidence(snapshot: Path, floor: float, *, ignore_rear: bool) -> list[dict[str, Any]]:
+def near_cell_evidence(
+    snapshot: Path, floor: float, *, ignore_rear: bool
+) -> list[dict[str, Any]] | None:
     """The occupied cells within 0.5 m of the robot in a peer snapshot (without the rear
     half when ignore_rear, as goal_admissible counts them), each with the number of map
-    points above the floor near it and the highest of them."""
+    points above the floor near it and the highest of them. None without map points."""
     with np.load(snapshot) as saved:
+        if "points" not in saved.files:
+            return None
         grid, (ox, oy), res = saved["grid"], saved["origin"], float(saved["resolution"])
         x, y, _, yaw = saved["robot"]
-        points = saved["points"] if "points" in saved.files else np.empty((0, 3))
+        points = saved["points"]
     rows, cols = np.nonzero(grid >= 100)
     dx, dy = ox + (cols + 0.5) * res - x, oy + (rows + 0.5) * res - y
     ahead = dx * math.cos(yaw) + dy * math.sin(yaw)
@@ -759,9 +764,17 @@ def run_session(args: Any) -> None:
         floor = record["refresh"]["region"]["floor"]
         for again in (False, True):
             if again:
+                record["near_first"] = {
+                    k: record.get(k) for k in ("ahead_points", "costmap", "snapshot", "near_cells")
+                }
+                record.pop("near_cells", None)
                 refresh = record["near_refresh"] = refresh_record(name)
                 fresh = costmap_record(name, case.bearing, probes, suffix="-near")
-                record.update(costmap=fresh.get("costmap"), snapshot=fresh["snapshot"])
+                record.update(
+                    ahead_points=fresh["ahead_points"],
+                    costmap=fresh.get("costmap"),
+                    snapshot=fresh["snapshot"],
+                )
                 if refresh.get("region") is None:
                     return "map refresh found no mapped floor"
                 floor = refresh["region"]["floor"]
@@ -777,10 +790,15 @@ def run_session(args: Any) -> None:
             cells = near_cell_evidence(
                 out / record["snapshot"], floor, ignore_rear=args.ignore_rear_occupancy
             )
+            if cells is None:
+                return f"{NEAR_REFUSAL} (the snapshot has no map points to check them)"
             record["near_cells"] = cells
             seen = [c for c in cells if c["points"]]
             if seen:
                 break
+        if not cells:
+            # The summary and the snapshot are separate reads of the latest map.
+            return f"{NEAR_REFUSAL} (the snapshot taken after it shows none; check again)"
         if not seen:
             record["near_ignored"] = "no lidar point above the floor, after a second refresh"
             print(json.dumps({"near_cells_ignored": describe_cells(cells)}))
@@ -790,7 +808,7 @@ def run_session(args: Any) -> None:
             "Type n if nothing real is there (the goal goes ahead), or y if it is real: "
         )
         record["near_operator_answer"] = answer
-        if answer.strip().lower() == "n":
+        if answer == "n":
             record["near_override"] = True
             return None
         return f"{NEAR_REFUSAL}, seen by the lidar ({describe_cells(seen)})"
@@ -988,7 +1006,10 @@ def run_session(args: Any) -> None:
             question = "Did the robot turn under teleop, then stand still (goal cancelled)?"
         elif case.event == "agent":
             record["moved_m"] = math.dist(end[:2], (x, y))
-            ok = record["native"]["walked"]  # an agent goal was accepted and walked
+            record["turned_deg"] = math.degrees(math.remainder(end[2] - h, 2 * math.pi))
+            # An agent goal was accepted and walked, or turned in place (an idle facing
+            # change, as motion_case_ok counts a pure turn).
+            ok = record["native"]["walked"] or abs(record["turned_deg"]) >= AGENT_TURN_DEG
             question = "Did the robot do only what the agent was asked, and stand at the end?"
         else:
             ok = reached is not None

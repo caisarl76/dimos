@@ -449,10 +449,11 @@ class GlobalPlanner(Resource):
             return reason
 
         if _planar_distance(current_goal.position, current_odom.position) < self._goal_tolerance:
-            # A turn in place. The safe-goal search would move it up to
-            # _safe_goal_tolerance away when an obstacle is near, so the robot
-            # would walk instead of turning.
-            safe_goal: Vector3 | None = current_odom.position
+            # A turn in place stays at the robot. The safe-goal search would move it
+            # up to _safe_goal_tolerance away when an obstacle is near, so the robot
+            # would walk instead of turning. Without room to turn there, refuse it.
+            room = self._find_safe_goal(current_odom.position, max_search_distance=0.0)
+            safe_goal: Vector3 | None = current_odom.position if room else None
         else:
             safe_goal = self._find_safe_goal(current_goal.position)
 
@@ -524,7 +525,9 @@ class GlobalPlanner(Resource):
         clearable = disc & (region >= CostValues.OCCUPIED) & (binary_region < CostValues.OCCUPIED)
         region[clearable] = CostValues.OCCUPIED - 1
 
-    def _find_safe_goal(self, goal: Vector3) -> Vector3 | None:
+    def _find_safe_goal(
+        self, goal: Vector3, max_search_distance: float | None = None
+    ) -> Vector3 | None:
         costmap = self._navigation_map.binary_costmap
 
         if costmap.cell_value(goal) == CostValues.UNKNOWN:
@@ -536,7 +539,9 @@ class GlobalPlanner(Resource):
             algorithm="bfs_contiguous",
             cost_threshold=CostValues.OCCUPIED,
             min_clearance=self._safe_goal_clearance,
-            max_search_distance=self._safe_goal_tolerance,
+            max_search_distance=self._safe_goal_tolerance
+            if max_search_distance is None
+            else max_search_distance,
         )
 
         if safe_goal is None:

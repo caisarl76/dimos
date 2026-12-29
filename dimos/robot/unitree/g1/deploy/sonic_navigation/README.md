@@ -158,7 +158,12 @@ PYTHONPATH=$PWD .venv/bin/python dimos/robot/unitree/g1/deploy/sonic_navigation/
   Cells with none are map residue: it refreshes once more, and ignores them if they
   stay (`near_ignored`). If the lidar sees something, it prints where (ahead, left,
   height) and asks the operator. Only `n` (nothing real there) lets the goal go
-  ahead (`near_override`); any other answer refuses it. `near_cells` keeps the cells.
+  ahead (`near_override`); any other answer refuses it. `near_cells` keeps the cells,
+  and `near_first` the check before the second refresh. A snapshot without map
+  points, or one that shows no near cells while the summary counts some, refuses the
+  goal.
+- `turn_in_place` keeps the goal at the robot and never walks. The planner refuses
+  it when an obstacle is within half the rotation diameter (0.4 m on the G1).
 - `record_lidar` records 30 s of PointLio scans and sensor poses, plus the map within
   3 m before and after, into `lidar-NN.npz` while the operator steps about 1 m in front
   of the robot and leaves. The robot does not move. The recording can be replayed

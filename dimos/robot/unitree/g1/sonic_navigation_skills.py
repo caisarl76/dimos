@@ -110,7 +110,8 @@ class SonicNavigationSkills(Module):
         the asked angle and takes 10-40 s; follow it with navigation_status.
 
         Works only while the operator has begun a navigation session. Returns at once.
-        For more than 90 degrees, wait until navigation_status shows the planner idle,
+        The planner refuses the turn when an obstacle is within about 0.4 m. It never
+        walks during a turn. For more than 90 degrees, wait until navigation_status shows the planner idle,
         then turn again.
 
         Args:
