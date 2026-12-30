@@ -35,7 +35,7 @@ from dimos.agents.annotation import skill
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp import tool_stream
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT, mcp_url
-from dimos.agents.skill_result import SkillResult
+from dimos.agents.skill_result import NOT_STARTED, SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RpcCall, RPCClient
@@ -85,14 +85,17 @@ def qualified_tool_name(instance_name: str | None, func_name: str) -> str:
 
 
 def _qualified_skill(instance_name: str | None, s: SkillInfo) -> SkillInfo:
-    """Copy of `s` under its qualified name, with a `[robot <namespace>]` description prefix."""
+    """Copy of `s` under its qualified name, with a `[robot <namespace>]` description prefix.
+    Its capabilities are the robot's own (`<namespace>/movement`): two robots move at once, a
+    plain `movement` (a fleet-wide tool) still excludes them all (CapabilityRegistry)."""
     name = qualified_tool_name(instance_name, s.func_name)
     if name == s.func_name:
         return s
     namespace = (instance_name or "").rpartition("/")[0]
     schema = json.loads(s.args_schema)
     schema["description"] = f"[robot {namespace}] {schema.get('description') or ''}".rstrip()
-    return dataclasses.replace(s, func_name=name, args_schema=json.dumps(schema))
+    uses = tuple(f"{namespace}/{cap}" for cap in s.uses)
+    return dataclasses.replace(s, func_name=name, args_schema=json.dumps(schema), uses=uses)
 
 
 def _jsonrpc_result(req_id: Any, result: Any) -> dict[str, Any]:
@@ -238,6 +241,12 @@ async def _handle_tools_call(
             )
 
         if lifecycle == "background":
+            if isinstance(result, SkillResult) and result.metadata.get(NOT_STARTED):
+                # Nothing started, no tool-stream will release: give the hold back here.
+                cap_registry.undo(acquire_token)
+                caps_held = False
+                logger.info("MCP tool refused (nothing started)", tool=name)
+                return _jsonrpc_result_text(req_id, result.message)
             # Hand ownership of the caps off to the tool-stream lifecycle.
             caps_held = False
     finally:

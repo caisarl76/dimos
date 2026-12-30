@@ -18,12 +18,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import threading
-import time
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from dimos.agents.mcp.tool_stream import TOOL_STREAM_STOPPED_METHOD
+from dimos.agents.skill_result import NOT_STARTED, SkillResult
 from dimos.robot.unitree.g1.sonic_motion_skills import (
     LINK_LOST,
     NOT_REPORTED,
@@ -124,53 +124,13 @@ def test_refused_play_opens_no_stream(skills: Any, fake: FakeExecutor) -> None:
     assert skills._tools == {} and skills.updates.call_count == 0
 
 
-def _stop_tokens(transport: Any) -> list[Any]:
-    return [
-        c.args[0]["params"].get("token")
-        for c in transport.publish.call_args_list
-        if c.args[0].get("method") == TOOL_STREAM_STOPPED_METHOD
-    ]
-
-
-def test_refused_play_gives_its_mcp_hold_back(
-    skills: Any, fake: FakeExecutor, tool_transport: Any
-) -> None:
+def test_a_refused_mcp_play_says_it_started_nothing(skills: Any, fake: FakeExecutor) -> None:
+    """The MCP server gives the call's movement hold back on NOT_STARTED (review R9-5)."""
     fake.reply = {"ok": False, "text": "SONIC control is not engaged", "play_id": None}
-    skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
-    assert _stop_tokens(tool_transport) == ["t1"]  # movement is free for the next skill
-    skills.play_motion("wave")  # a plain RPC holds nothing
-    assert _stop_tokens(tool_transport) == ["t1"]
-
-
-def test_refused_retry_during_a_play_hands_its_hold_to_the_live_stream(
-    skills: Any, fake: FakeExecutor, tool_transport: Any
-) -> None:
-    skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
-    fake.reply = {"ok": False, "text": "play_motion is already running", "play_id": None}
-    skills.play_motion("wave", _mcp_context={"acquire_token": "t2"})
-    assert _stop_tokens(tool_transport) == []  # the play still runs and holds movement
-    fake.end("p1", "wave finished")
-    wait_until(lambda: _stop_tokens(tool_transport) == ["t2"], 5.0)
-
-
-def test_a_follow_that_ends_during_the_hand_over_releases_the_newest_token(
-    skills: Any, fake: FakeExecutor, tool_transport: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review PR60-6 residual: the play ends between finding its stream and the rebind."""
-    skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
-    stream = skills._tools[f"{TOOL}#p1"]
-    rebind = stream.rebind_acquire_token
-
-    def racing() -> None:
-        assert skills._tools_lock.locked()  # the follow cannot take the stream out meanwhile
-        fake.end("p1", "wave finished")
-        time.sleep(0.3)  # the follow thread reaches stop_tool and waits for the lock
-        rebind()
-
-    monkeypatch.setattr(stream, "rebind_acquire_token", racing)
-    fake.reply = {"ok": False, "text": "play_motion is already running", "play_id": None}
-    skills.play_motion("wave", _mcp_context={"acquire_token": "t2"})
-    wait_until(lambda: _stop_tokens(tool_transport) == ["t2"], 5.0)
+    result = skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
+    assert isinstance(result, SkillResult) and result.metadata == {NOT_STARTED: True}
+    assert result.message == "SONIC control is not engaged"
+    assert skills.play_motion("wave") == "SONIC control is not engaged"  # a plain RPC call
 
 
 def test_link_lost_after_three_failed_reads(skills: Any, fake: FakeExecutor) -> None:
@@ -281,3 +241,26 @@ def test_stop_goes_through_the_fleet_when_there_is_one(skills: Any, fake: FakeEx
     skills.config.robot_id = "222"
     assert skills.stop_motion() == "all stopped"
     assert fleet.asked == ["222"] and fake.calls == []
+
+
+def test_skills_refuse_an_executor_of_another_robot(fake: FakeExecutor) -> None:
+    """Review R6-2: play and the fleet's stop must reach one robot."""
+    module = SonicMotionSkills(robot_id="222")
+    module._executor = SimpleNamespace(instance_name="g1_224/sonicmotionexecutor")  # type: ignore[assignment]
+    try:
+        with pytest.raises(ValueError, match="robot 222's executor reference"):
+            module.start()
+    finally:
+        module.stop()
+
+
+def test_fleet_skills_need_a_robot_id(fake: FakeExecutor) -> None:
+    """Review R7-8: an empty id would skip the fleet's coordinated stop."""
+    module = SonicMotionSkills()
+    module._executor = fake  # type: ignore[assignment]
+    module._fleet = SimpleNamespace()  # type: ignore[assignment]
+    try:
+        with pytest.raises(ValueError, match="need robot_id"):
+            module.start()
+    finally:
+        module.stop()

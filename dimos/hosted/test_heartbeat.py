@@ -160,3 +160,19 @@ def test_sigkill_root_expires_within_1s(zenoh_pair: ZenohPair) -> None:
         child.kill()
         child.join(5)
         undeclare()
+
+
+def test_a_lapse_between_two_checks_is_counted() -> None:
+    """Review R5-3: beats at 0.000 and 1.002 with checks at 0.999 and 1.004 (expiry 1 s)."""
+    t = [0.0]
+    w = HeartbeatWatch(expiry_s=1.0, clock=lambda: t[0])
+    w.observe(1)
+    mark = w.lapses()
+    t[0] = 0.999
+    assert w.fresh_since(mark)
+    t[0] = 1.002
+    w.observe(2)
+    t[0] = 1.004
+    assert w.fresh()  # a plain sample misses the lapse
+    assert w.lapses() == mark + 1 and not w.fresh_since(mark)
+    assert w.fresh_since(w.lapses())  # a new run, admitted now, is fine

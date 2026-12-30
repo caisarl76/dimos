@@ -212,13 +212,21 @@ class ShowClient:
         lives as long as the child, whatever happens to this process. None: the robot is not
         this console's now, start nothing."""
         with self._lock:
-            mine = self.state == USE and self._sock is not None and _alive(self._sock)
+            mine = self._owned()
             fd = os.dup(self._sock.fileno()) if mine and self._sock is not None else None
         try:
             yield fd
         finally:
             if fd is not None:
                 os.close(fd)
+
+    def owned(self) -> bool:
+        """The robot is this console's now, on a live connection: a motion may start."""
+        with self._lock:
+            return self._owned()
+
+    def _owned(self) -> bool:
+        return self.state == USE and self._sock is not None and _alive(self._sock)
 
     def _follow(self) -> None:
         while not self._halt.is_set():

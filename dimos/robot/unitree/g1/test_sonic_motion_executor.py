@@ -23,13 +23,19 @@ from contextlib import contextmanager
 from pathlib import Path
 import threading
 import time
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 import pytest
 
 from dimos.core.global_config import GlobalConfig
-from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor, SonicMotionPlayer
+from dimos.robot.unitree.g1.sonic_motion_core import RATE
+from dimos.robot.unitree.g1.sonic_motion_player import (
+    SonicMotionExecutor,
+    SonicMotionPlayer,
+    _end_reason,
+)
 from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
 from dimos.robot.unitree.g1.test_sonic_motion_player import (
     FAST,
@@ -243,6 +249,19 @@ def test_leaving_is_set_when_the_stop_is_recorded_not_when_it_ends(
         status = executor.get_motion_status()
         assert status["state"] in ("play", "stopping"), status["state"]
         assert _ended(executor)["end_reason"] == "stopped_by_request"
+
+
+@pytest.mark.parametrize("flag", ["handback_late", "cut_short"])
+def test_unclean_handback_is_not_completed(flag: str) -> None:
+    """_verdict refuses these endings; the event loop must not read them as "completed"."""
+    fields = {
+        "left_pose_mode": False, "lost": "", "not_followed": False, "pose_gave_up": False,
+        "send_failed": False, "error": "", "supervisor_error": "", "pose_mode_missed": False,
+        "stop_reason": None, "handback_late": False, "cut_short": False,
+    }  # fmt: skip
+    run = SimpleNamespace(**{**fields, flag: True})
+    assert _end_reason(cast("Any", run)) == flag
+    assert _end_reason(cast("Any", SimpleNamespace(**fields))) == "completed"
 
 
 @pytest.mark.parametrize(
@@ -638,3 +657,41 @@ def test_accepted_pause_marks_the_run(kit: Path, deploy: FakeDeploy) -> None:
         assert executor.get_motion_status()["leaving"] == "paused"
         executor.stop_motion()
         assert _ended(executor)["end_reason"] == "stopped_by_request"
+
+
+def test_the_last_play_window_counts_for_the_lag() -> None:
+    """Review R7-7: the player stepped to "end" as the last window went out; its lag counts."""
+    run = SimpleNamespace(
+        mode="session",
+        session=SimpleNamespace(phase="play"),
+        player=SimpleNamespace(state="end"),
+        play_t0=0.0,
+        play_ticks=10,
+        lag_s=0.0,
+        lag_max_s=0.19,
+        end_tracked=False,
+        start_mono=None,
+    )
+    track = SonicMotionExecutor._track_lag
+    track(cast("Any", object()), cast("Any", run), 11 / RATE + 0.21)
+    assert abs(run.lag_max_s - 0.21) < 1e-9
+    track(cast("Any", object()), cast("Any", run), 12 / RATE + 0.5)  # counted once
+    assert run.play_ticks == 11 and abs(run.lag_max_s - 0.21) < 1e-9
+
+
+def test_a_one_window_motion_reports_its_start_error() -> None:
+    """Review R8-7: the first and only play window also steps the player to "end"."""
+    run = SimpleNamespace(
+        mode="session",
+        session=SimpleNamespace(phase="play"),
+        player=SimpleNamespace(state="end"),
+        play_t0=None,
+        play_ticks=0,
+        lag_s=0.0,
+        lag_max_s=0.0,
+        end_tracked=False,
+        start_mono=10.0,
+        start_error_s=None,
+    )
+    SonicMotionExecutor._track_lag(cast("Any", object()), cast("Any", run), 10.24)
+    assert run.start_error_s is not None and abs(run.start_error_s - 0.24) < 1e-9

@@ -830,12 +830,16 @@ class _Link:
         self.state = "use"
         self.users: set[str] = set()
         self.log: list[str] = []
+        self.dead = False  # the connection closed; the monitor has not seen it yet
 
     def claim(self, who: str) -> str | None:
         self.log.append(f"claim {who.split()[0]}")
         if self.why is None:
             self.users.add(who)
         return self.why
+
+    def owned(self) -> bool:
+        return self.state == "use" and not self.dead
 
     def add(self, who: str) -> None:
         self.users.add(who)
@@ -844,6 +848,25 @@ class _Link:
         if who in self.users:
             self.log.append(f"free {who.split()[0]}")
         self.users.discard(who)
+
+
+def test_a_link_lost_after_the_claim_starts_no_motion() -> None:
+    """Review R5-6: the connection closes after the claim and before the start; the monitor
+    has not told it yet (state still "use"). No motion starts."""
+    robot, link = _Robot(), _Link()
+    claim = link.claim
+
+    def claim_then_die(who: str) -> str | None:
+        why = claim(who)
+        link.dead = True
+        return why
+
+    link.claim = claim_then_die  # type: ignore[method-assign]
+    show = robot.show(link=link)
+    show.resume()
+    _until(lambda: any("link to the player was lost" in text for text in robot.said))
+    show.quit.set()
+    assert not [e for e in robot.events if e.startswith(("dance", "motion"))], robot.events
 
 
 @pytest.mark.parametrize("key", ["s", "e"])

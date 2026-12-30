@@ -34,7 +34,10 @@ logger = setup_logger()
 
 
 class HeartbeatWatch:
-    """Fresh while a newer sequence number arrived within `expiry_s` on the local clock."""
+    """Fresh while a newer sequence number arrived within `expiry_s` on the local clock.
+
+    `lapses()` counts the beats that came after the deadline: a check that samples `fresh()`
+    may miss a short lapse between two samples, so an active run compares counts too."""
 
     def __init__(self, expiry_s: float = 1.0, clock: Callable[[], float] = time.monotonic) -> None:
         self._expiry_s = expiry_s
@@ -42,13 +45,17 @@ class HeartbeatWatch:
         self._lock = threading.Lock()
         self._highest: int | None = None
         self._refreshed_at = 0.0
+        self._lapses = 0
 
     def observe(self, seq: int) -> None:
         """Refresh on a sequence number above every one seen; a repeat or a replay does not."""
         with self._lock:
             if self._highest is None or seq > self._highest:
+                now = self._clock()
+                if self._highest is not None and now - self._refreshed_at > self._expiry_s:
+                    self._lapses += 1
                 self._highest = seq
-                self._refreshed_at = self._clock()
+                self._refreshed_at = now
 
     def seen(self) -> bool:
         with self._lock:
@@ -57,6 +64,25 @@ class HeartbeatWatch:
     def fresh(self) -> bool:
         with self._lock:
             return (
+                self._highest is not None and self._clock() - self._refreshed_at <= self._expiry_s
+            )
+
+    def snapshot(self) -> tuple[bool, bool, int]:
+        """(seen, fresh, lapses), read together: a beat between two reads cannot split them."""
+        with self._lock:
+            fresh = (
+                self._highest is not None and self._clock() - self._refreshed_at <= self._expiry_s
+            )
+            return self._highest is not None, fresh, self._lapses
+
+    def lapses(self) -> int:
+        with self._lock:
+            return self._lapses
+
+    def fresh_since(self, lapses: int) -> bool:
+        """Fresh now and no lapse since `lapses` was read (an active run's mark)."""
+        with self._lock:
+            return self._lapses == lapses and (
                 self._highest is not None and self._clock() - self._refreshed_at <= self._expiry_s
             )
 

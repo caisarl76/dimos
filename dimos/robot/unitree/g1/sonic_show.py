@@ -348,6 +348,11 @@ class Show:
                 if not self.stream.up.is_set():
                     reply = "the MCP stream is down, the motion's end could not be heard"
                     break
+                # Each start, retries, the closing and --after too: the claim may be gone
+                # since it was made (review R5-6).
+                if self.link is not None and not self.link.owned():
+                    reply = "the link to the player was lost"
+                    break
                 try:
                     reply = self.start(motion, music)
                 except Exception as exc:

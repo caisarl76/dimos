@@ -175,6 +175,34 @@ def test_validator_names_module_and_field(
     assert module in str(info.value)
 
 
+@pytest.mark.parametrize(
+    ("module", "field", "value", "message"),
+    [
+        ("sonicmotionfleet", "robot_ids", ["224", "222"], "do not match its executor slots"),
+        ("sonicmotionfleet", "robot_ids", ["222"], "do not match its executor slots"),
+        ("g1_222/sonicmotionskills", "robot_id", "224", "robot_id must be '222'"),
+    ],
+)
+def test_a_stop_reaches_the_robot_it_names(
+    hosts: Path, module: str, field: str, value: Any, message: str
+) -> None:
+    """An override that reorders robot_ids would send g1_222's stop to 224 (review R5-1)."""
+    bp = _fleet("10.0.0.222,10.0.0.224")
+    validate_dance_fleet(bp, {})
+    with pytest.raises(ValueError, match=message):
+        validate_dance_fleet(bp, {module: {field: value}})
+
+
+def test_skills_wired_to_another_robots_executor_refused(hosts: Path) -> None:
+    """Review R6-2: play would reach 224 while stop goes to 222."""
+    bp = _fleet("10.0.0.222,10.0.0.224")
+    crossed = bp.remappings(
+        [("g1_222/sonicmotionskills", "_executor", "g1_224/sonicmotionexecutor")]
+    )
+    with pytest.raises(ValueError, match="_executor must be g1_222/sonicmotionexecutor"):
+        validate_dance_fleet(crossed, {})
+
+
 def test_single_robot_player_refused_in_a_fleet(hosts: Path) -> None:
     bp = autoconnect(
         _fleet("10.0.0.222"), SonicMotionPlayer.blueprint().namespace("g1_9")

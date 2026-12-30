@@ -27,7 +27,14 @@ from typing import Any
 
 import pytest
 
-from dimos.robot.unitree.g1.sonic_dance_keys import KEYS, Console, WalkConsole, run
+from dimos.robot.unitree.g1.sonic_dance_keys import (
+    ESC,
+    KEYS,
+    Console,
+    WalkConsole,
+    _KeyFilter,
+    run,
+)
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -440,6 +447,300 @@ def test_a_walk_key_held_since_before_ready_never_starts_a_walk() -> None:
         assert not [c for c in session.posted if c["name"] == "walk"]
         os.write(master, b"q")
         reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+@pytest.mark.parametrize(
+    ("reads", "keys"),
+    [
+        (["\x1b8"], [ESC]),  # Alt+8
+        (["\x1b[1;8A"], [ESC]),  # a modified arrow: its digits are no walk keys
+        (["\x1b[2", "4~"], [ESC]),  # split between reads
+        (["\x1bOA"], [ESC]),  # SS3 arrow
+        (["\x1b[6~5"], [ESC, "5"]),  # a stop key right after the sequence counts
+        (["\x1b\x1b8"], [ESC, ESC]),  # a second Esc starts a new sequence
+        (["\x1b[6~8"], [ESC, ESC]),  # no walk key so soon after an Esc
+        (["\x9b2~"], [ESC]),  # 8-bit CSI
+        (["\ufffdi"], [ESC, "i"]),  # an undecodable byte starts no sequence: i still stops
+        (["\x1b[1;5\x03"], [ESC, "\x03"]),  # Ctrl-C still quits inside a sequence
+    ],
+)
+def test_escape_sequences_are_not_walk_keys(reads: list[str], keys: list[str]) -> None:
+    """Review R5-4: digits inside terminal escape sequences must not start a walk."""
+    keyfilter = _KeyFilter()
+    assert [k for text in reads for k in keyfilter.feed(text, 0.0)] == keys
+
+
+def test_a_key_after_a_lone_esc_press_counts() -> None:
+    keyfilter = _KeyFilter()
+    assert keyfilter.feed(ESC, 0.0) == [ESC]
+    assert keyfilter.feed("8", 0.09) == [ESC]  # a slow Alt+8: no walk key
+    assert keyfilter.feed("8", 1.0) == ["8"]
+
+
+def test_an_unfinished_sequence_does_not_eat_a_later_key() -> None:
+    keyfilter = _KeyFilter()
+    assert keyfilter.feed("\x1b[1;", 0.0) == [ESC]
+    assert keyfilter.feed("i", 0.1) == ["i"]  # the stop key after the gap counts
+
+
+def test_alt_8_on_a_terminal_starts_no_walk() -> None:
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)  # past the pre-READY guard: a fresh 8 would walk
+        os.write(master, b"\x1b8\x1b[1;8B")
+        time.sleep(0.5)
+        assert not [c for c in session.posted if c["name"] == "walk"]
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_the_repeat_of_a_suppressed_walk_key_starts_no_walk() -> None:
+    """Review R7-2: Esc, then 8 (suppressed), then the keyboard's repeat of 8."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)
+        os.write(master, b"\x1b")
+        time.sleep(0.1)
+        os.write(master, b"8")
+        time.sleep(0.4)
+        os.write(master, b"8")  # within the walk keys' quiet time of the suppressed one
+        time.sleep(0.5)
+        assert not [
+            c
+            for c in session.posted
+            if c["name"] == "walk" and c["arguments"]["direction"] != "stop"
+        ]
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+@pytest.mark.parametrize(
+    "writes",
+    [
+        [(0.0, b"\x1b8"), (0.4, b"8"), (0.45, b"8"), (0.5, b"8")],  # Alt let go, 8 held
+        [(0.0, b"\x1b"), (0.13, b"["), (0.34, b"2~")],  # a split sequence, slow
+        [(0.0, b"\x1b[1"), (0.18, b";"), (0.35, b"8A")],
+    ],
+)
+def test_nothing_near_an_escape_starts_a_walk(writes: list[tuple[float, bytes]]) -> None:
+    """Review R8-1, R8-2."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)
+        t0 = time.monotonic()
+        for at, data in writes:
+            time.sleep(max(0.0, t0 + at - time.monotonic()))
+            os.write(master, data)
+        time.sleep(0.4)
+        assert not [
+            c
+            for c in session.posted
+            if c["name"] == "walk" and c["arguments"]["direction"] != "stop"
+        ]
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_a_character_split_between_reads_leaves_the_next_key_alone() -> None:
+    """Review R8-3: "é" split across two reads, then i (stop_motion)."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        os.write(master, "é".encode()[:1])
+        time.sleep(0.1)
+        os.write(master, "é".encode()[1:] + b"i")
+        _wait(lambda: any(c["name"] == "stop_motion" for c in session.posted))
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_slow_output_cannot_use_up_the_quiet_time() -> None:
+    """Review R9-1: arrival times decide, not dispatch times."""
+    keyfilter = _KeyFilter()
+    assert keyfilter.feed("\x9b1;8A", 0.0) == [ESC]
+    assert keyfilter.feed("\x1b", 0.0) == [ESC]
+    assert keyfilter.feed("[2~", 0.095) == ["[", ESC, "~"]
+
+
+@pytest.mark.parametrize("prefix", ["\x1b\ufffd", "\x1b[\ufffd", "\ufffd"])
+def test_an_undecodable_byte_ends_a_sequence(prefix: str) -> None:
+    """Review R9-4: the i after it is the stop key."""
+    assert _KeyFilter().feed(prefix + "i", 0.0)[-1] == "i"
+
+
+def test_a_partial_character_stands_a_walk() -> None:
+    """Review R9-2: 8 walks, then a lone 0xc3 waits for its next byte."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)
+        os.write(master, b"8")
+        _wait(lambda: any(c["name"] == "walk" for c in session.posted))
+        os.write(master, b"\xc3")
+        t0 = time.monotonic()  # well before the walk's own 5 s end (review R10-6)
+        _wait(lambda: session.posted[-1]["arguments"].get("direction") == "stop", 1.0)
+        assert time.monotonic() - t0 < 1.0
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+@pytest.mark.parametrize(
+    "writes",
+    [
+        [(0.0, b"\x9b1;"), (0.08, b"8A")],
+        [(0.0, b"\x1b"), (0.095, b"["), (0.115, b"2~")],
+    ],
+)
+def test_slow_output_between_reads_starts_no_walk(writes: list[tuple[float, bytes]]) -> None:
+    """Review R10-1: the console's output blocks 1.05 s on each unknown key; the next read's
+    keys still arrived within the quiet time of the Esc."""
+    session, said = _WalkSession(), []
+
+    def out(line: str) -> None:
+        if "does nothing" in line:
+            time.sleep(1.05)
+        said.append(line)
+
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=out)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)
+        t0 = time.monotonic()
+        for at, data in writes:
+            time.sleep(max(0.0, t0 + at - time.monotonic()))
+            os.write(master, data)
+        time.sleep(3.5)  # every slow line is out
+        assert not [
+            c
+            for c in session.posted
+            if c["name"] == "walk" and c["arguments"]["direction"] != "stop"
+        ]
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_a_walk_key_handled_late_does_not_restart_the_walk() -> None:
+    """Review R11-1: 8 walks; x stands it, and its line blocks 1.05 s; another 8 came 61 ms
+    after the first. It arrived within the quiet time: no walk."""
+    session, said = _WalkSession(), []
+
+    def out(line: str) -> None:
+        if "does nothing" in line:
+            time.sleep(1.05)
+        said.append(line)
+
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=out)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)
+        os.write(master, b"8")
+        _wait(lambda: any(c["name"] == "walk" for c in session.posted))
+        os.write(master, b"x")
+        time.sleep(0.06)
+        os.write(master, b"8")
+        time.sleep(1.6)
+        walks = [c["arguments"]["direction"] for c in session.posted if c["name"] == "walk"]
+        assert walks[-1] == "stop", walks
+        os.write(master, b"q")
+        reader.join(5)
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_quit_sends_no_renewal_before_the_stop() -> None:
+    """Review R11-2: q while walking: the stop comes next, no forward renewal first."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    master, slave = os.openpty()
+    try:
+        reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+        reader.start()
+        _wait(lambda: any(line.startswith("READY") for line in said))
+        time.sleep(1.1)
+        os.write(master, b"8")
+        _wait(lambda: any(c["name"] == "walk" for c in session.posted))
+        time.sleep(0.15)
+        before = len(session.posted)
+        os.write(master, b"q")
+        reader.join(5)
+        after = [c["arguments"]["direction"] for c in session.posted[before:]]
+        assert after and after[0] == "stop", after
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_a_reader_that_cannot_start_still_restores_the_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review R12-6."""
+    session, said = _WalkSession(), []
+    console = WalkConsole("http://unused/mcp", 5.0, session=session, out=said.append)
+    real = threading.Thread.start
+
+    def start(self: threading.Thread) -> None:
+        if self.name == "console-keys":
+            raise RuntimeError("no thread")
+        real(self)
+
+    monkeypatch.setattr(threading.Thread, "start", start)
+    master, slave = os.openpty()
+    try:
+        before = termios.tcgetattr(slave)
+        with pytest.raises(RuntimeError, match="no thread"):
+            run(console, slave)
+        assert termios.tcgetattr(slave) == before
     finally:
         os.close(master)
         os.close(slave)

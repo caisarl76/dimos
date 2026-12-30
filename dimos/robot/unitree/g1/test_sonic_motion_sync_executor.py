@@ -39,7 +39,7 @@ from dimos.robot.unitree.g1 import sonic_motion_player
 from dimos.robot.unitree.g1.sonic_arm_reference import ISAAC_FROM_MOTOR
 from dimos.robot.unitree.g1.sonic_event_rules import Approved, check_prepared
 from dimos.robot.unitree.g1.sonic_motion_core import load_motion
-from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor
+from dimos.robot.unitree.g1.sonic_motion_player import _ACCEPT_S, SonicMotionExecutor
 from dimos.robot.unitree.g1.sonic_test_support import WAIT_S, wait_until
 from dimos.robot.unitree.g1.test_sonic_motion_executor import _phase_is
 from dimos.robot.unitree.g1.test_sonic_motion_player import (
@@ -329,8 +329,78 @@ def test_local_pause_detaches(kit: Path, deploy: FakeDeploy) -> None:
         wait_until(lambda: _phase_is(executor, "paused"))
         time.sleep(1.3)  # past the lease: nothing happens to a detached member
         assert _phase_is(executor, "paused") and executor.get_motion_status()["leaving"] == "paused"
-        # A second local pause holds; a person's stop ends it.
+        # A second local pause holds; a fleet's run-scoped stop or cancel does not move it
+        # (review R5-2); a person's stop ends it.
         assert requests.post(url + "/pause", timeout=5).json()["text"].startswith("paused at")
+        assert "paused at the robot" in executor.stop_run(run_id)["text"]
+        assert "paused at the robot" in executor.sync_cancel(run_id)["text"]
+        time.sleep(0.3)
+        assert _phase_is(executor, "paused") and executor.get_motion_status()["leaving"] == "paused"
+        executor.stop_motion()
+        last = _last(executor)
+    assert last["end_reason"] == "stopped_by_request", last
+
+
+def test_a_fleet_stop_in_the_same_tick_as_a_local_pause_leaves_it_paused(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    """Review R6-3: the fleet's stop is recorded before the pause detaches the slot; both are
+    applied in one tick. The pause wins: the robot holds its pose."""
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, _ = _prepare_commit(executor, name="wave", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        with executor._lock:  # the transmit thread waits: both requests meet in its next tick
+            run = executor._run
+            assert run is not None
+            # stop_run's and sync_cancel's lock-free part (their lookup needs _lock)
+            fleet = threading.Thread(
+                target=executor._fleet_stop, args=(run, "stopped_by_request"), daemon=True
+            )
+            fleet.start()
+            wait_until(lambda: run.fleet_stop is not None)
+            pause = threading.Thread(
+                target=lambda: requests.post(url + "/pause", timeout=5), daemon=True
+            )
+            pause.start()
+            time.sleep(0.2)
+        fleet.join(5)
+        pause.join(5)
+        wait_until(lambda: _phase_is(executor, "paused"))
+        status = executor.get_motion_status()
+        assert status["detached"] and status["leaving"] == "paused", status
+        executor.stop_motion()
+        last = _last(executor)
+    assert last["end_reason"] == "stopped_by_request", last
+
+
+def test_a_lease_expiry_in_the_same_tick_as_a_local_pause_leaves_it_paused(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    """Review R7-5: the fleet's contact runs out in the tick that takes a local pause."""
+    with _sync_executor(kit, deploy) as (executor, url):
+        run_id, _ = _prepare_commit(executor, name="wave", lead=1.6)
+        _keep_alive(executor, run_id, lambda: _phase_is(executor, "play"))
+        slot, real = executor._slot, executor._slot.tick
+        armed = threading.Event()
+
+        def expiring(now: float, dt: float) -> Any:
+            if armed.is_set():
+                armed.clear()
+                return "contact_lost"
+            return real(now, dt)
+
+        slot.tick = expiring  # type: ignore[method-assign]
+        with executor._lock:  # the next tick sees both
+            pause = threading.Thread(
+                target=lambda: requests.post(url + "/pause", timeout=5), daemon=True
+            )
+            pause.start()
+            time.sleep(0.2)
+            armed.set()
+        pause.join(5)
+        wait_until(lambda: _phase_is(executor, "paused"))
+        status = executor.get_motion_status()
+        assert status["detached"] and status["leaving"] == "paused", status
         executor.stop_motion()
         last = _last(executor)
     assert last["end_reason"] == "stopped_by_request", last
@@ -373,6 +443,154 @@ def test_duplicate_prepare_and_commit_change_nothing(kit: Path, deploy: FakeDepl
         other = executor.sync_prepare(_new_id(), "wave", False, start)
         assert not other["ok"] and "busy" in other["text"]
         executor.sync_cancel(run_id)
+
+
+def test_a_short_heartbeat_lapse_while_committed_drops_the_run(
+    kit: Path, deploy: FakeDeploy, mocker: Any
+) -> None:
+    """Review R5-3: the beats come back before the next check; the lapse still ends the run."""
+    mocker.patch(
+        "dimos.robot.unitree.g1.sonic_motion_player.subscribe_root_heartbeat",
+        return_value=lambda: None,
+    )
+    stop = threading.Event()
+    with _sync_executor(
+        kit, deploy, require_root_heartbeat=True, g=GlobalConfig(zenoh_domain="run-1")
+    ) as (executor, _):
+        seq = [0]
+
+        def beat() -> None:
+            seq[0] += 1
+            executor._on_heartbeat(seq[0])
+
+        def beats() -> None:
+            while not stop.wait(0.05):
+                beat()
+
+        beat()
+        beater = threading.Thread(target=beats, daemon=True)
+        beater.start()
+        try:
+            run_id, _ = _prepare_commit(executor, lead=3.0)
+            watch = executor._heartbeat.watch
+            # Under the executor's lock: no tick samples the stale moment (review R6-13).
+            with executor._lock:
+                with watch._lock:  # the last beat was long ago: the next one is late
+                    watch._refreshed_at -= 5.0
+                beat()
+                assert watch.fresh()
+            executor.sync_keepalive(run_id)
+            last = _last(executor)
+        finally:
+            stop.set()
+            beater.join(2)
+    assert last["end_reason"] == "heartbeat_expired", last
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+def test_module_stop_during_the_install_drops_the_run(kit: Path, deploy: FakeDeploy) -> None:
+    """Review R5-10: stop() comes while the transmit thread installs the prepared run (after
+    its shutdown check). The run is dropped, not left playing past the shutdown."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        real = executor._new_session
+        stopper: list[threading.Thread] = []
+
+        def stop_now(player: Any) -> Any:
+            if not stopper:  # the install's new session (armed after the prepare's)
+                stopper.append(threading.Thread(target=executor.stop, daemon=True))
+                stopper[0].start()
+                wait_until(executor._shutdown.is_set)
+            return real(player)
+
+        run_id, _ = _prepare_commit(executor, lead=3.0)
+        executor._new_session = stop_now  # type: ignore[method-assign]
+        _keep_alive(executor, run_id, lambda: bool(stopper))
+        stopper[0].join(WAIT_S)
+        assert not stopper[0].is_alive()
+        last = executor.get_motion_status()["last"]
+    assert last is not None and last["end_reason"] == "shutdown", last
+    assert executor._run is None and executor._pending is None
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
+
+
+@pytest.mark.parametrize("call", ["play", "sync_prepare"])
+def test_a_heartbeat_lapse_while_the_motion_loads_refuses_it(
+    kit: Path, deploy: FakeDeploy, mocker: Any, call: str
+) -> None:
+    """Review R6-5: the heartbeat lapses and comes back while the motion loads."""
+    mocker.patch(
+        "dimos.robot.unitree.g1.sonic_motion_player.subscribe_root_heartbeat",
+        return_value=lambda: None,
+    )
+    stop = threading.Event()
+    with _sync_executor(
+        kit, deploy, require_root_heartbeat=True, g=GlobalConfig(zenoh_domain="run-1")
+    ) as (executor, _):
+        seq = [0]
+
+        def beat() -> None:
+            seq[0] += 1
+            executor._on_heartbeat(seq[0])
+
+        def beats() -> None:
+            while not stop.wait(0.05):
+                beat()
+
+        beat()
+        beater = threading.Thread(target=beats, daemon=True)
+        beater.start()
+        real = executor._new_run
+
+        def lapse_while_loading(*args: Any) -> Any:
+            made = real(*args)
+            watch = executor._heartbeat.watch
+            with watch._lock:
+                watch._refreshed_at -= 5.0
+            beat()
+            return made
+
+        executor._new_run = lapse_while_loading  # type: ignore[method-assign]
+        try:
+            if call == "play":
+                reply = executor.play("wave", music=False)
+            else:
+                reply = executor.sync_prepare(_new_id(), "wave", False, time.time() + 3.0)
+        finally:
+            stop.set()
+            beater.join(2)
+        assert executor._run is None and executor._pending is None
+    assert not reply["ok"] and "root heartbeat lapsed" in reply["text"], reply
+
+
+def test_module_stop_whose_lock_wait_ran_out_during_the_install_drops_the_run(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    """Review R6-6, R7-12: stop() comes after the install's first shutdown check, and its
+    bounded wait for _lock runs out while the install waits in _walk_end. The install takes
+    the run back after it published it: no supervisor starts."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        real = executor._walk_end
+        stopper: list[threading.Thread] = []
+        supervised: list[Any] = []
+        executor._supervise = lambda run: supervised.append(run)  # type: ignore[method-assign]
+
+        def slow_walk_end() -> None:
+            if not stopper:
+                stopper.append(threading.Thread(target=executor.stop, daemon=True))
+                stopper[0].start()
+                wait_until(executor._shutdown.is_set)
+                time.sleep(_ACCEPT_S + 0.3)  # stop() gives up on _lock, reads _run as None
+            real()
+
+        run_id, _ = _prepare_commit(executor, lead=3.0)
+        executor._walk_end = slow_walk_end  # type: ignore[method-assign]
+        _keep_alive(executor, run_id, lambda: bool(stopper))
+        stopper[0].join(WAIT_S)
+        wait_until(lambda: executor._pending is None and executor._run is None, WAIT_S)
+        last = executor.get_motion_status()["last"]
+    assert not supervised
+    assert last is not None and last["end_reason"] == "shutdown", last
+    assert not any(_kind(p) == "pose" for _, p in deploy.log)
 
 
 def test_play_refused_while_a_sync_run_is_prepared(kit: Path, deploy: FakeDeploy) -> None:
@@ -973,3 +1191,24 @@ def test_one_target_then_none_still_turns_the_check_on(kit: Path) -> None:
         assert last["end_reason"] == "reference_not_followed", last
     finally:
         deploy.close()
+
+
+def test_a_failed_start_frees_its_ports(kit: Path, deploy: FakeDeploy) -> None:
+    """Review R5-11: a bad feedback endpoint fails start after the ports opened; a retry in the
+    same worker finds them free."""
+    port = _free_port()
+    config = dict(kit_dir=kit, reference_port=deploy.reference_port, local_control_port=port)
+    bad = SonicMotionExecutor(feedback_endpoint="not-an-endpoint", **(FAST | config))
+    with pytest.raises(Exception):
+        bad.start()
+    # A retry of this instance would start live threads (review R6-10).
+    assert not bad._rx_halt.is_set() and not bad._tx_halt.is_set()
+    assert bad._ctx is None and bad._pub is None and bad._sub is None
+    # Only the base module's loop: the executor's own stop() would close its endpoints too.
+    super(SonicMotionExecutor, bad).stop()
+    good = SonicMotionExecutor(feedback_endpoint=deploy.endpoint, **(FAST | config))
+    good.start()
+    try:
+        wait_until(good._fresh)
+    finally:
+        good.stop()

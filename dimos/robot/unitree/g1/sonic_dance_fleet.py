@@ -31,6 +31,7 @@ from typing import Any
 
 from dimos.agents.mcp.mcp_server import McpServer
 from dimos.core.coordination.blueprints import Blueprint, MetaBlueprint, autoconnect
+from dimos.core.coordination.module_coordinator import resolve_module_refs
 from dimos.core.global_config import GlobalConfig, global_config
 from dimos.robot.unitree.g1.sonic_motion_fleet import MAX_FLEET_ROBOTS, SonicMotionFleet
 from dimos.robot.unitree.g1.sonic_motion_player import SonicMotionExecutor, SonicMotionPlayer
@@ -164,6 +165,7 @@ def validate_dance_fleet(
                 problems.append(f"{atom.name}.heartbeat_drop_flag is allowed only in simulation")
             if values.get("sync_test_switches") is not None and not global_config.simulation:
                 problems.append(f"{atom.name}.sync_test_switches is allowed only in simulation")
+    problems += _slot_problems(blueprint, kwargs)
     for (namespace, module), n in sorted(counts.items(), key=lambda kv: kv[0][0]):
         if n > 1:
             problems.append(f"{namespace}: more than one {module.__name__}")
@@ -171,6 +173,33 @@ def validate_dance_fleet(
         problems.append("no robot executor")
     if problems:
         raise ValueError("Fleet dance graph rejected: " + "; ".join(problems))
+
+
+def _slot_problems(blueprint: Blueprint, kwargs: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The fleet's ``robot_ids[i]`` must be the robot whose executor fills slot i, and each
+    skill module's ``robot_id`` its own namespace's: a stop must reach the robot it names."""
+    refs = resolve_module_refs(blueprint)
+    problems = []
+    for atom in blueprint.active_blueprints:
+        if issubclass(atom.module, SonicMotionFleet):
+            ids = [str(rid) for rid in kwargs[atom.name].get("robot_ids", [])]
+            slots = {i: refs.get((atom.name, f"_executor_{i}")) for i in range(MAX_FLEET_ROBOTS)}
+            wired = [target for _, target in sorted(slots.items()) if target is not None]
+            want = [f"g1_{rid}/sonicmotionexecutor" for rid in ids]
+            if wired != want or any(slots[i] != target for i, target in enumerate(want)):
+                problems.append(
+                    f"{atom.name}.robot_ids {ids} do not match its executor slots {wired}"
+                )
+        elif issubclass(atom.module, SonicMotionSkills) and "/" in atom.name:
+            robot = _FLEET_NAMESPACE.match(atom.name.rsplit("/", 1)[0])
+            rid = kwargs[atom.name].get("robot_id", "")
+            if robot is not None and rid != robot[1]:
+                problems.append(f"{atom.name}.robot_id must be {robot[1]!r}, not {rid!r}")
+            own = refs.get((atom.name, "_executor"))
+            mine = f"{atom.name.rsplit('/', 1)[0]}/sonicmotionexecutor"
+            if robot is not None and own != mine:
+                problems.append(f"{atom.name}._executor must be {mine}, not {own}")
+    return problems
 
 
 def validate_dance_fleet_placement(

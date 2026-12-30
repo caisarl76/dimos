@@ -956,6 +956,87 @@ def test_peer_heartbeat_loss_stops_commands_and_cancels_once(peers, clock):
     assert reply.twist is None and not reply.readiness.ready
 
 
+def test_peer_cancels_once_per_outage_and_also_for_an_unseen_lapse(peers, clock):
+    """Review R6-7: the recovery of a seen outage cancels nothing new; review R5-3: a lapse no
+    loop saw still cancels and drops the velocity."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        peer._cancel_on_heartbeat_loss(worker)
+        hb_time[0] = 1.5  # a seen outage
+        peer._cancel_on_heartbeat_loss(worker)
+        peer._heartbeat.observe(2)  # it recovers (a late beat: one lapse)
+        peer._cancel_on_heartbeat_loss(worker)
+        worker.submit(lambda: None).result(5)  # the cancels submitted so far have run
+        assert planner.cancel_goal.call_count == 1
+        peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+        assert peer.poll_reply("c").twist is not None
+        hb_time[0] = 3.0  # a lapse between two loops
+        peer._heartbeat.observe(3)
+        peer._cancel_on_heartbeat_loss(worker)
+        worker.submit(lambda: None).result(5)
+    assert planner.cancel_goal.call_count == 2
+    assert peer.poll_reply("c").twist is None
+
+
+def test_an_outage_no_poll_saw_drops_the_velocity_and_refuses_goals(peers, clock):
+    """Review R7-4: no poll during the outage; the old velocity must not come back after it, and
+    no goal is taken while the heartbeat is stale."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        hb_time[0] = 1.5
+        peer._cancel_on_heartbeat_loss(worker)
+        assert not peer.set_goal("r1", PoseStamped(frame_id="odom", position=Vector3(0.5, 0, 0)))
+        peer._heartbeat.observe(2)  # no velocity came during the outage (review R8-9)
+        peer._cancel_on_heartbeat_loss(worker)
+        assert peer.poll_reply("c").twist is None
+        hb_time[0] = 3.0
+        peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))  # sent during an outage
+        peer._heartbeat.observe(3)
+    assert peer.poll_reply("c").twist is None
+
+
+def test_a_velocity_does_not_outlive_a_lapse_no_loop_saw(peers, clock):
+    """Review R9-3: the heartbeat lapses and comes back between the serve loop's check and
+    the poll's answer; the velocity of before the lapse is not sent."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert peer.poll_reply("c").twist is not None
+    hb_time[0] = 1.5
+    peer._heartbeat.observe(2)  # late: one lapse, fresh again
+    assert peer.poll_reply("c").twist is None
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))  # a new command after it
+    assert peer.poll_reply("c").twist is not None
+
+
+def test_no_turn_ramp_across_a_heartbeat_lapse(peers, clock):
+    """Review R10-4: 0.2 rad/s, a lapse, then a stop 21 ms later: the stop is not ramped."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(angular=Vector3(0, 0, 0.2)))
+    hb_time[0] = 1.5
+    peer._heartbeat.observe(2)  # late: one lapse, fresh again
+    clock[0] += 0.021
+    peer.observe_cmd_vel(Twist())
+    reply = peer.poll_reply("c")
+    assert reply.twist is not None and reply.twist.angular.z == 0.0
+
+
 def test_peer_default_ignores_heartbeat(peers):
     peer, planner = peers()
     peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))

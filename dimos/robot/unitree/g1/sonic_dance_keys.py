@@ -27,9 +27,11 @@ None of these keys is an emergency stop: SONIC keeps control of the motors.
 from __future__ import annotations
 
 import argparse
+import codecs
 from collections.abc import Callable
 import math
 import os
+from queue import Empty, Queue
 import re
 import select
 import sys
@@ -228,6 +230,9 @@ class WalkConsole(Console):
         self._walk_on = ""
         self._walk_gen = 0
         self._walk_key = -math.inf  # the time of the last walk key
+        # The key being handled arrived then (run() sets it): quiet times count from arrival,
+        # not from a dispatch that slow output delayed (review R11-1).
+        self.key_at: float | None = None
         self._walk_said = ""  # the last walk reply printed (the repeats give the same one)
         self._walk_sent = False  # a walk was started in this console: quit sends a stop
 
@@ -269,15 +274,15 @@ class WalkConsole(Console):
         # One step with a walk that ends by itself (_walk_repeat): a key meant to stop it must
         # not find it gone and start the next one.
         with self._walk_lock:
-            now = time.monotonic()
+            now = time.monotonic() if self.key_at is None else self.key_at
             quiet = now - self._walk_key >= WALK_KEY_QUIET_S
-            self._walk_key = now
+            self._walk_key = max(self._walk_key, now)
             on = self._walk_on
             if direction == "stop" or direction == on or (on and not quiet):
                 # Nothing to stop and a stop was just sent: a held key, not a stop per repeat.
                 return self.stand() if on or quiet else None
-            if not quiet:
-                return None
+            if not quiet or time.monotonic() - now > _STALE_KEY_S:
+                return None  # a start key handled late is stale: it starts nothing
             if self._walk_refused():
                 return None
             self._walk_gen += 1
@@ -405,6 +410,14 @@ class WalkConsole(Console):
         return text
 
     def press(self, ch: str) -> threading.Thread | None:
+        if ch == ESC:
+            # Not a key of this console: it stands a walk and, as a walk key would, stamps the
+            # quiet time, so no walk starts from what follows it (review R8-1, R8-2).
+            with self._walk_lock:
+                at = time.monotonic() if self.key_at is None else self.key_at
+                self._walk_key = max(self._walk_key, at)
+                on = self._walk_on
+            return self.stand() if on else None
         if ch in WALK_KEYS:
             return self.walk(WALK_KEYS[ch])
         if self._walk_on:
@@ -419,20 +432,86 @@ def _walk_max(text: str) -> float:
     return value
 
 
+ESC = "\x1b"
+_STALE_KEY_S = 0.5  # a walk start key handled later than this after its arrival starts nothing
+_ESC_GAP_S = 0.05  # a sequence's bytes come together; past this an unfinished one is dropped
+
+
+class _KeyFilter:
+    """Turns terminal input into standalone keys: an escape sequence (Alt+key ``ESC x``, CSI
+    ``ESC [ ... final`` or 8-bit ``CSI ... final``, SS3 ``ESC O x``) is one ``ESC`` key, never
+    its digits as walk keys (review R5-4, R6-4, R7-3). Its state lasts across reads, since a
+    sequence may be split between them; an unfinished one ends after _ESC_GAP_S. A byte that
+    did not decode (U+FFFD) is an ``ESC`` too, with no sequence after it. No walk starts within
+    WALK_KEY_QUIET_S of an ``ESC``: the rest of a slow or split sequence, or a key held since
+    Alt was let go, never walks (review R8-1, R8-2). Measured here, on the input's arrival, so
+    slow console output between keys cannot use the time up (review R9-1): such a walk key is
+    an ``ESC`` (it stands a walk and stamps WalkConsole's quiet time again)."""
+
+    def __init__(self) -> None:
+        self._state = ""  # "", "esc", "csi", "ss3"
+        self._t = -math.inf  # the last byte of a sequence
+        self._esc_t = -math.inf  # the last ESC's arrival
+
+    def feed(self, text: str, now: float) -> list[str]:
+        if self._state and now - self._t > _ESC_GAP_S:
+            self._state = ""  # an unfinished sequence or a lone Esc; what follows is fresh
+        keys: list[str] = []
+        for ch in text:
+            if ch in QUIT:  # Ctrl-C / Ctrl-D act even inside a sequence
+                self._state = ""
+                keys.append(ch)
+            elif ch in (ESC, "\x9b"):  # also inside a sequence: a new one starts
+                self._state, self._t, self._esc_t = ("esc" if ch == ESC else "csi"), now, now
+                keys.append(ESC)
+            elif ch == "\ufffd":  # an undecodable byte: no walk soon after it (review R8-3),
+                self._state, self._esc_t = "", now  # and no sequence: an i next stops (R9-4)
+                keys.append(ESC)
+            elif self._state:
+                self._t = now
+                if self._state == "esc":
+                    self._state = {"[": "csi", "O": "ss3"}.get(ch, "")
+                elif self._state == "ss3" or "\x40" <= ch <= "\x7e":
+                    self._state = ""
+            elif ch in WALK_STARTS and now - self._esc_t < WALK_KEY_QUIET_S:
+                keys.append(ESC)
+            else:
+                keys.append(ch)
+        return keys
+
+
 def run(console: Console, fd: int) -> None:
     """Key mode first (keeping keys typed before it), READY, then read single keys until
     q / Ctrl-C / EOF; the MCP check runs beside the reader. The terminal is restored on exit."""
     old = termios.tcgetattr(fd)
+    done = threading.Event()
+    reading: threading.Thread | None = None
     try:
         tty.setcbreak(fd, termios.TCSANOW)  # TCSANOW: no flush of keys already typed
         console.say(console.legend())
 
-        def keys(buffered: bool) -> bool:
-            """Handle one read; False: quit or EOF."""
+        keyfilter = _KeyFilter()
+        # A character split between two reads decodes whole (review R8-3).
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+        def read() -> tuple[list[str], float] | None:
+            """One read as keys, filtered on its arrival, and that time; None at EOF."""
             data = os.read(fd, 32)
             if not data:
-                return False
-            for ch in data.decode(errors="replace"):
+                return None
+            at = time.monotonic()
+            text = decoder.decode(data)
+            if decoder.getstate()[0]:
+                # Part of a character waits for its next byte: a walk stands meanwhile, as
+                # for any key that is no walk key (review R9-2).
+                text += "\ufffd"
+            return keyfilter.feed(text, at), at
+
+        def handle(chars: list[str], at: float, buffered: bool) -> bool:
+            """Dispatch one read's keys; False: quit."""
+            if isinstance(console, WalkConsole):
+                console.key_at = at
+            for ch in chars:
                 if ch in QUIT:
                     return False
                 if buffered and ch in WALK_STARTS and isinstance(console, WalkConsole):
@@ -445,7 +524,8 @@ def run(console: Console, fd: int) -> None:
             """The keys already typed: their stops and quit count, a walk key does not start a
             walk. False: quit or EOF."""
             while select.select([fd], [], [], 0)[0]:
-                if not keys(buffered=True):
+                got = read()
+                if got is None or not handle(*got, buffered=True):
                     return False
             return True
 
@@ -457,16 +537,44 @@ def run(console: Console, fd: int) -> None:
         if not drain():
             return
         threading.Thread(target=console.check, daemon=True).start()
-        while keys(buffered=False):
-            pass
+        # From here a thread of its own reads and filters: a key's arrival time is never late
+        # behind the console's output for the keys before it (review R10-1).
+        queue: Queue[tuple[list[str], float] | None] = Queue()
+
+        def reader() -> None:
+            try:
+                while not done.is_set():
+                    if select.select([fd], [], [], 0.1)[0]:
+                        got = read()
+                        queue.put(got)
+                        if got is None or any(ch in QUIT for ch in got[0]):
+                            return  # nothing after a quit is read (review R11-2)
+            except OSError:
+                queue.put(None)
+
+        thread = threading.Thread(target=reader, name="console-keys", daemon=True)
+        thread.start()
+        reading = thread  # only a started thread is joined (review R12-6)
+        while True:
+            try:
+                got = queue.get(timeout=0.2)  # a timeout: Ctrl-C (SIGINT) gets through
+            except Empty:
+                continue
+            if got is None or not handle(*got, buffered=False):
+                break
     except KeyboardInterrupt:
         pass
     finally:
         try:
             console.shutdown()  # first: a walk ends before the terminal restore, which may block
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old)
-            console.say("console closed")
+            try:
+                done.set()  # after the shutdown: no walk renewal waits on the reader (R11-2)
+                if reading is not None:
+                    reading.join(1.0)
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
+                console.say("console closed")
 
 
 def main() -> None:

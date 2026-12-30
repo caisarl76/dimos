@@ -20,6 +20,7 @@ timings it collected, and acts on the answers.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 import math
 from typing import Any, Literal
@@ -211,8 +212,11 @@ class DriftWatch:
         self._drift_action = drift_action
         self._above_since: float | None = None
 
-    def update(self, samples: dict[str, tuple[float, float]], now: float) -> DriftVerdict:
-        """samples: robot -> (behind_s, lag_max_s). behind_s = start_error_s + lag_s."""
+    def update(
+        self, samples: dict[str, tuple[float, float]], now: float, late: Iterable[float] = ()
+    ) -> DriftVerdict:
+        """samples: robot -> (behind_s, lag_max_s). behind_s = start_error_s + lag_s. `late`:
+        more peak lateness values (robots of the run past their play) for the lag stop."""
         behind = [b for b, _ in samples.values()]
         drift = max(behind) - min(behind) if len(behind) >= 2 else 0.0
 
@@ -230,7 +234,8 @@ class DriftWatch:
         else:
             mark = "ok"
 
-        stop = any(lag > self._lag_stop_s for _, lag in samples.values()) or (
+        lags = [*(lag for _, lag in samples.values()), *late]
+        stop = any(lag > self._lag_stop_s for lag in lags) or (
             self._drift_action == "stop" and mark == "out_of_sync"
         )
         return DriftVerdict(drift, mark, stop)
@@ -250,3 +255,14 @@ class PollHealth:
     def lost(self, now: float) -> bool:
         """True when the last good answer (or creation) is older than the limit."""
         return now - self._last_ok > self._link_lost_s
+
+
+def wiring_problem(proxy: object, robot: str) -> str | None:
+    """Why `proxy` (an injected executor reference) is not robot `robot`'s executor, if it is
+    not. Checked where the module runs, after its Host merged its own environment: a stop must
+    reach the robot it names (review R5-1). A reference without a name (a test object) passes."""
+    name = getattr(proxy, "instance_name", None)
+    want = f"g1_{robot}/sonicmotionexecutor"
+    if not isinstance(name, str) or name == want or name.endswith(f"/{want}"):
+        return None
+    return f"robot {robot}'s executor reference is {name}, not {want}"

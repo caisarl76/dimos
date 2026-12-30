@@ -26,9 +26,10 @@ from typing import Any, Protocol
 
 from dimos.agents.annotation import current_skill_context, skill
 from dimos.agents.capabilities import CAP_MOVEMENT
-from dimos.agents.mcp.tool_stream import ToolStream
+from dimos.agents.skill_result import NOT_STARTED, SkillResult
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.robot.unitree.g1.sonic_motion_fleet_core import wiring_problem
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
 
@@ -73,6 +74,18 @@ class SonicMotionSkills(Module):
         self._follows: set[threading.Thread] = set()
 
     @rpc
+    def start(self) -> None:
+        super().start()
+        # Its play and the fleet's stop for robot_id must reach one robot (review R5-1). With
+        # a fleet, an empty id would skip its coordinated stop (review R7-8).
+        if self._fleet is not None and not self.config.robot_id:
+            raise ValueError("SonicMotionSkills: a fleet's robot skills need robot_id")
+        if self.config.robot_id:
+            why = wiring_problem(self._executor, self.config.robot_id)
+            if why is not None:
+                raise ValueError(f"SonicMotionSkills: {why}")
+
+    @rpc
     def stop(self) -> None:
         self._halt.set()
         for thread in list(self._follows):
@@ -80,7 +93,7 @@ class SonicMotionSkills(Module):
         super().stop()
 
     @skill(uses=[CAP_MOVEMENT], lifecycle="background")
-    def play_motion(self, name: str, music: bool = True) -> str:
+    def play_motion(self, name: str, music: bool = True) -> str | SkillResult:
         """Play a named recorded whole-body motion (a dance) on this robot, legs included.
 
         Requires the operator to have engaged SONIC control at the robot; this skill never starts
@@ -96,7 +109,11 @@ class SonicMotionSkills(Module):
         text = str(reply.get("text", ""))
         play_id = reply.get("play_id")
         if not reply.get("ok") or not play_id:
-            self._give_back_hold()
+            if (current_skill_context() or {}).get("acquire_token"):
+                # Nothing started, no stream will release this call's movement hold: the
+                # MCP server gives it back at once, to a play still followed if this call took
+                # its hold over (CapabilityRegistry.undo; reviews PR60-6, R5-8, R9-5).
+                return SkillResult(message=text, metadata={NOT_STARTED: True})
             return text
         self.start_tool(TOOL)
         key = self._detach_stream(str(play_id))
@@ -127,21 +144,6 @@ class SonicMotionSkills(Module):
     def motion_status(self) -> str:
         """This robot's dance state: what plays, how far, and the last result."""
         return _describe(self._executor.get_motion_status())
-
-    def _give_back_hold(self) -> None:
-        """A refused play opened no stream, but the MCP server left this call's capability hold
-        to one (as the single-robot player). A play still followed takes it over (a same-tool
-        retry replaced its token); else a stop frame releases it now."""
-        if not (current_skill_context() or {}).get("acquire_token"):
-            return  # a plain RPC call: nothing is held
-        # Under the table's lock, as start_tool: a follow that ends now (stop_tool) takes the
-        # stream out under it, so a stream found here stops later, with the new token.
-        with self._tools_lock:
-            live = [stream for key, stream in self._tools.items() if key.startswith(f"{TOOL}#")]
-            if live:
-                live[-1].rebind_acquire_token()
-        if not live:
-            ToolStream(f"{TOOL}_refused").stop()
 
     def _detach_stream(self, play_id: str) -> str:
         """Move the stream just opened under TOOL to a key of this play's own, so a later play
@@ -196,8 +198,10 @@ class SonicMotionSkills(Module):
             try:
                 self.tool_update(key, text)
             finally:
-                self.stop_tool(key)
-                self._follows.discard(threading.current_thread())
+                try:
+                    self.stop_tool(key)
+                finally:
+                    self._follows.discard(threading.current_thread())
 
 
 def _describe(status: dict[str, Any]) -> str:

@@ -132,3 +132,19 @@ def test_qualified_call_reaches_own_module(fake_modules: list[Any], robot: str, 
     assert response is not None
     assert fake_rpc.targets == [f"{remote[robot]}/walk_to"]
     assert not any(t.startswith(remote[other]) for t in fake_rpc.targets)
+
+
+def test_qualified_skills_hold_their_own_robots_capabilities() -> None:
+    """Review R5-7: a robot's play must not refuse the other robot's play."""
+
+    def mod(instance: str) -> Any:
+        info = SkillInfo("Skills", "play_motion", SCHEMA, uses=("movement",))
+        return SimpleNamespace(
+            instance_name=instance, remote_name=instance, get_skills=lambda: [info]
+        )
+
+    _register([mod("g1_222/skills"), mod("g1_224/skills"), mod("plain")])
+    by_name = app.state.skills_by_name
+    assert by_name["g1_222__play_motion"].uses == ("g1_222/movement",)
+    assert by_name["g1_224__play_motion"].uses == ("g1_224/movement",)
+    assert by_name["play_motion"].uses == ("movement",)

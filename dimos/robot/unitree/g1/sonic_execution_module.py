@@ -148,6 +148,8 @@ class SonicExecutionModule(Module):
         self._heartbeat = RootHeartbeatGate(
             self.config.root_heartbeat_expiry_seconds, self.config.heartbeat_drop_flag
         )
+        self._hb_lapses = 0
+        self._hb_was_expired = False
         self._cache()
 
     def _active(self) -> bool:
@@ -573,11 +575,18 @@ class SonicExecutionModule(Module):
                         None,
                     )
                     self._navigation.receive(self._navigation_input, now=now)
+                # A lapse between two ticks counts too (review R5-3), unless a tick saw it as
+                # a loss (review R6-7): this tick thread alone reads and moves the marks.
+                _, fresh, lapses = self._heartbeat.watch.snapshot()  # one read (review R7-6)
+                lapsed, self._hb_lapses = lapses != self._hb_lapses, lapses
+                expired = not fresh
+                escaped = lapsed and not self._hb_was_expired
+                self._hb_was_expired = expired
                 if (
                     self.config.require_root_heartbeat
                     and self._navigation.status.phase
                     in (NavigationPhase.REARMING, NavigationPhase.ACTIVE)
-                    and not self.heartbeat_fresh()
+                    and (escaped or expired)
                 ):
                     self._navigation.fail("root heartbeat expired", now=now)
                 self._navigation.tick(

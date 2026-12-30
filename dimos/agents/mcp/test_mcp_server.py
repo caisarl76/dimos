@@ -21,7 +21,7 @@ from unittest.mock import MagicMock
 
 from dimos.agents.capabilities import CapabilityRegistry
 from dimos.agents.mcp.mcp_server import app, handle_request
-from dimos.agents.skill_result import SkillResult
+from dimos.agents.skill_result import NOT_STARTED, SkillResult
 from dimos.core.module import SkillInfo
 
 
@@ -248,6 +248,40 @@ def test_mcp_module_injects_acquire_token_for_capability_skill() -> None:
         # A background skill hands its hold off to the tool-stream lifecycle, so
         # the hold persists after the call, keyed by the tool name.
         assert app.state.cap_registry.snapshot() == {"movement": "mover"}
+    finally:
+        app.state.skills_by_name = saved_skills
+        app.state.cap_registry = saved_registry
+
+
+def test_a_background_skill_that_started_nothing_gives_its_hold_back() -> None:
+    """NOT_STARTED: no tool-stream will release the hold, so the server gives it back to the
+    call it took it over from (review R9-5), and the agent reads the plain message."""
+    schema = json.dumps({"type": "object", "properties": {}})
+    mover = SkillInfo(
+        class_name="TestSkills",
+        func_name="mover",
+        args_schema=schema,
+        uses=("movement",),
+        lifecycle="background",
+    )
+    refused = SkillResult(message="already running", metadata={NOT_STARTED: True})
+    rpc_calls = _make_rpc_calls([mover], {"mover": refused})
+    saved_skills = app.state.skills_by_name
+    saved_registry = app.state.cap_registry
+    app.state.skills_by_name = {"mover": mover}
+    app.state.cap_registry = registry = CapabilityRegistry()
+    try:
+        registry.acquire(["movement"], tool_name="mover", token="live")  # a play still runs
+        response = asyncio.run(
+            handle_request(
+                {"method": "tools/call", "id": 9, "params": {"name": "mover", "arguments": {}}},
+                [mover],
+                rpc_calls,
+            )
+        )
+        assert response is not None
+        assert response["result"]["content"] == [{"type": "text", "text": "already running"}]
+        assert registry.release_by_token("live") == ["movement"]  # the live play holds it
     finally:
         app.state.skills_by_name = saved_skills
         app.state.cap_registry = saved_registry

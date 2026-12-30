@@ -171,6 +171,8 @@ _HANDBACK_GRACE_S = 0.7
 _TX_STALL_S = 0.2  # no tick for this long: the transmit thread is stuck
 # play_motion and stop_motion wait at most this long for the transmit thread to take a request.
 _ACCEPT_S = 0.5
+_HB_LAPSED = "The root heartbeat lapsed while the motion {what}."
+_DETACHED = "paused at the robot: the person there holds it; nothing changed"
 # engage and disengage answer within this bound: five sends 0.1 s apart (0.4 s), the disengage's
 # stream stop 0.2 s later, and a short feedback check. Whatever is not sent by then is cancelled
 # and never sent later; the reply says what was sent.
@@ -453,6 +455,7 @@ class _Run:
     line_asked: bool = False  # under _lock: the commit started it, once
     lag_s: float = 0.0
     lag_max_s: float = 0.0
+    end_tracked: bool = False  # the last play window's lag was counted
     # Fields below without a note belong to the transmit thread and change under _lock.
     mode: Mode = "session"
     first_planner_t: float | None = None  # when the first planner command was sent
@@ -494,6 +497,9 @@ class _Run:
     left_in: str | None = None  # what the switch to the planner by the deploy stopped, and where
     ret_sent: int = 0  # the session's start-pose return windows sent
     planner_failed: bool = False  # a planner-command send failed in the handback
+    fleet_stop: str | None = None  # a run-scoped fleet stop, applied unless paused at the robot
+    fleet_said: str | None = None  # the transmit thread's answer to it
+    hb_lapses: int = 0  # the root heartbeat's lapse count at admission (review R5-3)
     handback_late: bool = False  # the handback's deadline passed with no failed send (slow ticks)
     confirm_ones: int = 0  # receive thread: [1] in a row after the first successful send
     stray_warned: bool = False  # receive thread: a stray [1] during the motion was logged
@@ -595,7 +601,14 @@ def _end_reason(run: _Run) -> str:
         return "send_failed"
     if run.error or run.supervisor_error or run.pose_mode_missed:
         return "error"
-    return run.stop_reason or "completed"
+    if run.stop_reason:
+        return run.stop_reason
+    # Unclean endings _verdict also refuses: never "completed" (review R5-9).
+    if run.handback_late:
+        return "handback_late"
+    if run.cut_short:
+        return "cut_short"
+    return "completed"
 
 
 class SonicMotionExecutor(Module):
@@ -765,29 +778,46 @@ class SonicMotionExecutor(Module):
         except Exception:
             self._release_start()
             raise
-        self._ctx = zmq.Context()
-        self._pub = self._ctx.socket(zmq.PUB)
-        self._pub.setsockopt(zmq.LINGER, _LINGER_MS)
         try:
-            self._pub.bind(f"tcp://*:{self.config.reference_port}")
-        except zmq.ZMQError as exc:
-            # One owner of the reference port per robot (design 6.9): never send without it.
-            self._pub.close(linger=0)
-            self._ctx.term()
-            self._pub = self._ctx = None
+            self._ctx = zmq.Context()
+            self._pub = self._ctx.socket(zmq.PUB)
+            self._pub.setsockopt(zmq.LINGER, _LINGER_MS)
+            try:
+                self._pub.bind(f"tcp://*:{self.config.reference_port}")
+            except zmq.ZMQError as exc:
+                # One owner of the reference port per robot (design 6.9): never send without it.
+                raise RuntimeError(
+                    f"SONIC reference port {self.config.reference_port} is held by another "
+                    f"program (navigation, greeter or another player?); nothing was sent: {exc}"
+                ) from exc
+            self._sub = self._ctx.socket(zmq.SUB)
+            self._sub.setsockopt(zmq.LINGER, 0)
+            self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC)
+            self._sub.connect(self.config.feedback_endpoint)
+            self._rx = threading.Thread(target=self._receive, name="motion-rx", daemon=True)
+            self._tx = threading.Thread(target=self._transmit, name="motion-tx", daemon=True)
+            self._rx.start()
+            self._tx.start()
+        except BaseException:
+            # E.g. a bad feedback endpoint: undo it all, so a retry finds its ports free and
+            # its threads not halted (review R5-11, R6-10, R6-12). Nothing was sent: no motion
+            # was admitted.
+            self._rx_halt.set()
+            self._tx_halt.set()
+            for thread in (self._rx, self._tx):
+                if thread is not None and thread.is_alive():
+                    thread.join(timeout=1.0)
+            for sock in (self._sub, self._pub):
+                if sock is not None:
+                    sock.close(linger=0)
+            if self._ctx is not None:
+                self._ctx.term()
+            self._sub = self._pub = self._ctx = None
+            self._rx = self._tx = None
+            self._rx_halt.clear()
+            self._tx_halt.clear()
             self._release_start()
-            raise RuntimeError(
-                f"SONIC reference port {self.config.reference_port} is held by another program "
-                f"(navigation, greeter or another player?); nothing was sent: {exc}"
-            ) from exc
-        self._sub = self._ctx.socket(zmq.SUB)
-        self._sub.setsockopt(zmq.LINGER, 0)
-        self._sub.setsockopt(zmq.SUBSCRIBE, TOPIC)
-        self._sub.connect(self.config.feedback_endpoint)
-        self._rx = threading.Thread(target=self._receive, name="motion-rx", daemon=True)
-        self._tx = threading.Thread(target=self._transmit, name="motion-tx", daemon=True)
-        self._rx.start()
-        self._tx.start()
+            raise
 
     def _release_start(self) -> None:
         """A start that failed before the link's threads: close the endpoints, drop the
@@ -822,7 +852,15 @@ class SonicMotionExecutor(Module):
         # _run), so a motion it started is seen below. All _lifecycle holders are bounded.
         if self._lifecycle.acquire(timeout=_LIFECYCLE_WAIT_S):
             self._lifecycle.release()
-        run = self._run
+        # Under _lock: a prepared run the transmit thread installs (under _lock) is either seen
+        # here or sees _shutdown and is dropped (review R5-10).
+        if self._lock.acquire(timeout=_ACCEPT_S):
+            try:
+                run = self._run
+            finally:
+                self._lock.release()
+        else:
+            run = self._run
         if run is not None:
             logger.info("Module stop: ending the running motion", motion=run.name)
             if not run.reported.wait(max(0.0, entry + STOP_TIMEOUT_S - time.monotonic())):
@@ -1140,6 +1178,7 @@ class SonicMotionExecutor(Module):
 
     def _admit_play(self, name: str, music: bool) -> tuple[str, _Run | None]:
         stop_mark = self._stop_mark  # First, as in sync_prepare: a stop while this loads wins.
+        hb_mark = self._heartbeat.watch.lapses()  # Before the freshness check (review R6-5).
         if self._shutdown.is_set():
             return "The motion player is shutting down; nothing started.", None
         iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
@@ -1182,6 +1221,7 @@ class SonicMotionExecutor(Module):
             if isinstance(made, str):
                 return made, None
             run = made
+            run.hb_lapses = hb_mark
             if not self._lock.acquire(timeout=_ACCEPT_S):
                 return _NOT_PROCESSED, None
             failed: BaseException | None = None
@@ -1190,6 +1230,8 @@ class SonicMotionExecutor(Module):
                     return "The motion player is shutting down; nothing started.", None
                 if self._stop_mark != stop_mark:  # The stop found nothing to stop yet.
                     return "A stop came while the motion loaded; nothing started.", None
+                if self._hb_lapsed(hb_mark):
+                    return _HB_LAPSED.replace("{what}", "loaded") + " Nothing started.", None
                 # The hook takes only the tool table's own lock; it never waits on the stream.
                 self._on_started()
                 try:
@@ -1217,6 +1259,10 @@ class SonicMotionExecutor(Module):
         return (
             "play_motion started; a tool update reports the result. Call stop_motion to stop early."
         ), run
+
+    def _hb_lapsed(self, mark: int) -> bool:
+        """The root heartbeat expired (or lapsed and came back) since `mark` was read."""
+        return self.config.require_root_heartbeat and not self._heartbeat.watch.fresh_since(mark)
 
     def _refusal(self, name: str) -> str | None:
         """Hold _lifecycle. Why a play of `name` cannot start now (play_motion's texts), or None."""
@@ -1322,6 +1368,7 @@ class SonicMotionExecutor(Module):
         A retry of the same prepare gives the same reply.
         """
         stop_mark = self._stop_mark  # First: a stop from here on finds nothing to stop yet.
+        hb_mark = self._heartbeat.watch.lapses()  # Before the freshness check (review R6-5).
         if self._shutdown.is_set():
             return _refused("The motion player is shutting down; nothing prepared.")
         iface = self._music_iface() if music or line else ""  # Up to 2 s: never under _lifecycle.
@@ -1376,6 +1423,9 @@ class SonicMotionExecutor(Module):
                         # stop() began while this loaded; its cleanup may be done already, and
                         # no transmit tick would expire the reservation.
                         raise ValueError("the motion player is shutting down")
+                    if self._hb_lapsed(hb_mark):
+                        raise ValueError(_HB_LAPSED.replace("{what}", "prepared"))
+                    made.hb_lapses = hb_mark
                     verdict = self._slot.prepare(
                         run_id, self._wall(), time.monotonic(), start_wall_s, c.hold_s, busy=False
                     )
@@ -1504,13 +1554,15 @@ class SonicMotionExecutor(Module):
 
     def _sync_cancel(self, run_id: str) -> dict[str, Any]:
         with self._lock:
+            if self._detached_run(run_id):
+                return {"ok": True, "text": _DETACHED}
             what = self._slot.cancel(run_id)
             if what == "dropped":
                 self._drop_pending("sync_cancelled", "cancelled by the fleet")
         if what == "stop":
             run = self._run
             if run is not None and run.play_id == run_id:
-                return {"ok": True, "text": self._stop(run, "sync_cancelled")}
+                return {"ok": True, "text": self._fleet_stop(run, "sync_cancelled")}
         return {"ok": True, "text": "cancelled" if what == "dropped" else "nothing to cancel"}
 
     @rpc
@@ -1568,7 +1620,8 @@ class SonicMotionExecutor(Module):
         if (
             slot.state == "committed"
             and self.config.require_root_heartbeat
-            and not self._heartbeat.watch.fresh()
+            and self._pending is not None
+            and not self._heartbeat.watch.fresh_since(self._pending.hb_lapses)
         ):
             self._drop_pending("heartbeat_expired", "the root heartbeat expired before the start")
             return
@@ -1603,7 +1656,10 @@ class SonicMotionExecutor(Module):
                 self._drop_pending("fleet_lost", "the fleet's keepalives stopped before the start")
             elif self._run is not None and self._run.sync:
                 logger.warning("Fleet contact lost during a sync run", run_id=slot.run_id)
-                self._request_stop(self._run, "fleet_lost")
+                # Decided by _apply_stop after this tick's pause: a pause at the robot wins
+                # (review R7-5).
+                if self._run.fleet_stop is None:
+                    self._run.fleet_stop = "fleet_lost"
         elif action == "begin_hold":
             self._install_pending()
 
@@ -1629,11 +1685,20 @@ class SonicMotionExecutor(Module):
         if why is not None:
             self._drop_pending("sync_cancelled", f"not ready at the hold time ({why})")
             return
+        if self._shutdown.is_set():  # stop() reads _run under _lock after it set this
+            self._drop_pending("shutdown", "the motion player is shutting down")
+            return
         self._approved = False  # Set again only by a clean, confirmed ending.
         self._why = "the last motion did not report a result"
         self._walk_end()  # As in _play: the planner starts a new frame after the motion.
         self._walk_new = True
         self._run = run  # First: from here a stop reaches it as a running motion.
+        if self._shutdown.is_set():
+            # stop() may have read _run before this (its bounded lock wait ran out while
+            # _walk_end waited): nothing moved yet, so take it back (review R6-6).
+            self._run = None
+            self._drop_pending("shutdown", "the motion player is shutting down")
+            return
         try:
             threading.Thread(
                 target=self._supervise, args=(run,), name=f"motion-{run.name}", daemon=True
@@ -1696,7 +1761,29 @@ class SonicMotionExecutor(Module):
         run = self._run
         if run is None or run.play_id != run_id:
             return {"ok": False, "text": "not current"}
-        return {"ok": True, "text": self._stop(run, "stopped_by_request")}
+        return {"ok": True, "text": self._fleet_stop(run, "stopped_by_request")}
+
+    def _fleet_stop(self, run: _Run, reason: str) -> str:
+        """A run-scoped stop from the fleet (stop_run, sync_cancel). The transmit thread decides
+        it after the pauses of the same tick: a run paused at the robot is left alone
+        (review R6-3)."""
+        if run.fleet_stop is None:
+            run.fleet_stop = reason
+        deadline = time.monotonic() + _STOP_REPLY_WAIT_S
+        while run.fleet_said is None and time.monotonic() < deadline:
+            time.sleep(_POLL_S)
+        if run.fleet_said is None:
+            return "Stop recorded but not processed: the transmit thread is not responding."
+        if run.fleet_said == _DETACHED:
+            return _DETACHED
+        return self._stop(run, reason)  # already requested: this waits for its answer
+
+    def _detached_run(self, run_id: str) -> bool:
+        """Hold _lock. The current sync run `run_id` was paused at the robot: the person there
+        holds it, so a run-scoped fleet stop or cancel must not move it (review R5-2). The
+        operator's stop_motion and the root heartbeat still end it."""
+        run = self._run
+        return run is not None and run.sync and run.play_id == run_id and self._slot.detached
 
     # The local control endpoint's actions (sonic_motion_local_control.py): the same requests as
     # the RPCs, with the local reasons. engage and disengage are _engage and _disengage.
@@ -2009,6 +2096,13 @@ class SonicMotionExecutor(Module):
                 if run.sync:
                     self._slot.detach()  # Only the local pause reaches here for a sync member.
             run.pause_done = ask  # After the answer: pause_motion reads it once this is set.
+        if run.fleet_stop is not None and run.fleet_said is None:
+            # After this tick's pause: a local pause wins over the fleet's stop.
+            if run.sync and self._slot.detached:
+                run.fleet_said = _DETACHED
+            else:
+                self._request_stop(run, run.fleet_stop)
+                run.fleet_said = "stop"
         if run.stop_said is not None:
             return
         if not (run.stop_requested.is_set() or self._shutdown.is_set()):
@@ -2452,6 +2546,7 @@ class SonicMotionExecutor(Module):
                 "end_reason": _end_reason(run),
                 "confirmed": run.confirmed,
                 "start_error_s": run.start_error_s,  # the event's skew report (design 4.4)
+                "lag_max_s": run.lag_max_s,  # the fleet's lag stop reads it after the end too
             }
         except Exception:
             logger.exception("Motion end reason failed", motion=run.name)
@@ -2657,8 +2752,14 @@ class SonicMotionExecutor(Module):
         the lag is the time since the first play window less one tick per play window sent since.
         The cursor is a pure function of that count (its speed ramp included), so this is how
         late the motion runs against its own schedule; dropped ticks after a stall stay in it."""
-        if run.mode != "session" or run.session.phase != "play" or run.player.state != "play":
+        if run.mode != "session" or run.session.phase != "play":
             return
+        if run.player.state != "play":
+            # The last play window: the player stepped to "end" as it was sent (review R7-7);
+            # also when it was the first one, a one-window motion (review R8-7).
+            if run.player.state != "end" or run.end_tracked:
+                return
+            run.end_tracked = True
         if run.play_t0 is None:
             run.play_t0 = now
             if run.start_mono is not None:
@@ -2722,7 +2823,7 @@ class SonicMotionExecutor(Module):
                 self._warn_if_music_exited(run)
             if (
                 self.config.require_root_heartbeat
-                and not self._heartbeat.watch.fresh()
+                and not self._heartbeat.watch.fresh_since(run.hb_lapses)
                 and not run.stop_requested.is_set()
             ):
                 logger.warning("Root heartbeat expired during a motion; ending it", motion=run.name)

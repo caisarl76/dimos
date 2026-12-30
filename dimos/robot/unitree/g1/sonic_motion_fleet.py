@@ -29,6 +29,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+import math
 import os
 import threading
 import time
@@ -51,6 +52,7 @@ from dimos.robot.unitree.g1.sonic_motion_fleet_core import (
     left_plan,
     ready,
     valid_status,
+    wiring_problem,
 )
 from dimos.spec.utils import Spec
 from dimos.utils.logging_config import setup_logger
@@ -140,12 +142,26 @@ class _SyncRun:
     stops: dict[str, int] = field(default_factory=dict)
 
 
+def _timing(value: Any) -> float:
+    """A status timing field: None is 0 (not played yet); anything not finite is inf."""
+    if value is None:
+        return 0.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return math.inf
+    try:
+        number = float(value)  # an int too large for a float raises (review R8-8)
+    except OverflowError:
+        return math.inf
+    return number if math.isfinite(number) else math.inf
+
+
 class SonicMotionFleet(Module):
     """Dance commands for several robots: one robot, or all in a synchronized run."""
 
     # _set_up compares each robot's stop count with the one polled at the request. False: the
     # subclass's own _set_up checks the stop counts (EventFleet: stop_counts).
     _own_stop_reference = True
+    _rpc_slots = True  # robot_ids[i] is reached through _executor_i
 
     config: SonicMotionFleetConfig
     _executor_0: MotionExecutorRpcSpec | None = None
@@ -177,6 +193,21 @@ class SonicMotionFleet(Module):
         ids = self.config.robot_ids
         if len(ids) > MAX_FLEET_ROBOTS:
             raise ValueError(f"{len(ids)} robots; the fleet module has {MAX_FLEET_ROBOTS} slots")
+        problems = [
+            f"robot {rid} is listed twice" for rid in sorted(set(ids)) if ids.count(rid) > 1
+        ]
+        if self._rpc_slots:  # EventFleet reaches its robots over HTTP: no slots
+            for i in range(MAX_FLEET_ROBOTS):
+                proxy = getattr(self, f"_executor_{i}")
+                if i >= len(ids):
+                    if proxy is not None:
+                        problems.append(f"slot {i} has an executor but no robot id")
+                elif proxy is None:
+                    problems.append(f"robot {ids[i]} has no executor (slot {i})")
+                elif (why := wiring_problem(proxy, ids[i])) is not None:
+                    problems.append(why)
+        if problems:
+            raise ValueError("Fleet robot_ids do not match its executors: " + "; ".join(problems))
         now = time.monotonic()
         self._robots = {
             rid: _Robot(rid, i, PollHealth(self.config.link_lost_s, now))
@@ -407,17 +438,32 @@ class SonicMotionFleet(Module):
     def _drift(
         self, run: _SyncRun, statuses: dict[str, dict[str, Any] | None], now: float
     ) -> DriftVerdict | None:
-        """Hold _lock. The lag watch over the members that play now."""
-        samples = {}
+        """Hold _lock. The lag watch over the members that play now; the lag stop also over
+        those of the run past their play (returning, or ended: its last result), so a peak
+        reached just before the play ended still stops the others (review R6-8)."""
+        samples, late = {}, []
         for member, status in statuses.items():
-            if not isinstance(status, dict) or status.get("state") != "play":
+            if not isinstance(status, dict):
                 continue
-            start_error = status.get("start_error_s") or 0.0
-            samples[member] = (
-                start_error + (status.get("lag_s") or 0.0),
-                status.get("lag_max_s") or 0.0,
-            )
-        return self._watch.update(samples, now) if samples else None
+            last = status.get("last")
+            if status.get("run_id") == run.run_id:
+                source: dict[str, Any] = status
+            elif isinstance(last, dict) and last.get("run_id") == run.run_id:
+                source = last
+            else:
+                continue
+            start_error = _timing(source.get("start_error_s"))  # None: never played
+            lag_max = _timing(source.get("lag_max_s"))
+            # The 200 ms stop counts a late start too: start_error_s is fixed for the run, so
+            # this is the peak lateness against the scheduled start (review R5-5). A field that
+            # is no finite number (a result is checked only for its run id) stops: unknown
+            # lateness is not on time (review R7-10).
+            peak = max(lag_max, start_error + lag_max)
+            if source is status and status.get("state") == "play":
+                samples[member] = (start_error + (status.get("lag_s") or 0.0), peak)
+            else:
+                late.append(peak)
+        return self._watch.update(samples, now, late) if samples or late else None
 
     def _halt_run(self, why: str) -> list[str]:
         """Mark the current run stopped, whatever its phase; its members (none without one).

@@ -140,6 +140,8 @@ class SonicNavigationPeerModule(Module):
             self.config.root_heartbeat_expiry_seconds, self.config.heartbeat_drop_flag
         )
         self._heartbeat_cancelled = False
+        self._hb_lapses = 0  # the serve thread's mark of the heartbeat's lapse count
+        self._velocity_lapses = 0  # under _lock: the lapse count when _velocity was set
 
     def _heartbeat_lost(self) -> bool:
         return self.config.require_root_heartbeat and not self._heartbeat.watch.fresh()
@@ -220,6 +222,12 @@ class SonicNavigationPeerModule(Module):
 
     def observe_cmd_vel(self, msg: Twist) -> None:
         with self._lock:
+            guarded = self.config.require_root_heartbeat
+            # Freshness and generation in one read (review R10-2).
+            _, fresh, lapses = self._heartbeat.watch.snapshot()
+            if guarded and lapses != self._velocity_lapses:
+                # A lapse since the last command: no turn ramp from before it (review R10-4).
+                self._velocity = None
             msg = self._ramp_turn(msg, monotonic())
             try:
                 self._velocity = NavigationInput(
@@ -228,6 +236,11 @@ class SonicNavigationPeerModule(Module):
             except (ValueError, OverflowError):
                 self._command_fault = "invalid_velocity"
                 return
+            if guarded and not fresh:
+                self._velocity = None  # no command of an expired root lives past it (R7-4)
+            # Its heartbeat generation: a lapse after it, even one gone by the next poll,
+            # drops it (review R9-3).
+            self._velocity_lapses = lapses
             self._source_sequence += 1
             self._source_at = monotonic()
             self._command_fault = None
@@ -347,7 +360,11 @@ class SonicNavigationPeerModule(Module):
         with self._lock:
             now = monotonic()
             readiness = self._monitor.snapshot(now=now)
-            if self._heartbeat_lost() and self._velocity is not None:
+            if (
+                self.config.require_root_heartbeat
+                and self._velocity is not None
+                and not self._heartbeat.watch.fresh_since(self._velocity_lapses)
+            ):
                 # Loss is a new sample, so the relay never sees one sequence change velocity.
                 self._velocity = None
                 self._source_sequence += 1
@@ -400,6 +417,8 @@ class SonicNavigationPeerModule(Module):
         snapshot = self._monitor.snapshot(now=monotonic())
         if not snapshot.ready:
             return f"not ready ({snapshot.fault})"
+        if self._heartbeat_lost():  # a goal now would outlive the cancel (review R7-4)
+            return "the root heartbeat is not fresh"
         if self._request_id not in (None, request_id) and not self._cancelled:
             return f"previous request {self._request_id} not cancelled (state {self._state})"
         return None
@@ -531,6 +550,9 @@ class SonicNavigationPeerModule(Module):
                         continue
                     if request["reply"]:
                         continue
+                    # Again before the answer: a lapse during the poll wait above drops the
+                    # velocity (and queues its cancel ahead of a goal) first (review R8-4).
+                    self._cancel_on_heartbeat_loss(worker)
                     if request["operation"] == "poll":
                         payload = encode_poll_payload(self.poll_reply(request["correlation_id"]))
                         self._reply(sock, identity, request, payload)
@@ -548,8 +570,20 @@ class SonicNavigationPeerModule(Module):
 
     def _cancel_on_heartbeat_loss(self, worker: ThreadPoolExecutor) -> None:
         """Cancel the planner goal once per loss, after at least one heartbeat was seen."""
-        lost = self._heartbeat_lost() and self._heartbeat.watch.seen()
-        if lost and not self._heartbeat_cancelled and self._planner_spec is not None:
+        if not self.config.require_root_heartbeat:
+            return
+        seen, fresh, lapses = self._heartbeat.watch.snapshot()  # one read (review R7-6)
+        lapsed, self._hb_lapses = lapses != self._hb_lapses, lapses
+        lost = seen and not fresh
+        # A lapse that came and went between two loops (review R5-3); one this loop saw as a
+        # loss was handled then, so its recovery cancels nothing new (review R6-7).
+        escaped = lapsed and seen and not self._heartbeat_cancelled
+        if lost or escaped:  # every loss drops the velocity, polled or not (review R7-4)
+            with self._lock:
+                if self._velocity is not None:
+                    self._velocity = None
+                    self._source_sequence += 1
+        if (lost or escaped) and not self._heartbeat_cancelled and self._planner_spec is not None:
             worker.submit(self._planner_spec.cancel_goal)
         self._heartbeat_cancelled = lost
 

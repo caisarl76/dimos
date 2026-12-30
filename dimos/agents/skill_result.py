@@ -29,6 +29,11 @@ from dataclasses import dataclass, field
 import json
 from typing import Any
 
+# A background skill's SkillResult metadata key: it started nothing, so the MCP server gives
+# the call's capability hold back at once (CapabilityRegistry.undo), and the agent reads only
+# the message as plain text.
+NOT_STARTED = "not_started"
+
 
 @dataclass
 class SkillResult:

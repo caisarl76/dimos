@@ -22,11 +22,13 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 import threading
 import time
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from dimos.robot.unitree.g1.sonic_motion_fleet import SonicMotionFleet
+from dimos.robot.unitree.g1.sonic_motion_fleet_core import DriftWatch
 from dimos.robot.unitree.g1.sonic_test_support import wait_until
 
 ROBOTS = ("222", "224")
@@ -546,3 +548,83 @@ def test_a_player_without_the_play_check_is_refused_before_the_commit(
     assert "Robot 222 runs an older player without the release or the play check" in reply, reply
     for fake in fakes.values():
         assert not {"sync_commit", "sync_keepalive"} & set(fake.methods())
+
+
+def test_a_late_start_trips_the_lag_stop() -> None:
+    """Review R5-5: 250 ms late at its first window, then perfect cadence (lag_max_s 0)."""
+    fleet = SonicMotionFleet.__new__(SonicMotionFleet)
+    fleet._watch = DriftWatch(drift_action="warn")
+    play = {"state": "play", "lag_s": 0.0, "lag_max_s": 0.0, "run_id": "r1"}
+    statuses: dict[str, dict[str, Any] | None] = {
+        "222": {**play, "start_error_s": 0.25},
+        "224": {**play, "start_error_s": 0.0},
+    }
+    run = cast("Any", SimpleNamespace(run_id="r1"))
+    verdict = fleet._drift(run, statuses, 0.0)
+    assert verdict is not None and verdict.stop
+    on_time = {"222": {**play, "start_error_s": 0.01}, "224": {**play, "start_error_s": 0.0}}
+    verdict = fleet._drift(run, dict(on_time), 0.0)
+    assert verdict is not None and not verdict.stop
+
+
+@pytest.mark.parametrize("where", ["returning", "ended"])
+def test_a_peak_lag_is_seen_after_the_robot_left_its_play(where: str) -> None:
+    """Review R6-8: 240 ms late just before its play ended; 224 still plays."""
+    fleet = SonicMotionFleet.__new__(SonicMotionFleet)
+    fleet._watch = DriftWatch(drift_action="warn")
+    late = {"start_error_s": 0.0, "lag_max_s": 0.24, "run_id": "r1"}
+    if where == "returning":
+        s222: dict[str, Any] = {**late, "state": "returning", "lag_s": 0.0}
+    else:
+        s222 = {"state": "idle", "run_id": None, "last": late}
+    s224 = {"state": "play", "lag_s": 0.0, "lag_max_s": 0.0, "start_error_s": 0.0, "run_id": "r1"}
+    verdict = fleet._drift(
+        cast("Any", SimpleNamespace(run_id="r1")), {"222": s222, "224": s224}, 0.0
+    )
+    assert verdict is not None and verdict.stop
+
+
+@pytest.mark.parametrize(
+    ("names", "message"),
+    [
+        (["runs/r/hosts/g1-224/modules/g1_224/sonicmotionexecutor", None], "robot 222's"),
+        ([None, None, "g1_9/sonicmotionexecutor"], "slot 2 has an executor"),
+        (["g1_222/sonicmotionexecutor"], "robot 224 has no executor"),
+    ],
+)
+def test_the_fleet_refuses_robot_ids_that_miss_their_executors(
+    names: list[str | None], message: str
+) -> None:
+    """Review R6-1: a Host's environment may reorder robot_ids after the root validated them."""
+    fleet = SonicMotionFleet(robot_ids=["222", "224"])
+    for i, name in enumerate(names):
+        if name is not None:
+            setattr(fleet, f"_executor_{i}", SimpleNamespace(instance_name=name))
+    try:
+        with pytest.raises(ValueError, match=message):
+            fleet.start()
+    finally:
+        fleet.stop()
+
+
+def test_the_fleet_refuses_a_robot_listed_twice() -> None:
+    """Review R7-1: a duplicate id would leave one robot's stop on an empty slot."""
+    fleet = SonicMotionFleet(robot_ids=["222", "224", "222"])
+    try:
+        with pytest.raises(ValueError, match="robot 222 is listed twice"):
+            fleet.start()
+    finally:
+        fleet.stop()
+
+
+@pytest.mark.parametrize("bad", ["0.24", float("nan"), True, 10**400])
+def test_a_bad_timing_field_in_the_last_result_stops(bad: Any) -> None:
+    """Review R7-10: a result is checked only for its run id; its timing fields are not."""
+    fleet = SonicMotionFleet.__new__(SonicMotionFleet)
+    fleet._watch = DriftWatch(drift_action="warn")
+    s222 = {"state": "idle", "run_id": None, "last": {"run_id": "r1", "lag_max_s": bad}}
+    s224 = {"state": "play", "lag_s": 0.0, "lag_max_s": 0.0, "start_error_s": 0.0, "run_id": "r1"}
+    verdict = fleet._drift(
+        cast("Any", SimpleNamespace(run_id="r1")), {"222": s222, "224": s224}, 0.0
+    )
+    assert verdict is not None and verdict.stop

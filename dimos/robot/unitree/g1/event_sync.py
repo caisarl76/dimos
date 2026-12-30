@@ -79,6 +79,7 @@ class EventFleet(SonicMotionFleet):
     """Two robots, one song, a synchronized start; a robot that stops stops the other."""
 
     _own_stop_reference = False  # _set_up checks stop_counts (review R23)
+    _rpc_slots = False  # the event endpoint over HTTP, not _executor_i
 
     def __init__(
         self,

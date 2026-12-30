@@ -75,8 +75,8 @@ done
 
 echo "Hosts running; logs and state under $run_root"
 echo "Env for the root (workstation Host):"
-echo "export XDG_STATE_HOME=$run_root/workstation/state XDG_RUNTIME_DIR=$run_root/workstation/run"
-echo "export HOST__NAME=workstation HOST__LISTEN=$ws_listen HOST__AUTODISCOVERY=false"
+printf 'export XDG_STATE_HOME=%q XDG_RUNTIME_DIR=%q\n' "$run_root/workstation/state" "$run_root/workstation/run"
+printf 'export HOST__NAME=workstation HOST__LISTEN=%q HOST__AUTODISCOVERY=false\n' "$ws_listen"
 code=0
 wait -n || code=$?  # returns when the first Host exits; Ctrl-C/TERM run the trap instead
 echo "A Host exited (exit $code); stopping the rest" >&2
