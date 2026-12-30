@@ -26,6 +26,8 @@ from unittest.mock import call
 import numpy as np
 import pytest
 
+from dimos.core.global_config import GlobalConfig
+from dimos.hosted.heartbeat import RootHeartbeatGate
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
@@ -89,8 +91,11 @@ def peer(peers):
     return peers()[0]
 
 
-def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, base="base_link"):
-    cloud = PointCloud2.from_numpy(np.array([[1.0, 0.0, 0.0]], dtype=np.float32), frame_id="odom")
+def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, ns="", base=None):
+    odom = f"{ns}/odom" if ns else "odom"
+    if base is None:
+        base = f"{ns}/base_link" if ns else "base_link"
+    cloud = PointCloud2.from_numpy(np.array([[1.0, 0.0, 0.0]], dtype=np.float32), frame_id=odom)
     cloud.ts = 100.0 if frozen == "global_map" else stamp
     peer.observe_global_map(cloud)
     for name, handler in [("lidar_raw", peer.observe_lidar_raw), ("lio_cloud", peer.observe_lidar)]:
@@ -104,7 +109,7 @@ def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, base="base_li
     peer.observe_odometry(
         Odometry(
             ts=100.0 if frozen == "odom" else stamp,
-            frame_id="odom",
+            frame_id=odom,
             child_frame_id=base,
             pose=pose,
         )
@@ -114,7 +119,7 @@ def feed_inputs(peer, stamp=100.0, *, frozen=None, x=0.0, yaw=0.0, base="base_li
             Transform(
                 translation=Vector3(x, 0, 0),
                 rotation=pose.orientation,
-                frame_id="odom",
+                frame_id=odom,
                 child_frame_id=base,
                 ts=100.0 if frozen == "base_tf" else stamp,
             )
@@ -859,3 +864,218 @@ def test_relay_gives_up_on_a_peer_that_stays_busy(relays, mocker):
     assert relay.set_navigation_goal("request-1", goal) is False
     assert 2 <= control.call_count <= 12
     assert "control_busy" in refusal_reasons(logger)[-1]
+
+
+def test_peer_namespace_readiness_uses_only_own_namespaced_tf(clock, mocker):
+    peer = SonicNavigationPeerModule(
+        instance_name="g1_222/sonicnavigationpeermodule",
+        link_bind="tcp://127.0.0.1:*",
+        extrinsic_valid=True,
+        clock_domains={n: "sensor" for n in INPUT_BUDGETS},
+    )
+
+    def tf(frame: str, child: str) -> TFMessage:
+        return TFMessage(Transform(frame_id=frame, child_frame_id=child, ts=100.0))
+
+    try:
+        for frames in [("odom", "base_link"), ("g1_224/odom", "g1_224/base_link")]:
+            peer.observe_tf(tf(*frames))
+            assert "base_tf" not in peer._monitor._sources
+        peer.observe_tf(tf("g1_222/odom", "g1_222/base_link"))
+        assert "base_tf" in peer._monitor._sources
+    finally:
+        peer.stop()
+
+
+def test_namespaced_peer_chain_plans_only_own_robot_goals(peers):
+    name = "g1_222/sonicnavigationpeermodule"
+    peer, planner = peers(instance_name=name)
+    feed_inputs(peer, ns="g1_222")
+    assert peer.set_goal("r1", PoseStamped(frame_id="g1_222/base_link", position=Vector3(2, 0, 0)))
+    (goal,), _ = planner.set_goal.call_args
+    assert goal.frame_id == "g1_222/odom"
+    for frame in ("base_link", "odom", "g1_224/base_link", "g1_224/odom"):
+        peer, planner = peers(instance_name=name)
+        feed_inputs(peer, ns="g1_222")
+        assert not peer.set_goal("r1", PoseStamped(frame_id=frame, position=Vector3(2, 0, 0)))
+        planner.set_goal.assert_not_called()
+
+
+def test_namespaced_turn_in_place_reaches_the_planner_as_a_turn(peers):
+    """g1_222__turn_in_place gives g1_222/base_link at offset zero: still a turn, never an
+    odom goal the planner could walk to."""
+    peer, planner = peers(instance_name="g1_222/sonicnavigationpeermodule")
+    feed_inputs(peer, x=1.0, yaw=math.pi / 2, ns="g1_222")
+    goal = PoseStamped(
+        frame_id="g1_222/base_link", orientation=Quaternion.from_euler(Vector3(0, 0, math.pi / 2))
+    )
+    assert peer.set_goal("request-1", goal) is True
+    (sent,), _ = planner.set_goal.call_args
+    assert sent.frame_id == TURN_FRAME and math.hypot(sent.x, sent.y) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({}, "requires require_root_heartbeat"),
+        (
+            {"require_root_heartbeat": True, "root_heartbeat_expiry_seconds": 30.0},
+            "root_heartbeat_expiry_seconds",
+        ),
+    ],
+)
+def test_a_hosted_peer_needs_the_heartbeat_with_a_short_expiry(peers, overrides, error):
+    """Review PR60-5: checked on the Host, from the peer's own resolved config."""
+    peer, _ = peers(
+        rpc_name="runs/r1/hosts/h/modules/g1_222/sonicnavigationpeermodule",
+        g=GlobalConfig(zenoh_domain="r1"),
+        **overrides,
+    )
+    with pytest.raises(RuntimeError, match=error):
+        peer.start()
+
+
+def test_peer_heartbeat_loss_stops_commands_and_cancels_once(peers, clock):
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert peer.poll_reply("c").twist is None  # fail closed before the first heartbeat
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert peer.poll_reply("c").twist is not None
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        peer._cancel_on_heartbeat_loss(worker)
+        planner.cancel_goal.assert_not_called()
+        hb_time[0] = 1.01
+        peer._cancel_on_heartbeat_loss(worker)
+        peer._cancel_on_heartbeat_loss(worker)
+    planner.cancel_goal.assert_called_once()
+    reply = peer.poll_reply("c")
+    assert reply.twist is None and not reply.readiness.ready
+
+
+def test_peer_cancels_once_per_outage_and_also_for_an_unseen_lapse(peers, clock):
+    """Review R6-7: the recovery of a seen outage cancels nothing new; review R5-3: a lapse no
+    loop saw still cancels and drops the velocity."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        peer._cancel_on_heartbeat_loss(worker)
+        hb_time[0] = 1.5  # a seen outage
+        peer._cancel_on_heartbeat_loss(worker)
+        peer._heartbeat.observe(2)  # it recovers (a late beat: one lapse)
+        peer._cancel_on_heartbeat_loss(worker)
+        worker.submit(lambda: None).result(5)  # the cancels submitted so far have run
+        assert planner.cancel_goal.call_count == 1
+        peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+        assert peer.poll_reply("c").twist is not None
+        hb_time[0] = 3.0  # a lapse between two loops
+        peer._heartbeat.observe(3)
+        peer._cancel_on_heartbeat_loss(worker)
+        worker.submit(lambda: None).result(5)
+    assert planner.cancel_goal.call_count == 2
+    assert peer.poll_reply("c").twist is None
+
+
+def test_an_outage_no_poll_saw_drops_the_velocity_and_refuses_goals(peers, clock):
+    """Review R7-4: no poll during the outage; the old velocity must not come back after it, and
+    no goal is taken while the heartbeat is stale."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        hb_time[0] = 1.5
+        peer._cancel_on_heartbeat_loss(worker)
+        assert not peer.set_goal("r1", PoseStamped(frame_id="odom", position=Vector3(0.5, 0, 0)))
+        peer._heartbeat.observe(2)  # no velocity came during the outage (review R8-9)
+        peer._cancel_on_heartbeat_loss(worker)
+        assert peer.poll_reply("c").twist is None
+        hb_time[0] = 3.0
+        peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))  # sent during an outage
+        peer._heartbeat.observe(3)
+    assert peer.poll_reply("c").twist is None
+
+
+def test_a_velocity_does_not_outlive_a_lapse_no_loop_saw(peers, clock):
+    """Review R9-3: the heartbeat lapses and comes back between the serve loop's check and
+    the poll's answer; the velocity of before the lapse is not sent."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert peer.poll_reply("c").twist is not None
+    hb_time[0] = 1.5
+    peer._heartbeat.observe(2)  # late: one lapse, fresh again
+    assert peer.poll_reply("c").twist is None
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))  # a new command after it
+    assert peer.poll_reply("c").twist is not None
+
+
+def test_no_turn_ramp_across_a_heartbeat_lapse(peers, clock):
+    """Review R10-4: 0.2 rad/s, a lapse, then a stop 21 ms later: the stop is not ramped."""
+    peer, planner = peers(require_root_heartbeat=True)
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(angular=Vector3(0, 0, 0.2)))
+    hb_time[0] = 1.5
+    peer._heartbeat.observe(2)  # late: one lapse, fresh again
+    clock[0] += 0.021
+    peer.observe_cmd_vel(Twist())
+    reply = peer.poll_reply("c")
+    assert reply.twist is not None and reply.twist.angular.z == 0.0
+
+
+def test_peer_default_ignores_heartbeat(peers):
+    peer, planner = peers()
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        peer._cancel_on_heartbeat_loss(worker)
+    planner.cancel_goal.assert_not_called()
+    assert peer.poll_reply("c").twist is not None
+
+
+def test_peer_loss_is_a_new_sample_the_relay_accepts(peers, relays):
+    peer, _ = peers(require_root_heartbeat=True)
+    relay = relays()
+    hb_time = [0.0]
+    peer._heartbeat = RootHeartbeatGate(clock=lambda: hb_time[0])
+    feed_inputs(peer)
+    peer._heartbeat.observe(1)
+    peer.observe_cmd_vel(Twist(linear=Vector3(0.2, 0, 0)))
+    assert relay.accept_poll(peer.poll_reply("a"), t0=10, t1=10.01).ready
+    hb_time[0] = 1.01
+    lost = relay.accept_poll(peer.poll_reply("b"), t0=10.1, t1=10.11)
+    assert not lost.ready and lost.fault == "peer root heartbeat expired"
+    peer._heartbeat.observe(2)  # the heartbeat returns
+    peer.observe_cmd_vel(Twist(angular=Vector3(0, 0, 0.3)))
+    back = relay.accept_poll(peer.poll_reply("c"), t0=10.2, t1=10.21)
+    assert back.fault != "cached_velocity_changed"
+    assert relay._reset_fault is None
+
+
+def test_peer_before_first_heartbeat_says_not_seen(peers):
+    peer, _ = peers(require_root_heartbeat=True)
+    assert peer.poll_reply("a").readiness.fault == "root heartbeat not seen"
+
+
+def test_peer_start_without_run_id_refused_and_stop_unsubscribes(peers, mocker):
+    peer, _ = peers(require_root_heartbeat=True)
+    with pytest.raises(RuntimeError, match="run id"):
+        peer.start()
+    unsubscribe = mocker.Mock()
+    mocker.patch("dimos.hosted.heartbeat.subscribe_root_heartbeat", return_value=unsubscribe)
+    peer._heartbeat.subscribe("r1", peer.config.g)
+    peer.stop()
+    unsubscribe.assert_called_once()

@@ -241,3 +241,65 @@ def test_a_failed_start_stops_the_run_without_waiting_for_the_other_starts(
 
     assert elapsed < 5.0
     assert sorted(stopped) == ["hosts/a/stop", "hosts/b/stop"]
+
+
+def test_deployed_runs_the_root_heartbeat_for_the_life_of_the_run(mocker: MockerFixture) -> None:
+    mocker.patch("dimos.hosted.deploy.code_revision", return_value="r")
+    heartbeat = mocker.patch("dimos.hosted.deploy.root_heartbeat")
+    blueprint = autoconnect(Left.blueprint().hosted(host="a")).solidify()
+    rpc = mocker.MagicMock()
+    rpc.call_sync.return_value = (
+        DeploymentStatus("running", "run-1", 1, "/l", None),
+        mocker.Mock(),
+    )
+
+    with _deploy(rpc, blueprint, (_host("a"),)):
+        heartbeat.assert_called_once_with(rpc.session, "run-1")
+        heartbeat.return_value.__enter__.assert_called_once()
+        heartbeat.return_value.__exit__.assert_not_called()
+
+    heartbeat.return_value.__exit__.assert_called_once()
+
+
+def test_validators_and_placement_checks_run_before_any_fragment_exists(
+    mocker: MockerFixture,
+) -> None:
+    mocker.patch("dimos.hosted.deploy.code_revision", return_value="r")
+    compile_fragments = mocker.spy(deploy, "compile_fragments")
+    seen: list[Any] = []
+
+    def check(blueprint: Any, module_kwargs: Any) -> None:
+        seen.append(("validator", {k: dict(v) for k, v in module_kwargs.items()}))
+
+    def placed(blueprint: Any, module_kwargs: Any, placement: Any) -> None:
+        seen.append(("placement", dict(placement)))
+        raise ValueError("left must not be on a")
+
+    blueprint = (
+        autoconnect(Left.blueprint(x=1).hosted(host="a"), Right.blueprint())
+        .validators(check)
+        .placement_validators(placed)
+        .solidify()
+    )
+    rpc = mocker.MagicMock()
+
+    with (
+        pytest.raises(ValueError, match="left must not be on a"),
+        deploy.deployed(
+            blueprint,
+            rpc,
+            run_id="run-1",
+            local_host_id="b",
+            descriptors=(_host("a"), _host("b")),
+            overrides={"left": {"x": 2}, "g": {"n_workers": 1}},
+        ),
+    ):
+        pass
+
+    assert seen == [
+        ("validator", {"left": {"x": 2}, "right": {}}),
+        ("placement", {"left": "a", "right": "b"}),
+    ]
+    compile_fragments.assert_not_called()
+    rpc.call_sync.assert_not_called()
+    rpc.session.liveliness.assert_not_called()

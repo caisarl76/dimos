@@ -954,6 +954,26 @@ def test_validators_see_final_graph_and_resolved_kwargs_before_startup(mocker) -
     start.assert_not_called()
 
 
+def test_placement_validators_merge_and_see_every_module_local_on_a_plain_build(mocker) -> None:
+    seen: list[Any] = []
+
+    def check(blueprint: Blueprint, module_kwargs: Any, placement: Any) -> None:
+        seen.append(dict(placement))
+        raise ValueError("placement rejected")
+
+    blueprint = autoconnect(
+        _EndpointModule.blueprint().placement_validators(check), ModuleC.blueprint()
+    ).solidify()
+    start = mocker.patch.object(ModuleCoordinator, "start")
+
+    assert blueprint.placement_checks == (check,)
+    with pytest.raises(ValueError, match="placement rejected"):
+        ModuleCoordinator.build(blueprint)
+
+    assert seen == [{_EndpointModule.name: "local", ModuleC.name: "local"}]
+    start.assert_not_called()
+
+
 def test_load_blueprint_validators_run_before_workers(dynamic_coordinator, mocker) -> None:
     seen: list[Any] = []
     add_workers = mocker.spy(WorkerManagerPython, "add_workers")

@@ -49,6 +49,7 @@ PACKAGE_FILES = [
     "Dockerfile.base",
     "provision.sh",
     "launch.sh",
+    "checks.sh",
     "stop.sh",
     "snapshot_environments.py",
 ]

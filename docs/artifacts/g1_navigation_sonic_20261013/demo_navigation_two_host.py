@@ -310,13 +310,17 @@ class PeerHost:
 
 
 def observe_peer(
-    output: Path, stop: threading.Event, scenario: list[str], latest: dict[str, Any]
+    output: Path,
+    stop: threading.Event,
+    scenario: list[str],
+    latest: dict[str, Any],
+    link_port: int | None = None,
 ) -> None:
     """Independent read-only status client (not via the fault proxy): per-input ages/lags."""
     with (output / "peer-readiness.jsonl").open("w") as log:
         while not stop.wait(0.2):
             try:
-                with SonicNavigationLink(tcp(PORTS["link"])) as link:
+                with SonicNavigationLink(tcp(link_port or PORTS["link"])) as link:
                     while not stop.wait(0.2):
                         result, t0, t1 = link.control("status", None)
                         snapshot = result["readiness"]
@@ -484,6 +488,7 @@ def run_two_host(args: Any) -> None:
         "host_netns": args.host_netns,
         "interfaces": socket.if_nameindex(),
         "gpu": args.gpu,
+        "dds": f"domain {args.dds_domain} isolated in this namespace",
         "ports": PORTS,
         "peer_clock_offsets_s": PEER_CLOCK_OFFSETS,
         "binary_sha256": sha(binary),
@@ -842,6 +847,8 @@ def run_two_host(args: Any) -> None:
                         args.pacing,
                         "--max-seconds",
                         "600",
+                        "--dds-domain",
+                        str(args.dds_domain),
                     ],
                     cwd=args.groot,
                     env=sim_env,

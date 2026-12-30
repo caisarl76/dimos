@@ -35,7 +35,6 @@ import threading
 from time import monotonic
 from typing import Any, Literal, cast
 
-from dimos_lcm.sensor_msgs import Imu as LCMImu, PointCloud2 as LCMPointCloud2, PointField
 import numpy as np
 from pydantic import Field
 from reactivex.disposable import Disposable
@@ -50,9 +49,13 @@ from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Transform import Transform
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.Odometry import Odometry
+from dimos.msgs.raw.sensor_msgs.Imu import Imu as LCMImu
+from dimos.msgs.raw.sensor_msgs.PointCloud2 import PointCloud2 as LCMPointCloud2
+from dimos.msgs.raw.sensor_msgs.PointField import PointField
 from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
+from dimos.robot.unitree.g1.sonic_navigation_frames import namespaced_frame
 from dimos.robot.unitree.g1.sonic_navigation_mount import (
     WAIST_PITCH_IDX,
     WAIST_ROLL_IDX,
@@ -479,9 +482,12 @@ class SonicNavigationSensorReceiver(Module):
                 self._waist = None
 
     def observe_lio_odometry(self, msg: Odometry) -> None:
+        odom_frame = namespaced_frame(self, self.config.odom_frame)
+        base_frame = namespaced_frame(self, self.config.base_frame)
         if (
             self._sensor_to_torso is None
-            or (msg.frame_id, msg.child_frame_id) != (self.config.odom_frame, SENSOR_FRAME)
+            or (msg.frame_id, msg.child_frame_id)
+            != (odom_frame, namespaced_frame(self, SENSOR_FRAME))
             or not _stamped(msg.ts)
         ):
             return
@@ -492,16 +498,16 @@ class SonicNavigationSensorReceiver(Module):
         sensor = Transform(
             translation=msg.position,
             rotation=msg.orientation,
-            frame_id=self.config.odom_frame,
-            child_frame_id=SENSOR_FRAME,
+            frame_id=odom_frame,
+            child_frame_id=namespaced_frame(self, SENSOR_FRAME),
         )
         base = sensor + self._sensor_to_torso + waist[0]
-        base.child_frame_id, base.ts = self.config.base_frame, msg.ts
+        base.child_frame_id, base.ts = base_frame, msg.ts
         self.odometry.publish(
             Odometry(
                 ts=msg.ts,
-                frame_id=self.config.odom_frame,
-                child_frame_id=self.config.base_frame,
+                frame_id=odom_frame,
+                child_frame_id=base_frame,
                 pose=Pose(position=base.translation, orientation=base.rotation),
             )
         )

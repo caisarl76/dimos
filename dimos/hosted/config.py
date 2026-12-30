@@ -65,6 +65,8 @@ class HostConfig(BaseSettings):
     stop_timeout: float = Field(default=15.0, gt=0)
     # How long a run's blueprint root may be unreachable before its fragment is stopped.
     run_loss_grace: float = Field(default=30.0, gt=0)
+    # Accept the first run_id for the Host's whole life; a new run needs a new Host start.
+    single_run: bool = False
 
     @property
     def listen_endpoints(self) -> list[str]:

@@ -1,0 +1,11 @@
+net_cut_222: PASS
+net_delay_222: FAIL
+clock_offset: PASS
+sync_start_x10: PASS
+prepare_cancel_x50: PASS
+stall_100ms: PASS
+stall_300ms_x10: PASS
+fleet_worker_kill: PASS
+root_kill_play: PASS
+root_pause: PASS
+root_stop_midplay: PASS

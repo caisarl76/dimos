@@ -427,3 +427,32 @@ def test_real_sockets_round_trip_two_part_frames(mocker) -> None:
     finally:
         module.stop()
         sender.stop()
+
+
+def namespaced_receiver(stopped) -> tuple[SonicNavigationSensorReceiver, list]:
+    module = SonicNavigationSensorReceiver(
+        instance_name="g1_222/sonicnavigationsensorreceiver",
+        cloud_endpoint="tcp://127.0.0.1:7101",
+        state_endpoint="tcp://127.0.0.1:7102",
+        torso_to_sensor=UPSIDE_DOWN,
+    )
+    stopped(module)
+    produced: list = []
+    module.odometry.subscribe(produced.append)
+    module.handle_frames("state", [[b"waist_tf", waist(5.0)]])
+    return module, produced
+
+
+def test_receiver_namespace_accepts_namespaced_lio_odometry(clock, stopped) -> None:
+    module, produced = namespaced_receiver(stopped)
+    msg = lio(100.0)
+    msg.frame_id, msg.child_frame_id = "g1_222/odom", "g1_222/mid360_link"
+    module.observe_lio_odometry(msg)
+    (out,) = produced
+    assert (out.frame_id, out.child_frame_id) == ("g1_222/odom", "g1_222/base_link")
+
+
+def test_receiver_namespace_refuses_plain_frames(clock, stopped) -> None:
+    module, produced = namespaced_receiver(stopped)
+    module.observe_lio_odometry(lio(100.0))
+    assert produced == []

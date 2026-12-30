@@ -183,3 +183,41 @@ def test_walk_to_begins_a_session_only_when_auto_begin_is_set() -> None:
         assert len(execution.goals) == 2
     finally:
         module.stop()
+
+
+def test_walk_to_namespace_goal_frame_is_namespaced() -> None:
+    module = SonicNavigationSkills(instance_name="g1_222/sonicnavigationskills")
+    execution = FakeExecution()
+    module._execution = execution
+    try:
+        module.walk_to(1.0)
+        assert execution.goals[0][1].frame_id == "g1_222/base_link"
+    finally:
+        module.stop()
+
+
+HOSTED = "runs/r1/hosts/h/modules/g1_222/sonicnavigationskills"
+
+
+def test_hosted_skills_refuse_auto_begin() -> None:
+    module = SonicNavigationSkills(auto_begin_navigation=True, rpc_name=HOSTED)
+    try:
+        with pytest.raises(RuntimeError, match="auto_begin_navigation"):
+            module.start()
+    finally:
+        module.stop()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"auto_begin_navigation": False, "rpc_name": HOSTED},
+        {"auto_begin_navigation": True, "rpc_name": "runs/r1/modules/sonicnavigationskills"},
+    ],
+)
+def test_skills_start_unless_hosted_with_auto_begin(kwargs: dict[str, object]) -> None:
+    module = SonicNavigationSkills(**kwargs)
+    try:
+        module.start()
+    finally:
+        module.stop()

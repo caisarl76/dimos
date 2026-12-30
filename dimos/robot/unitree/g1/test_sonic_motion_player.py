@@ -22,6 +22,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import functools
 import hashlib
+import inspect
 from itertools import pairwise
 import json
 import math
@@ -3117,7 +3118,7 @@ def test_walk_enabled_without_heading_feedback_sends_the_kits_idle_and_refuses_t
 
 def test_walk_forward_is_a_slow_walk_for_one_burst_then_idle_that_holds_the_heading(walker):
     began = time.monotonic()
-    assert _go(walker, "forward").startswith("Walking forward at 0.3 m/s for up to 0.3 s")
+    assert _go(walker, "forward").startswith("Walking forward at 0.4 m/s for up to 0.3 s")
     assert _go(walker, "left").startswith("Walking left at 0.2 rad/s for up to 0.3 s")
     _go(walker, "forward")
     time.sleep(0.8)
@@ -3126,7 +3127,7 @@ def test_walk_forward_is_a_slow_walk_for_one_burst_then_idle_that_holds_the_head
     assert walking, "no slow-walk message arrived"
     assert all(t < 0.3 + GAP_BOUND_S for t, _ in walking)  # never past the burst
     for _, (_, movement, facing, speed) in walking:
-        assert speed == pytest.approx(0.30)  # walk_speed's default, not the tracker's 0.20
+        assert speed == pytest.approx(0.40)  # walk_speed's default, not the tracker's 0.20
         assert movement == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
         assert facing == pytest.approx((math.cos(0.1), math.sin(0.1), 0.0), abs=1e-5)
     mode, movement, facing, speed = sent[-1][1]  # then it stands, facing where it faces
@@ -3327,7 +3328,7 @@ def test_walk_is_refused_before_engage_and_for_an_unknown_direction(kit, tool_tr
     ("mode", "movement", "facing", "speed"),
     [
         (2, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # a faster gait
-        (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.31),  # too fast
+        (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.41),  # too fast
         (1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.05),  # too slow for the planner's walk
         (1, (0.5, 0.0, 0.0), (1.0, 0.0, 0.0), 0.1),  # movement is not a unit vector
         (1, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0), 0.1),  # movement is not horizontal
@@ -3356,11 +3357,11 @@ def test_the_walk_speed_is_the_configured_one_and_its_bounds_are_checked(kit, to
         assert all(
             movement == pytest.approx((-1.0, 0.0, 0.0), abs=1e-5) for _, movement, _, _ in walking
         )
-    for speed in (0.05, 0.31):
+    for speed in (0.05, 0.41):
         with pytest.raises(ValueError):
             SonicMotionPlayerConfig(walk_speed=speed)
     hands = [0.0] * 7
-    encode_planner_motion(1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.3, hands, hands)
+    encode_planner_motion(1, (1.0, 0.0, 0.0), (1.0, 0.0, 0.0), 0.4, hands, hands)
 
 
 # ---------------------------------------------------------------- the way into the start pose
@@ -3729,7 +3730,10 @@ def test_hand_pose_unknown_value_is_refused(kit: Path) -> None:
 
 def test_hands_and_idle_are_computed_from_the_config_not_set_in_init(kit: Path) -> None:
     for name in ("_hands", "_idle"):  # nothing for an early tick to miss while __init__ runs
-        assert isinstance(SonicMotionPlayer.__dict__[name], functools.cached_property)
+        # The Executor holds them (the player is its subclass): look them up through the MRO.
+        assert isinstance(
+            inspect.getattr_static(SonicMotionPlayer, name), functools.cached_property
+        )
     with _bare(kit, hand_pose="fist") as module:
         assert module._hands == (list(HAND_DEFAULT["left"]), list(HAND_DEFAULT["right"]))
     with _bare(kit) as module:

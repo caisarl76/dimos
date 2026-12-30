@@ -30,10 +30,13 @@ import time
 from typing import Any, Protocol
 
 from dimos.agents.annotation import skill
+from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
+from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
+from dimos.robot.unitree.g1.sonic_navigation_frames import namespaced_frame
 from dimos.spec.utils import Spec
 
 # Bounds for one agent goal: about what an operator watches at once.
@@ -74,6 +77,14 @@ class SonicNavigationSkills(Module):
     config: SonicNavigationSkillsConfig
     _execution: SonicNavigationExecutionSpec
     _peer: SonicNavigationPeerStatusSpec
+
+    @rpc
+    def start(self) -> None:
+        # A Host's own environment can set this where the root's fleet validator cannot see it;
+        # after a heartbeat expiry an agent must not re-open a session (spec 6.8, no resume).
+        if is_hosted_rpc_name(self.config.rpc_name) and self.config.auto_begin_navigation:
+            raise RuntimeError("a hosted SonicNavigationSkills refuses auto_begin_navigation")
+        super().start()
 
     @skill
     def walk_to(self, forward_m: float, left_m: float = 0.0) -> str:
@@ -152,7 +163,7 @@ class SonicNavigationSkills(Module):
                 "The operator must begin one first."
             )
         goal = PoseStamped(
-            frame_id="base_link",
+            frame_id=namespaced_frame(self, "base_link"),
             position=Vector3(forward_m, left_m, 0.0),
             orientation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw)),
         )
