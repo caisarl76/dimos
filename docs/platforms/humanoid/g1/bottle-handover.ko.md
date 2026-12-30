@@ -95,7 +95,7 @@ OPENAI_API_KEY=<key>
 
 키를 이 문서, 스크립트, 셸 히스토리에 적지 않는다. 파일 모드는 `600`으로 둔다.
 
-TODO(user): `deploy`의 `uv sync`는 extras `agents`, `web`, `sonic-feedback`를 설치한다. PC2에서 `import dimos.robot.unitree.g1.handover.console`과 `import dimos.robot.unitree.g1.handover.module`이 되는지 확인한다. 패키지가 없어 import가 실패하면 추가할 extra의 이름을 적는다. 이 문서는 그 이름을 모른다.
+2026-12-30에 PC2에서 확인했다(커밋 `7f26c1f203`). `deploy`의 `uv sync`가 설치하는 extras `agents`, `web`, `sonic-feedback`로 충분하다. `import dimos.robot.unitree.g1.handover.console`과 `import dimos.robot.unitree.g1.handover.module`이 되고, 준비 자세 파일 2개도 로드된다.
 
 ## Start order
 

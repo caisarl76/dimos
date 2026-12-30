@@ -95,7 +95,7 @@ OPENAI_API_KEY=<key>
 
 Never write the key into this page, into a script, or into a shell history. Set the file mode to `600`.
 
-TODO(user): the `uv sync` of `deploy` installs the extras `agents`, `web` and `sonic-feedback`. Check on PC2 that `import dimos.robot.unitree.g1.handover.console` and `import dimos.robot.unitree.g1.handover.module` work. If an import fails for a missing package, name the extra to add. This page does not know it.
+Checked on PC2 on 2026-12-30 (commit `7f26c1f203`): the extras `agents`, `web` and `sonic-feedback` that the `uv sync` of `deploy` installs are enough. `import dimos.robot.unitree.g1.handover.console` and `import dimos.robot.unitree.g1.handover.module` work, and both ready-pose files load.
 
 ## Start order
 
