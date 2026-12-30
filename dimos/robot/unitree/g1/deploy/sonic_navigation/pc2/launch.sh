@@ -23,13 +23,14 @@
 #       standing in planner IDLE. Refuses when the install or this host is another robot.
 set -euo pipefail
 
-verify_root=/home/unitree/dimos-navigation-verify-20261009
+verify_root="${SONIC_NAV_VERIFY_ROOT:-/home/unitree/dimos-navigation-verify-20261009}"
 task="${SONIC_NAV_TASK_ROOT:-$verify_root/sonic-navigation-20261013}"
 sysfs_root="${SONIC_SYSFS_ROOT:-/sys}"  # overrides exist only for the offline launcher test
 proc_root="${SONIC_PROC_ROOT:-/proc}"
 package="$task/package"
 source_dir="$task/native/gear_sonic_deploy"
 container=dimos-g1-sonic-navigation-graph-20261013
+source "$(dirname "${BASH_SOURCE[0]}")/checks.sh"  # shared refusals; also used by fleet/host_start.sh
 source "$package/host.env"
 [[ " $(hostname -I) " == *" $PC2_HOST_IP "* ]] \
     || { echo "payload is for $PC2_HOST_IP, not this host ($(hostname -I))" >&2; exit 1; }
@@ -41,14 +42,6 @@ image_record="$task/provision/image-inspect.json"
 image=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[0]["Id"])' "$image_record" 2> /dev/null) \
     || { echo "No provisioned image record: $image_record" >&2; exit 1; }
 [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "Bad image ID in $image_record: $image" >&2; exit 1; }
-
-foreign_controllers() {  # SONIC controllers on this host that are not this task's binary
-    local pid ours
-    ours=$(readlink -f "$source_dir/target/release/g1_deploy_onnx_ref")
-    for pid in $(pgrep -f '(^|/)g1_deploy_onnx_ref([[:space:]]|$)' || true); do
-        [[ "$(readlink -f "$proc_root/$pid/exe" 2>/dev/null)" == "$ours" ]] || echo "$pid"
-    done
-}
 
 clocks_pinned() {  # unchanged rule from the pc2-proven launcher: the `sudo jetson_clocks` state
     local ok=true cpus=0 dir min max gpu="$sysfs_root/class/devfreq/17000000.gpu"
@@ -66,14 +59,6 @@ clocks_pinned() {  # unchanged rule from the pc2-proven launcher: the `sudo jets
         echo "GPU frequency controls not found: $gpu" >&2; ok=false
     fi
     [[ $ok == true ]]
-}
-
-verify_package() {
-    (cd "$package" && sha256sum --check --quiet manifest.sha256)
-    sha256sum --check --quiet "$verify_root/environment-before.sha256"
-    sha256sum --check --quiet "$package/shared-controllers.sha256"
-    sha256sum --check --quiet "$task/provision/controller.sha256"
-    (cd "$source_dir" && sha256sum --check --quiet "$package/models.sha256")
 }
 
 check_only() {  # $1: blocking issues tolerated (space separated)
@@ -182,19 +167,11 @@ case "$3" in
         # Navigation commands go through this graph: never from an install whose mount the
         # operator has not accepted. Only the installed mount; no full readiness probe here,
         # since the running SONIC controller would block it.
-        # The manifest-checked file is package/config/probe.json inside the payload.
-        python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1])).get("torso_to_sensor") is None)' \
-            "$package/package/config/probe.json" 2> /dev/null \
-            || { echo 'Refusing: this install has no accepted mount (package/config/probe.json torso_to_sensor). Install the payload assembled after mount acceptance.' >&2; exit 1; }
+        refuse_unaccepted_mount
         # Other controllers subscribe to 127.0.0.1:5556 by default, which the execution
         # owner binds: never start the graph beside a controller this task does not own.
-        foreign=$(foreign_controllers)
-        if [[ -n "$foreign" ]]; then
-            echo "Refusing to start: SONIC controller(s) not owned by this task: $foreign" >&2; exit 1
-        fi
-        if docker container inspect "$container" > /dev/null 2>&1; then
-            echo "Graph container already exists: $container" >&2; exit 1
-        fi
+        refuse_foreign_controllers
+        refuse_existing_container "$container"
         out="$task/runs/graph-$(date +%Y%m%d-%H%M%S)"
         mkdir -p "$out/journal"
         agentic="${3#graph}"

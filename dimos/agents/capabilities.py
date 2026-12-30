@@ -49,6 +49,16 @@ class _Hold(NamedTuple):
     token: str
 
 
+def _overlap(a: str, b: str) -> bool:
+    """One capability covers the other: the same name, or a plain name and a namespaced one of
+    it (`movement` and `g1_222/movement`). Two namespaces' own caps are apart, also nested
+    ones (`west/g1_222/movement` and `g1_222/movement`)."""
+    if a == b:
+        return True
+    plain, qualified = (a, b) if "/" not in a else (b, a)
+    return "/" not in plain and qualified.endswith(f"/{plain}")
+
+
 class CapabilityRegistry:
     """In-memory map of capability -> holding invocation.
 
@@ -66,6 +76,8 @@ class CapabilityRegistry:
 
     def __init__(self) -> None:
         self._holders: dict[str, _Hold] = {}
+        # Per taking-over token, the same-tool holds it replaced: `undo` gives them back.
+        self._replaced: dict[str, dict[str, _Hold]] = {}
         self._cond = threading.Condition()
 
     def acquire(
@@ -111,12 +123,41 @@ class CapabilityRegistry:
     ) -> tuple[str, str] | None:
         """Atomic check-and-set of `caps`; the caller must hold `self._cond`."""
         for cap in caps:
-            current = self._holders.get(cap)
-            if current is not None and current.tool_name != tool_name:
-                return (cap, current.tool_name)
+            for held, current in self._holders.items():
+                if _overlap(cap, held) and current.tool_name != tool_name:
+                    return (held, current.tool_name)
         for cap in caps:
+            previous = self._holders.get(cap)
+            if previous is not None and previous.token != token:
+                self._replaced.setdefault(token, {})[cap] = previous
             self._holders[cap] = _Hold(tool_name, token)
         return None
+
+    def undo(self, token: str) -> None:
+        """The invocation `token` started nothing: give each hold it took over back to the
+        invocation it replaced (still live: it never saw its token taken), and free the rest.
+        A newer takeover of `token`'s hold now replaces that earlier holder instead."""
+        with self._cond:
+            self._undo_locked(token)
+            self._cond.notify_all()
+
+    def _undo_locked(self, token: str) -> None:
+        replaced = self._replaced.pop(token, {})
+        for cap, hold in list(self._holders.items()):
+            if hold.token == token:
+                if cap in replaced:
+                    self._holders[cap] = replaced[cap]
+                else:
+                    del self._holders[cap]
+        for t, holds in list(self._replaced.items()):
+            for cap, hold in list(holds.items()):
+                if hold.token == token:
+                    if cap in replaced:
+                        holds[cap] = replaced[cap]
+                    else:
+                        del holds[cap]
+            if not holds:
+                del self._replaced[t]
 
     def release_by_token(self, token: str) -> list[str]:
         """Release every capability whose current holder matches `token`.
@@ -126,11 +167,28 @@ class CapabilityRegistry:
         `acquire` so they can re-attempt.
         """
         with self._cond:
-            released = [cap for cap, h in self._holders.items() if h.token == token]
-            for cap in released:
-                del self._holders[cap]
+            released = self._release_locked(token)
             if released:
                 self._cond.notify_all()
+        return released
+
+    def _release_locked(self, token: str) -> list[str]:
+        released = [cap for cap, h in self._holders.items() if h.token == token]
+        for cap in released:
+            del self._holders[cap]
+        # An ended invocation is nothing to give a hold back to, nor are the ones its hold
+        # replaced: one stream rebound to each newer token ends with the newest only
+        # (review R10-5).
+        ended = [token]
+        while ended:
+            for hold in self._replaced.pop(ended.pop(), {}).values():
+                ended.append(hold.token)
+        for t, holds in list(self._replaced.items()):
+            for cap, hold in list(holds.items()):
+                if hold.token == token:
+                    del holds[cap]
+            if not holds:
+                del self._replaced[t]
         return released
 
     def snapshot(self) -> dict[str, str]:

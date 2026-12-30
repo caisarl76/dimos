@@ -101,6 +101,7 @@ class HostDaemon:
         self._failed: dict[str, str] = {}
         self._lock = threading.RLock()
         self._closing = False
+        self._accepted_run_id: str | None = None
         self._pool = ZenohSessionPool()
 
     @property
@@ -172,10 +173,10 @@ class HostDaemon:
         for run_id in run_ids:
             if self._root_alive(run_id):
                 lost.pop(run_id, None)
-            elif (
-                time.monotonic() - lost.setdefault(run_id, time.monotonic())
-                >= self.config.run_loss_grace
-            ):
+            elif run_id not in lost:
+                lost[run_id] = time.monotonic()
+                logger.info("Blueprint root not seen", run_id=run_id)
+            elif time.monotonic() - lost[run_id] >= self.config.run_loss_grace:
                 logger.warning("Blueprint root gone, stopping its run", run_id=run_id)
                 lost.pop(run_id)
                 self._stop_run(run_id)
@@ -230,10 +231,21 @@ class HostDaemon:
 
         with self._lock:
             self._refresh_locked()
+            if self.config.single_run and self._accepted_run_id is not None:
+                if (
+                    fragment.run_id != self._accepted_run_id
+                    or fragment.run_id not in self._deployments
+                ):
+                    raise RuntimeError(
+                        f"Host {self.config.name} accepts one run per start; "
+                        f"it took {self._accepted_run_id}"
+                    )
             if fragment.run_id in self._deployments:
                 return self._status_locked(fragment.run_id)
             if self._closing:
                 raise RuntimeError(f"Host {self.host_id} is shutting down")
+            if self.config.single_run:
+                self._accepted_run_id = fragment.run_id
 
             log_dir = self._log_root / fragment.run_id
             log_dir.mkdir(parents=True, exist_ok=True)

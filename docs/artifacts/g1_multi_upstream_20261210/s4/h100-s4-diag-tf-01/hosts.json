@@ -1,0 +1,42 @@
+{
+  "222": {
+    "ip": "192.168.0.222",
+    "peer_endpoint": "tcp://127.0.0.1:17104",
+    "cloud_bind": "tcp://127.0.0.1:17201",
+    "state_bind": "tcp://127.0.0.1:17202",
+    "reference_bind": "tcp://127.0.0.1:18556",
+    "feedback_endpoint": "tcp://127.0.0.1:18557",
+    "network_interface": "lo",
+    "dds_domain": 1,
+    "journal_dir": "/home/jihun/g1-fleet-evidence/s4/s4-diag-tf-01/r222/sessions",
+    "torso_to_sensor": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ]
+  },
+  "224": {
+    "ip": "192.168.0.224",
+    "peer_endpoint": "tcp://127.0.0.1:17105",
+    "cloud_bind": "tcp://127.0.0.1:17211",
+    "state_bind": "tcp://127.0.0.1:17212",
+    "reference_bind": "tcp://127.0.0.1:18656",
+    "feedback_endpoint": "tcp://127.0.0.1:18657",
+    "network_interface": "lo",
+    "dds_domain": 2,
+    "journal_dir": "/home/jihun/g1-fleet-evidence/s4/s4-diag-tf-01/r224/sessions",
+    "torso_to_sensor": [
+      0.0002835,
+      3e-05,
+      0.41618,
+      0.9997985784932998,
+      1.2289293145202804e-18,
+      -0.020069938783589012,
+      6.122000644719466e-17
+    ]
+  }
+}

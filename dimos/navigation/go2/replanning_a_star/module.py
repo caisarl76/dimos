@@ -15,7 +15,6 @@
 import os
 from typing import Any
 
-from dimos_lcm.std_msgs import Bool, String
 from pydantic import Field
 from reactivex.disposable import Disposable
 
@@ -28,6 +27,8 @@ from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.nav_msgs.OccupancyGrid import OccupancyGrid
 from dimos.msgs.nav_msgs.Odometry import Odometry
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Bool import Bool
+from dimos.msgs.raw.std_msgs.String import String
 from dimos.navigation.base import NavigationInterface, NavigationState
 from dimos.navigation.go2.replanning_a_star.global_planner import GlobalPlanner
 from dimos.utils.logging_config import setup_logger
@@ -43,6 +44,9 @@ class ReplanningAStarPlannerConfig(ModuleConfig):
     robot_width: float = Field(default_factory=lambda m: m["g"].robot_width)
     robot_rotation_diameter: float = Field(default_factory=lambda m: m["g"].robot_rotation_diameter)
     nerf_speed: float = 1.0
+    # Apply the Go2 simulation tuning (0.8 rad/s rotation floor, 1.0 m stuck threshold) when
+    # global simulation is on.
+    simulation_tuning: bool = True
 
 
 class ReplanningAStarPlanner(Module, NavigationInterface):
@@ -70,7 +74,7 @@ class ReplanningAStarPlanner(Module, NavigationInterface):
             robot_width=self.config.robot_width,
             robot_rotation_diameter=self.config.robot_rotation_diameter,
             nerf_speed=self.config.nerf_speed,
-            simulation=bool(self.config.g.simulation),
+            simulation=bool(self.config.g.simulation) and self.config.simulation_tuning,
             min_angular_velocity=self.config.min_angular_velocity,
             initial_rotation_tolerance=self.config.initial_rotation_tolerance,
         )

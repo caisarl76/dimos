@@ -1,0 +1,9 @@
+{"mark": "r222 begin diag", "monotonic": 23061705.671767086, "wall": 1796973524.828838}
+{"mark": "event session-end-222", "monotonic": 23061710.92403441, "wall": 1796973530.0811038}
+{"mark": "event nothing", "monotonic": 23061728.943650585, "wall": 1796973548.10072}
+{"mark": "event recorders-stop", "monotonic": 23061746.969785232, "wall": 1796973566.1268547}
+{"mark": "r224 begin diag", "monotonic": 23061764.988204017, "wall": 1796973584.1452734}
+{"mark": "event session-end-224", "monotonic": 23061769.931613807, "wall": 1796973589.088683}
+{"mark": "r222 begin diag", "monotonic": 23061787.961907744, "wall": 1796973607.1189768}
+{"mark": "event session-end-222-again", "monotonic": 23061792.927742537, "wall": 1796973612.0848117}
+{"mark": "event nothing-again", "monotonic": 23061810.945568267, "wall": 1796973630.1026375}

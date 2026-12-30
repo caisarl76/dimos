@@ -33,6 +33,7 @@ from dimos.hosted.fragment import (
     RemoteModuleReference,
 )
 from dimos.protocol.service.zenohservice import LOOPBACK_INTERFACE
+from dimos.utils.safe_thread_map import safe_thread_map
 
 
 def _spawn_sleeper() -> None:
@@ -538,6 +539,23 @@ def test_a_watch_tick_reaps_an_exited_fragment(host_setup: dict[str, Any]) -> No
     assert daemon.status(fragment.run_id).error == "Deployment process exited with code 3"
 
 
+def test_the_first_poll_without_the_root_is_logged_once(
+    host_setup: dict[str, Any], mocker: MockerFixture
+) -> None:
+    daemon = host_setup["daemon"]
+    fragment = host_setup["fragment"]
+    daemon.start(fragment)
+    mocker.patch.object(daemon, "_root_alive", return_value=False)
+    info = mocker.patch("dimos.hosted.daemon.logger.info")
+    lost: dict[str, float] = {}
+
+    daemon._watch_tick(lost)
+    daemon._watch_tick(lost)
+
+    assert [call.args[0] for call in info.call_args_list] == ["Blueprint root not seen"]
+    assert daemon.describe().active_run_ids == (fragment.run_id,)  # inside the grace period
+
+
 def test_a_run_stops_once_its_root_is_gone_across_linked_routers(
     host_setup: dict[str, Any], tmp_path: Path
 ) -> None:
@@ -658,3 +676,113 @@ def test_a_shutdown_during_a_start_in_flight_is_prompt_and_leaves_no_fragment(
     assert outcome["status"].state == "absent"
     root.stop()
     pool.close_all()
+
+
+def _make_daemon(tmp_path: Path, mocker: MockerFixture, single_run: bool) -> tuple[HostDaemon, Any]:
+    ready = mocker.MagicMock()
+    ready.poll.return_value = True
+    ready.recv.return_value = (True, None)
+    pids = iter(range(5000, 6000))
+
+    def new_process(*args: Any, **kwargs: Any) -> Any:
+        process = mocker.MagicMock(pid=next(pids), exitcode=None)
+        process.is_alive.return_value = True
+        return process
+
+    context = mocker.MagicMock()
+    context.Pipe.return_value = (ready, mocker.MagicMock())
+    context.Process.side_effect = new_process
+    mocker.patch("dimos.hosted.daemon.multiprocessing.get_context", return_value=context)
+    mocker.patch("dimos.hosted.daemon.psutil.Process").return_value.children.return_value = []
+    daemon = HostDaemon(
+        HostConfig(name="lab-host", single_run=single_run),
+        host_id="host-1",
+        revision="revision-1",
+        log_root=tmp_path,
+    )
+    daemon.test_context = context  # type: ignore[attr-defined]
+    daemon.test_ready = ready  # type: ignore[attr-defined]
+    return daemon, context
+
+
+def _fragment_for(run_id: str) -> HostFragment:
+    return HostFragment(run_id, "host-1", "revision-1", b"serialized blueprint")
+
+
+@pytest.fixture
+def single_run_daemon(tmp_path: Path, mocker: MockerFixture) -> HostDaemon:
+    return _make_daemon(tmp_path, mocker, True)[0]
+
+
+def _try(fn: Any, arg: Any) -> str | None:
+    """The error's type name, not the error: safe_thread_map treats a returned exception as a failure."""
+    try:
+        fn(arg)
+    except Exception as exc:
+        return type(exc).__name__
+    return None
+
+
+def test_single_run_refuses_other_run(single_run_daemon: HostDaemon) -> None:
+    single_run_daemon.start(_fragment_for("run-a"))
+    with pytest.raises(
+        RuntimeError, match="Host lab-host accepts one run per start; it took run-a"
+    ):
+        single_run_daemon.start(_fragment_for("run-b"))
+    assert single_run_daemon.status("run-a").state == "running"
+
+
+def test_single_run_same_id_retry_is_deduplicated(single_run_daemon: HostDaemon) -> None:
+    single_run_daemon.start(_fragment_for("run-a"))
+    pid = single_run_daemon._deployments["run-a"].process.pid
+    single_run_daemon.start(_fragment_for("run-a"))
+    assert single_run_daemon._deployments["run-a"].process.pid == pid
+    assert single_run_daemon._process_context.Process.call_count == 1
+    assert single_run_daemon.describe().active_run_ids == ("run-a",)
+
+
+def test_single_run_refuses_after_run_ended(single_run_daemon: HostDaemon) -> None:
+    single_run_daemon.start(_fragment_for("run-a"))
+    single_run_daemon.stop("run-a")
+    for run_id in ("run-a", "run-c"):
+        with pytest.raises(RuntimeError, match="accepts one run"):
+            single_run_daemon.start(_fragment_for(run_id))
+
+
+def test_single_run_concurrent_starts_one_wins(tmp_path: Path, mocker: MockerFixture) -> None:
+    daemon, context = _make_daemon(tmp_path, mocker, True)
+    refused = threading.Event()
+    # Both threads reach the lock before either enters it, so a check outside the lock fails.
+    lock, both_at_lock, arrived = daemon._lock, threading.Barrier(2), threading.local()
+
+    class GatedLock:
+        def __enter__(self) -> Any:
+            if not getattr(arrived, "once", False):
+                arrived.once = True
+                both_at_lock.wait(5)
+            return lock.__enter__()
+
+        def __exit__(self, *exc: Any) -> Any:
+            return lock.__exit__(*exc)
+
+    daemon._lock = GatedLock()  # type: ignore[assignment]
+    # The winner waits for readiness with the lock released; hold it there until the
+    # other start has been refused, so the two starts really overlap.
+    daemon.test_ready.poll.side_effect = lambda timeout: refused.wait(5) or True
+
+    def start(run_id: str) -> str | None:
+        error = _try(daemon.start, _fragment_for(run_id))
+        if error is not None:
+            refused.set()
+        return error
+
+    results = safe_thread_map(["run-a", "run-b"], start)
+    assert sorted(r for r in results if r) == ["RuntimeError"]
+    assert context.Process.call_count == 1
+
+
+def test_default_keeps_upstream_behavior(tmp_path: Path, mocker: MockerFixture) -> None:
+    daemon, _ = _make_daemon(tmp_path, mocker, False)
+    daemon.start(_fragment_for("run-a"))
+    daemon.start(_fragment_for("run-b"))
+    assert set(daemon.describe().active_run_ids) == {"run-a", "run-b"}

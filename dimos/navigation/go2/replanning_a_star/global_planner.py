@@ -16,7 +16,6 @@ import math
 from threading import Event, RLock, Thread, current_thread
 import time
 
-from dimos_lcm.std_msgs import Bool
 import numpy as np
 from reactivex import Subject
 from reactivex.disposable import CompositeDisposable
@@ -25,14 +24,17 @@ from dimos.constants import DEFAULT_THREAD_JOIN_TIMEOUT
 from dimos.core.resource import Resource
 from dimos.mapping.occupancy.path_resampling import smooth_resample_path
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
+from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
 from dimos.msgs.geometry_msgs.Vector3 import Vector3
 from dimos.msgs.nav_msgs.OccupancyGrid import CostValues, OccupancyGrid
 from dimos.msgs.nav_msgs.Path import Path
+from dimos.msgs.raw.std_msgs.Bool import Bool
 from dimos.navigation.base import NavigationState
 from dimos.navigation.go2.replanning_a_star.goal_validator import find_safe_goal
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner, StopMessage
 from dimos.navigation.go2.replanning_a_star.min_cost_astar import min_cost_astar
+from dimos.navigation.go2.replanning_a_star.module_spec import TURN_FRAME
 from dimos.navigation.go2.replanning_a_star.navigation_map import NavigationMap
 from dimos.navigation.go2.replanning_a_star.position_tracker import PositionTracker
 from dimos.navigation.go2.replanning_a_star.replan_limiter import ReplanLimiter
@@ -41,6 +43,7 @@ from dimos.utils.trigonometry import angle_diff
 
 logger = setup_logger()
 NO_PATH = "GlobalPlanner: no path found to the goal"
+MOVED_OFF_TURN = "GlobalPlanner: the robot moved off its turn in place"
 
 
 class GlobalPlanner(Resource):
@@ -52,6 +55,8 @@ class GlobalPlanner(Resource):
     _plan_id: int = 0
     _goal_reached: bool = False
     _goal_cancel_reason: str | None = None
+    # The current goal was at the robot when it came: a turn in place, on every replan.
+    _goal_is_turn: bool = False
     _goal_cancelled: bool = False
     _thread: Thread | None = None
 
@@ -156,15 +161,39 @@ class GlobalPlanner(Resource):
         self._navigation_map_near.update(msg)
 
     def handle_goal_request(self, goal: PoseStamped) -> None:
+        """A goal in the map frame. A TURN_FRAME goal at offset zero is a turn in place
+        by `goal`'s yaw, placed at the planner's own latest pose."""
         logger.info("Got new goal", goal=str(goal))
         with self._lock:
+            current_odom = self._current_odom
+            turn = goal.frame_id == TURN_FRAME and math.hypot(goal.x, goal.y) < 1e-6
+            if turn and current_odom is None:
+                self._current_goal = goal
+                self.cancel_goal(reason="GlobalPlanner: missing odometry", failed=True)
+                return
+            if turn and current_odom is not None:
+                goal = PoseStamped(
+                    ts=goal.ts,
+                    frame_id=current_odom.frame_id,
+                    position=current_odom.position,
+                    orientation=Quaternion.from_euler(
+                        Vector3(
+                            0.0,
+                            0.0,
+                            current_odom.orientation.euler[2] + goal.orientation.euler[2],
+                        )
+                    ),
+                )
             self._current_goal = goal
             self._goal_reached = False
             self._goal_cancel_reason = None
             self._goal_cancelled = False
             self._no_path_since = None
             self._replan_limiter.reset()
-            current_odom = self._current_odom
+            self._goal_is_turn = turn or (
+                current_odom is not None
+                and _planar_distance(goal.position, current_odom.position) < self._goal_tolerance
+            )
             plan_id = self._begin_plan()
         self._plan_path(plan_id, goal, current_odom)
 
@@ -278,6 +307,9 @@ class GlobalPlanner(Resource):
             if not current_goal or not current_odom:
                 continue
 
+            if self._cancel_moved_turn(current_goal, current_odom):
+                continue
+
             if no_path_since is not None:
                 if time.perf_counter() - last_stuck_check >= self._no_path_retry_period:
                     self._retry_no_path(plan_id)
@@ -348,6 +380,10 @@ class GlobalPlanner(Resource):
 
         self.path.on_next(Path())
 
+        with self._lock:
+            current_goal, current_odom = self._current_goal, self._current_odom
+        if current_goal and current_odom and self._cancel_moved_turn(current_goal, current_odom):
+            return
         if stop_message == "arrived":
             logger.info("Arrived at goal.")
             self.cancel_goal(arrived=True, reason="GlobalPlanner: goal reached")
@@ -369,6 +405,9 @@ class GlobalPlanner(Resource):
                 return
 
             logger.info("Replanning.", attempt=self._replan_limiter.get_attempt())
+            # Before the arrival shortcut, whose 0.5 m would accept the turn.
+            if self._cancel_moved_turn(current_goal, current_odom):
+                return
             if (
                 _planar_distance(current_goal.position, current_odom.position)
                 < self._replan_goal_tolerance
@@ -448,9 +487,20 @@ class GlobalPlanner(Resource):
             logger.warning("Cannot handle goal request.", reason=reason)
             return reason
 
-        safe_goal = self._find_safe_goal(current_goal.position)
+        if self._goal_is_turn:
+            # A turn in place stays at the robot and never walks. The safe-goal search
+            # would move it up to _safe_goal_tolerance away when an obstacle is near.
+            if _planar_distance(current_goal.position, current_odom.position) >= (
+                self._goal_tolerance
+            ):
+                return MOVED_OFF_TURN
+            if not self._has_room_to_turn(current_odom.position):
+                return "GlobalPlanner: no room to turn in place"
+            safe_goal: Vector3 | None = current_odom.position
+        else:
+            safe_goal = self._find_safe_goal(current_goal.position)
 
-        if not safe_goal:
+        if safe_goal is None:  # a Vector3 at (0, 0, 0) is falsy
             logger.warning(
                 "No safe goal found.", x=round(current_goal.x, 3), y=round(current_goal.y, 3)
             )
@@ -517,6 +567,35 @@ class GlobalPlanner(Resource):
         disc = (rows - center_y) ** 2 + (columns - center_x) ** 2 <= cells**2
         clearable = disc & (region >= CostValues.OCCUPIED) & (binary_region < CostValues.OCCUPIED)
         region[clearable] = CostValues.OCCUPIED - 1
+
+    def _cancel_moved_turn(self, goal: PoseStamped, odom: PoseStamped) -> bool:
+        """A turn in place whose robot moved off the spot fails: never walk back, never
+        accept it as reached."""
+        with self._lock:
+            if self._current_goal is not goal or not self._goal_is_turn:
+                return False
+            if _planar_distance(goal.position, odom.position) < self._goal_tolerance:
+                return False
+            self.cancel_goal(reason=MOVED_OFF_TURN, failed=True)
+            return True
+
+    def _has_room_to_turn(self, position: Vector3) -> bool:
+        """No observed obstacle within the safe-goal clearance (rotation_diameter/2).
+        Unknown cells do not count, as for a walking goal."""
+        costmap = self._navigation_map.binary_costmap
+        center = costmap.world_to_grid(position)  # fractional cells
+        radius = self._safe_goal_clearance / costmap.resolution
+        r = int(np.ceil(radius)) + 1
+        cx, cy = int(center.x), int(center.y)
+        height, width = costmap.grid.shape
+        y0, y1 = max(0, cy - r), min(height, cy + r + 1)
+        x0, x1 = max(0, cx - r), min(width, cx + r + 1)
+        rows, columns = np.ogrid[y0:y1, x0:x1]
+        # From the robot to the nearest point of each cell.
+        dx = np.maximum(np.maximum(columns - center.x, center.x - (columns + 1)), 0.0)
+        dy = np.maximum(np.maximum(rows - center.y, center.y - (rows + 1)), 0.0)
+        within = dx**2 + dy**2 <= radius**2 + 1e-6  # 0.3 / 0.05 is 5.999...
+        return not bool((costmap.grid[y0:y1, x0:x1][within] >= CostValues.OCCUPIED).any())
 
     def _find_safe_goal(self, goal: Vector3) -> Vector3 | None:
         costmap = self._navigation_map.binary_costmap

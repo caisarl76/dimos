@@ -1,0 +1,22 @@
+{
+  "222": {
+    "ip": "192.168.0.222",
+    "peer_endpoint": "tcp://127.0.0.1:17104",
+    "cloud_bind": "tcp://127.0.0.1:17201",
+    "state_bind": "tcp://127.0.0.1:17202",
+    "reference_bind": "tcp://127.0.0.1:18556",
+    "feedback_endpoint": "tcp://127.0.0.1:18557",
+    "network_interface": "lo",
+    "dds_domain": 1
+  },
+  "224": {
+    "ip": "192.168.0.224",
+    "peer_endpoint": "tcp://127.0.0.1:17105",
+    "cloud_bind": "tcp://127.0.0.1:17211",
+    "state_bind": "tcp://127.0.0.1:17212",
+    "reference_bind": "tcp://127.0.0.1:18656",
+    "feedback_endpoint": "tcp://127.0.0.1:18657",
+    "network_interface": "lo",
+    "dds_domain": 2
+  }
+}

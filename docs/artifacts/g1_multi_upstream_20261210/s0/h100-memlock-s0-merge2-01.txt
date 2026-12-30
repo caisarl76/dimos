@@ -1,0 +1,2 @@
+# docker exec dimos-a2-s0-merge2-01 (image 20261210b), ~120 s after start
+# pids 497-500: dimos .venv python workers, Max locked memory soft/hard = 536870912 536870912 (512 MiB)

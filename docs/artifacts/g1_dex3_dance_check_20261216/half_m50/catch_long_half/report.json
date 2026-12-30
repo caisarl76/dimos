@@ -1,0 +1,2073 @@
+{
+  "dance": "catch_long_half",
+  "verdict": "PASS",
+  "time": "2026-12-17T15:54:26+09:00",
+  "margin": 0.05,
+  "accept_margin": 0.05,
+  "pull_back": false,
+  "smallest_margin": 0.03,
+  "fidelity_min_margin_m": 0.043019730515403344,
+  "clearance_overestimate_m": 0.01603,
+  "fidelity": {
+    "cmd": "badhit_test_cmd.npz",
+    "passed": true,
+    "accepted": null,
+    "fingertip_path_rms_m": {
+      "left": 0.011309471281710198,
+      "right": 0.010935926500269377
+    },
+    "fingertip_path_p99_m": {
+      "left": 0.03301973051540334,
+      "right": 0.03214205678375258
+    },
+    "fingertip_path_max_m": {
+      "left": 0.0563273930573221,
+      "right": 0.04384398148196361
+    }
+  },
+  "window_delay": 1,
+  "profiles": [
+    {
+      "hand": "default",
+      "hand_mass_kg": null,
+      "finger_kp": 1.5,
+      "finger_kd": 0.1,
+      "mass_overrides": {},
+      "kp_scale": 1.0,
+      "kd_scale": 1.0,
+      "hand_pose": "open"
+    },
+    {
+      "hand": "dex3",
+      "hand_mass_kg": 0.71,
+      "finger_kp": 1.5,
+      "finger_kd": 0.1,
+      "mass_overrides": {},
+      "kp_scale": 1.0,
+      "kd_scale": 1.0,
+      "hand_pose": "fist"
+    }
+  ],
+  "knobs": {
+    "mass_overrides": {},
+    "kp_scale": 1.0,
+    "kd_scale": 1.0
+  },
+  "hashes": {
+    "g1_29dof.xml": "439c1ec0806583d73b492da9484b0cb9e9eae215e0d9506e3c2fa69016733532",
+    "scene_43dof.xml": "274e7b3755dc1eedcf210af54d1c97749f31457d77ae2c499ec234e804065b21",
+    "g1_29dof_with_hand.xml": "58c82f77753db54f8a6ca0a8e020e142b015d8587db6cfc442f9a75f2bc444c6",
+    "model_encoder.onnx": "fb97de22819b2057b41459802128d91723d91a25f0ad73e7bfc41a9cf8365bae",
+    "model_decoder.onnx": "34bae8570d4a4421a5391a5c2befd745d4a02d182ec539e5f9da44c091c67509",
+    "planner_sonic.onnx": "39b553e197f62f077975ba38512bc04781a3fc37c2af7c6756e04629f760edea"
+  },
+  "cases": {
+    "1": {
+      "valid": true,
+      "fell": false,
+      "hand_stretches": 22,
+      "idle_stretches": 4,
+      "finger_err_max": 0.0,
+      "finger_err_free_max": 0.0,
+      "finger_speed_max": 0.0,
+      "floor_stretches": 0,
+      "diag_stretches": 12,
+      "min_gap_m": 0.013506465568624266,
+      "real_contact": false,
+      "max_sat": 0.0,
+      "inner_hand_contacts": 0,
+      "min_stretch_gap_m": 0.013506465568624266,
+      "stretches": [
+        {
+          "kind": "left_hand-body",
+          "step0": 5155,
+          "step1": 5182,
+          "phase": "play",
+          "frame0": 355,
+          "frame1": 357,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.040894394717539216,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-body",
+          "step0": 7776,
+          "step1": 7833,
+          "phase": "play",
+          "frame0": 551,
+          "frame1": 555,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.016947566748215955,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-body",
+          "step0": 8301,
+          "step1": 8329,
+          "phase": "play",
+          "frame0": 590,
+          "frame1": 593,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04022276221471972,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-body",
+          "step0": 8792,
+          "step1": 8842,
+          "phase": "play",
+          "frame0": 627,
+          "frame1": 631,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.033461309340374036,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 1903,
+          "step1": 1933,
+          "phase": "play",
+          "frame0": 111,
+          "frame1": 113,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04910826953070477,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 2258,
+          "step1": 2331,
+          "phase": "play",
+          "frame0": 137,
+          "frame1": 143,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04318204210763554,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 2605,
+          "step1": 2765,
+          "phase": "play",
+          "frame0": 163,
+          "frame1": 175,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.043645354744611356,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 2819,
+          "step1": 2850,
+          "phase": "play",
+          "frame0": 179,
+          "frame1": 182,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04730676517195786,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 3178,
+          "step1": 3183,
+          "phase": "play",
+          "frame0": 206,
+          "frame1": 207,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.049726378041060185,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 4797,
+          "step1": 4875,
+          "phase": "play",
+          "frame0": 328,
+          "frame1": 334,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.043042475415844376,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 5833,
+          "step1": 5924,
+          "phase": "play",
+          "frame0": 405,
+          "frame1": 412,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.03881574064054473,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 7611,
+          "step1": 7683,
+          "phase": "play",
+          "frame0": 539,
+          "frame1": 544,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.013506465568624266,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 8160,
+          "step1": 8189,
+          "phase": "play",
+          "frame0": 580,
+          "frame1": 582,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.0424200809497717,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 1961,
+          "step1": 1971,
+          "phase": "play",
+          "frame0": 115,
+          "frame1": 116,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.048359173538335576,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 2216,
+          "step1": 2225,
+          "phase": "play",
+          "frame0": 134,
+          "frame1": 135,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.046175682241005225,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 2531,
+          "step1": 2556,
+          "phase": "play",
+          "frame0": 158,
+          "frame1": 160,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.04385465589999032,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 2652,
+          "step1": 2706,
+          "phase": "play",
+          "frame0": 167,
+          "frame1": 171,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.02613551946513086,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 4231,
+          "step1": 4249,
+          "phase": "play",
+          "frame0": 285,
+          "frame1": 287,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.03999993563226868,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 5228,
+          "step1": 5231,
+          "phase": "play",
+          "frame0": 360,
+          "frame1": 360,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.04955207672717785,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 6113,
+          "step1": 6144,
+          "phase": "play",
+          "frame0": 426,
+          "frame1": 429,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.03133817042376815,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-left_arm",
+          "step0": 2692,
+          "step1": 2704,
+          "phase": "play",
+          "frame0": 170,
+          "frame1": 171,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "left_wrist_pitch_link"
+          ],
+          "min_gap_m": 0.04828118260859291,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-left_arm",
+          "step0": 3200,
+          "step1": 3252,
+          "phase": "play",
+          "frame0": 208,
+          "frame1": 212,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "left_wrist_pitch_link"
+          ],
+          "min_gap_m": 0.037319993182517636,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 0,
+          "step1": 8,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -1.0497784726763938e-05,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 14590,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -8.891824401911087e-05,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 0,
+          "step1": 7,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0002251339948150559,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 14601,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0014614168367123477,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 0,
+          "step1": 8,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.022748214983935835,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 1748,
+          "step1": 1798,
+          "phase": "play",
+          "frame0": 99,
+          "frame1": 103,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.042383346994494274,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 5148,
+          "step1": 5192,
+          "phase": "play",
+          "frame0": 354,
+          "frame1": 357,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.034993647578801114,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 10731,
+          "step1": 10767,
+          "phase": "play",
+          "frame0": 773,
+          "frame1": 775,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_pitch_link"
+          ],
+          "min_gap_m": 0.042054319594439955,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 14582,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.019743665062285084,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 0,
+          "step1": 8,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.007672778031201539,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 4330,
+          "step1": 4334,
+          "phase": "play",
+          "frame0": 293,
+          "frame1": 293,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04994795103324976,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 4795,
+          "step1": 4833,
+          "phase": "play",
+          "frame0": 328,
+          "frame1": 330,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.041625080878537044,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 7294,
+          "step1": 7517,
+          "phase": "play",
+          "frame0": 515,
+          "frame1": 532,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.025759809567760316,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 7640,
+          "step1": 7650,
+          "phase": "play",
+          "frame0": 541,
+          "frame1": 542,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.0488777927407269,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 8674,
+          "step1": 8825,
+          "phase": "play",
+          "frame0": 618,
+          "frame1": 630,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.03741347486019963,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 14600,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.002834934774001295,
+          "real_contact": false,
+          "idle": false
+        }
+      ],
+      "fps": 15.0,
+      "kind_min_gap_m": {
+        "left_hand-body": 0.016947566748215955,
+        "right_hand-body": 0.013506465568624266,
+        "left_hand-right_hand": 0.02613551946513086,
+        "left_hand-right_arm": 0.05285642957685107,
+        "right_hand-left_arm": 0.037319993182517636,
+        "left_hand-hip": 0.05022536068134602,
+        "right_hand-hip": 0.057632101045116874
+      }
+    },
+    "2": {
+      "valid": true,
+      "fell": false,
+      "hand_stretches": 30,
+      "idle_stretches": 4,
+      "finger_err_max": 0.05825401530398548,
+      "finger_err_free_max": 0.057326329769440104,
+      "finger_speed_max": 0.5107271996162261,
+      "floor_stretches": 0,
+      "diag_stretches": 13,
+      "min_gap_m": 0.0012612956756369988,
+      "real_contact": false,
+      "max_sat": 0.0,
+      "inner_hand_contacts": 0,
+      "min_stretch_gap_m": 0.0012612956756369988,
+      "stretches": [
+        {
+          "kind": "left_hand-body",
+          "step0": 5154,
+          "step1": 5184,
+          "phase": "play",
+          "frame0": 354,
+          "frame1": 357,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04009994608454725,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-body",
+          "step0": 7778,
+          "step1": 7833,
+          "phase": "play",
+          "frame0": 551,
+          "frame1": 555,
+          "bodies": [
+            "left_hand_index_1_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.02160532848717919,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-body",
+          "step0": 8795,
+          "step1": 8831,
+          "phase": "play",
+          "frame0": 628,
+          "frame1": 630,
+          "bodies": [
+            "left_hand_index_0_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04177861359367605,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 3172,
+          "step1": 3198,
+          "phase": "play",
+          "frame0": 206,
+          "frame1": 208,
+          "bodies": [
+            "right_hand_index_1_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04342708225293,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 4797,
+          "step1": 4826,
+          "phase": "play",
+          "frame0": 328,
+          "frame1": 330,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04482668211878263,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 4848,
+          "step1": 4887,
+          "phase": "play",
+          "frame0": 332,
+          "frame1": 334,
+          "bodies": [
+            "right_hand_index_1_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.03266508565094953,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 5887,
+          "step1": 5898,
+          "phase": "play",
+          "frame0": 409,
+          "frame1": 410,
+          "bodies": [
+            "right_hand_index_1_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04887765767403002,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 7605,
+          "step1": 7678,
+          "phase": "play",
+          "frame0": 538,
+          "frame1": 544,
+          "bodies": [
+            "right_hand_index_0_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.0012612956756369988,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 7966,
+          "step1": 7983,
+          "phase": "play",
+          "frame0": 565,
+          "frame1": 567,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04841917260843553,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 8116,
+          "step1": 8185,
+          "phase": "play",
+          "frame0": 577,
+          "frame1": 582,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.030880017635105794,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 8512,
+          "step1": 8515,
+          "phase": "play",
+          "frame0": 606,
+          "frame1": 607,
+          "bodies": [
+            "right_hand_index_1_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.049747110658936985,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 8978,
+          "step1": 9038,
+          "phase": "play",
+          "frame0": 641,
+          "frame1": 646,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.035333815730937176,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 9316,
+          "step1": 9336,
+          "phase": "play",
+          "frame0": 667,
+          "frame1": 668,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.040724536271871274,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 9518,
+          "step1": 9553,
+          "phase": "play",
+          "frame0": 682,
+          "frame1": 684,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.03897408764856471,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 2653,
+          "step1": 2707,
+          "phase": "play",
+          "frame0": 167,
+          "frame1": 171,
+          "bodies": [
+            "left_hand_index_1_link",
+            "right_hand_middle_0_link"
+          ],
+          "min_gap_m": 0.02841847616344587,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 3428,
+          "step1": 3518,
+          "phase": "play",
+          "frame0": 225,
+          "frame1": 232,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "right_hand_index_0_link"
+          ],
+          "min_gap_m": 0.023918781481960673,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 4224,
+          "step1": 4250,
+          "phase": "play",
+          "frame0": 285,
+          "frame1": 287,
+          "bodies": [
+            "left_hand_index_0_link",
+            "right_hand_thumb_2_link"
+          ],
+          "min_gap_m": 0.02055402000587706,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 5429,
+          "step1": 5443,
+          "phase": "play",
+          "frame0": 375,
+          "frame1": 376,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_hand_middle_0_link"
+          ],
+          "min_gap_m": 0.04017158691246625,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 6118,
+          "step1": 6153,
+          "phase": "play",
+          "frame0": 427,
+          "frame1": 429,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "right_hand_index_0_link"
+          ],
+          "min_gap_m": 0.007743980949776535,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 0,
+          "step1": 14,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -0.00019756123122701222,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 4145,
+          "step1": 4158,
+          "phase": "play",
+          "frame0": 279,
+          "frame1": 280,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.04826590018265985,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 5162,
+          "step1": 5198,
+          "phase": "play",
+          "frame0": 355,
+          "frame1": 358,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "pelvis"
+          ],
+          "min_gap_m": 0.032455495137236424,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 5327,
+          "step1": 5373,
+          "phase": "play",
+          "frame0": 367,
+          "frame1": 371,
+          "bodies": [
+            "left_hand_middle_0_link",
+            "left_hip_yaw_link"
+          ],
+          "min_gap_m": 0.035173914314058086,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 6054,
+          "step1": 6072,
+          "phase": "play",
+          "frame0": 422,
+          "frame1": 423,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.046767558351108615,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 10096,
+          "step1": 10157,
+          "phase": "play",
+          "frame0": 725,
+          "frame1": 730,
+          "bodies": [
+            "left_hand_middle_0_link",
+            "left_hip_yaw_link"
+          ],
+          "min_gap_m": 0.044508872642039385,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 10733,
+          "step1": 10769,
+          "phase": "play",
+          "frame0": 773,
+          "frame1": 776,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "left_hip_pitch_link"
+          ],
+          "min_gap_m": 0.04202169282743293,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 11785,
+          "step1": 11800,
+          "phase": "play",
+          "frame0": 852,
+          "frame1": 853,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.04499291783622459,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 11825,
+          "step1": 11848,
+          "phase": "play",
+          "frame0": 855,
+          "frame1": 856,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.04666891045105766,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 14573,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -0.0002974940910593295,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 0,
+          "step1": 13,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0004827358139715462,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 5323,
+          "step1": 5341,
+          "phase": "play",
+          "frame0": 367,
+          "frame1": 368,
+          "bodies": [
+            "right_hand_middle_0_link",
+            "right_hip_yaw_link"
+          ],
+          "min_gap_m": 0.04652309583428151,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 6059,
+          "step1": 6091,
+          "phase": "play",
+          "frame0": 422,
+          "frame1": 425,
+          "bodies": [
+            "right_hand_middle_1_link",
+            "right_hip_yaw_link"
+          ],
+          "min_gap_m": 0.03520133909852669,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 8787,
+          "step1": 8830,
+          "phase": "play",
+          "frame0": 627,
+          "frame1": 630,
+          "bodies": [
+            "right_hand_middle_1_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.03424710227912889,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 14573,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0033079997171309816,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 0,
+          "step1": 10,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.02850340711256445,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 1748,
+          "step1": 1798,
+          "phase": "play",
+          "frame0": 99,
+          "frame1": 103,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04168471644374465,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 3860,
+          "step1": 3863,
+          "phase": "play",
+          "frame0": 257,
+          "frame1": 258,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.0498389453693445,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 5147,
+          "step1": 5192,
+          "phase": "play",
+          "frame0": 354,
+          "frame1": 357,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.03544640776883498,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 10723,
+          "step1": 10774,
+          "phase": "play",
+          "frame0": 772,
+          "frame1": 776,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_pitch_link"
+          ],
+          "min_gap_m": 0.033918335180991174,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 14580,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.02545775336746991,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 0,
+          "step1": 7,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.02203794285665521,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 4279,
+          "step1": 4300,
+          "phase": "play",
+          "frame0": 289,
+          "frame1": 290,
+          "bodies": [
+            "right_elbow_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.04844930258326844,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 4795,
+          "step1": 4829,
+          "phase": "play",
+          "frame0": 328,
+          "frame1": 330,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04262415900779011,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 7292,
+          "step1": 7517,
+          "phase": "play",
+          "frame0": 515,
+          "frame1": 532,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.025990056856012442,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 7643,
+          "step1": 7649,
+          "phase": "play",
+          "frame0": 541,
+          "frame1": 542,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.049380646331791615,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 8675,
+          "step1": 8829,
+          "phase": "play",
+          "frame0": 619,
+          "frame1": 630,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.037132659967650965,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 14602,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.017750573336555078,
+          "real_contact": false,
+          "idle": false
+        }
+      ],
+      "fps": 15.0,
+      "kind_min_gap_m": {
+        "left_hand-body": 0.02160532848717919,
+        "right_hand-body": 0.0012612956756369988,
+        "left_hand-right_hand": 0.007743980949776535,
+        "left_hand-right_arm": 0.05191438402097275,
+        "right_hand-left_arm": 0.050746886082558756,
+        "left_hand-hip": 0.032455495137236424,
+        "right_hand-hip": 0.03424710227912889
+      }
+    },
+    "3": {
+      "valid": true,
+      "fell": false,
+      "hand_stretches": 0,
+      "idle_stretches": 4,
+      "finger_err_max": 0.05825401530398548,
+      "finger_err_free_max": 0.057326329769440104,
+      "finger_speed_max": 0.5299762991950485,
+      "floor_stretches": 0,
+      "diag_stretches": 9,
+      "min_gap_m": 0.05155719574738182,
+      "real_contact": false,
+      "max_sat": 0.0,
+      "inner_hand_contacts": 0,
+      "min_stretch_gap_m": null,
+      "stretches": [
+        {
+          "kind": "left_hand-hip",
+          "step0": 0,
+          "step1": 14,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -0.00019756123122701222,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 14573,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_hand_thumb_2_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -0.00023061504154672126,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 0,
+          "step1": 13,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0004827358139715462,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 14573,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_hand_thumb_2_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.003301349611002713,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 0,
+          "step1": 10,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.02850340711256445,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 1755,
+          "step1": 1780,
+          "phase": "play",
+          "frame0": 100,
+          "frame1": 101,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04856398035636549,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 3860,
+          "step1": 3863,
+          "phase": "play",
+          "frame0": 257,
+          "frame1": 258,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.0498749372918268,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 14580,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.025541332172349253,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 0,
+          "step1": 7,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.02203794285665521,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 4288,
+          "step1": 4296,
+          "phase": "play",
+          "frame0": 290,
+          "frame1": 290,
+          "bodies": [
+            "right_elbow_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.049575596940955036,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 7293,
+          "step1": 7516,
+          "phase": "play",
+          "frame0": 515,
+          "frame1": 532,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.026053897588225527,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 8675,
+          "step1": 8824,
+          "phase": "play",
+          "frame0": 619,
+          "frame1": 630,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.03734177245003712,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 14602,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.017620503861532952,
+          "real_contact": false,
+          "idle": false
+        }
+      ],
+      "fps": 15.0,
+      "kind_min_gap_m": {
+        "left_hand-body": 0.05965973784738844,
+        "right_hand-body": 0.0539020309423447,
+        "left_hand-right_hand": 0.052326741531831984,
+        "left_hand-right_arm": 0.06731358896609388,
+        "right_hand-left_arm": 0.056370330461928755,
+        "left_hand-hip": 0.05155719574738182,
+        "right_hand-hip": 0.05654280796215886
+      }
+    },
+    "4": {
+      "valid": true,
+      "fell": false,
+      "hand_stretches": 8,
+      "idle_stretches": 4,
+      "finger_err_max": 0.0,
+      "finger_err_free_max": 0.0,
+      "finger_speed_max": 0.0,
+      "floor_stretches": 0,
+      "diag_stretches": 8,
+      "min_gap_m": 0.035953807610177975,
+      "real_contact": false,
+      "max_sat": 0.0,
+      "inner_hand_contacts": 0,
+      "min_stretch_gap_m": 0.035953807610177975,
+      "stretches": [
+        {
+          "kind": "left_hand-body",
+          "step0": 8302,
+          "step1": 8327,
+          "phase": "play",
+          "frame0": 591,
+          "frame1": 592,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.041012868225932746,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-body",
+          "step0": 8813,
+          "step1": 8831,
+          "phase": "play",
+          "frame0": 629,
+          "frame1": 630,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04805652507451124,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 2297,
+          "step1": 2304,
+          "phase": "play",
+          "frame0": 140,
+          "frame1": 141,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.048581205761447706,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-body",
+          "step0": 2605,
+          "step1": 2763,
+          "phase": "play",
+          "frame0": 163,
+          "frame1": 175,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.0434383645539401,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 1962,
+          "step1": 1970,
+          "phase": "play",
+          "frame0": 115,
+          "frame1": 116,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.04933046015981358,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 2214,
+          "step1": 2228,
+          "phase": "play",
+          "frame0": 134,
+          "frame1": 135,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.04335521643699096,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-right_hand",
+          "step0": 3207,
+          "step1": 3219,
+          "phase": "play",
+          "frame0": 208,
+          "frame1": 209,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "right_wrist_yaw_link"
+          ],
+          "min_gap_m": 0.0478403859931772,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_hand-left_arm",
+          "step0": 3202,
+          "step1": 3250,
+          "phase": "play",
+          "frame0": 208,
+          "frame1": 212,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "left_wrist_pitch_link"
+          ],
+          "min_gap_m": 0.035953807610177975,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 0,
+          "step1": 8,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -1.0497784726763938e-05,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_hand-hip",
+          "step0": 14585,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_yaw_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": -0.00030368241166191576,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 0,
+          "step1": 7,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0002251339948150559,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "right_hand-hip",
+          "step0": 14604,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_yaw_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": -0.0008264711921869086,
+          "real_contact": true,
+          "idle": true
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 0,
+          "step1": 8,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.022748214983935835,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 1769,
+          "step1": 1771,
+          "phase": "play",
+          "frame0": 101,
+          "frame1": 101,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04993041327277639,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "left_forearm-body",
+          "step0": 14581,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "left_wrist_pitch_link",
+            "left_hip_roll_link"
+          ],
+          "min_gap_m": 0.018288305704270227,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 0,
+          "step1": 8,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.007672778031201539,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 5050,
+          "step1": 5058,
+          "phase": "play",
+          "frame0": 347,
+          "frame1": 347,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.04934397531013435,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 7293,
+          "step1": 7516,
+          "phase": "play",
+          "frame0": 515,
+          "frame1": 532,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.025804361198982956,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 8678,
+          "step1": 8820,
+          "phase": "play",
+          "frame0": 619,
+          "frame1": 629,
+          "bodies": [
+            "right_elbow_link",
+            "torso_link"
+          ],
+          "min_gap_m": 0.038531153898648744,
+          "real_contact": false,
+          "idle": false
+        },
+        {
+          "kind": "right_forearm-body",
+          "step0": 14602,
+          "step1": 14963,
+          "phase": "idle",
+          "frame0": -1,
+          "frame1": -1,
+          "bodies": [
+            "right_wrist_pitch_link",
+            "right_hip_roll_link"
+          ],
+          "min_gap_m": 0.004014284109468094,
+          "real_contact": false,
+          "idle": false
+        }
+      ],
+      "fps": 15.0,
+      "kind_min_gap_m": {
+        "left_hand-body": 0.041012868225932746,
+        "right_hand-body": 0.0434383645539401,
+        "left_hand-right_hand": 0.04335521643699096,
+        "left_hand-right_arm": 0.06369278149632777,
+        "right_hand-left_arm": 0.035953807610177975,
+        "left_hand-hip": 0.0670183591323222,
+        "right_hand-hip": 0.07236581571418688
+      }
+    }
+  },
+  "arm_pair_accepted": [
+    {
+      "case4": {
+        "kind": "left_hand-right_hand",
+        "step0": 3207,
+        "step1": 3219,
+        "phase": "play",
+        "frame0": 208,
+        "frame1": 209,
+        "bodies": [
+          "left_wrist_yaw_link",
+          "right_wrist_yaw_link"
+        ],
+        "min_gap_m": 0.0478403859931772,
+        "real_contact": false,
+        "idle": false
+      },
+      "case1": {
+        "kind": "right_hand-left_arm",
+        "step0": 3200,
+        "step1": 3252,
+        "phase": "play",
+        "frame0": 208,
+        "frame1": 212,
+        "bodies": [
+          "right_wrist_yaw_link",
+          "left_wrist_pitch_link"
+        ],
+        "min_gap_m": 0.037319993182517636,
+        "real_contact": false,
+        "idle": false
+      }
+    }
+  ],
+  "fix": {
+    "fixed": true,
+    "invalid_round": false,
+    "rounds": 1,
+    "margin": 0.05,
+    "solve_margin": 0.060000000000000005,
+    "per_round": [
+      {
+        "round": 0,
+        "stretches": 0,
+        "real_contacts": 0,
+        "min_gap_m": 0.05155719574738182,
+        "max_change_rad": 0.21840006113052368,
+        "changed_frames": 396,
+        "valid": true,
+        "not_fixed": [
+          {
+            "kind": "left_hand-hip",
+            "phase": "ret",
+            "frames": [
+              -1,
+              -1
+            ],
+            "why": "return phase"
+          }
+        ],
+        "below_aim": []
+      }
+    ],
+    "changed_frames": 396,
+    "n_frames": 1016,
+    "max_change_rad": 0.21840006113052368,
+    "max_change_joint": "right_elbow",
+    "max_change_frame": 541,
+    "fps": 15.0,
+    "review": [],
+    "peak_speed_before": {
+      "left_shoulder_pitch": 8.948448300361633,
+      "left_shoulder_roll": 2.7725502848625183,
+      "left_shoulder_yaw": 7.997146099805832,
+      "left_elbow": 9.229287318885326,
+      "left_wrist_roll": 4.432700271718204,
+      "left_wrist_pitch": 1.8936128384666517,
+      "left_wrist_yaw": 4.207358211278915,
+      "right_shoulder_pitch": 10.37452608346939,
+      "right_shoulder_roll": 2.513384073972702,
+      "right_shoulder_yaw": 7.194413859397173,
+      "right_elbow": 9.059187434613705,
+      "right_wrist_roll": 4.462757944129407,
+      "right_wrist_pitch": 1.9828180968761444,
+      "right_wrist_yaw": 3.8004457857459784
+    },
+    "peak_speed_after": {
+      "left_shoulder_pitch": 8.923473805189133,
+      "left_shoulder_roll": 2.744993269443512,
+      "left_shoulder_yaw": 7.997146099805832,
+      "left_elbow": 9.229287318885326,
+      "left_wrist_roll": 4.435820993967354,
+      "left_wrist_pitch": 1.8158961273729801,
+      "left_wrist_yaw": 4.207479769829661,
+      "right_shoulder_pitch": 10.319044589996338,
+      "right_shoulder_roll": 2.513384073972702,
+      "right_shoulder_yaw": 7.326413858681917,
+      "right_elbow": 8.91378354281187,
+      "right_wrist_roll": 4.462757944129407,
+      "right_wrist_pitch": 1.9828180968761444,
+      "right_wrist_yaw": 3.868389269337058
+    },
+    "not_fixed": [
+      {
+        "kind": "left_hand-hip",
+        "phase": "ret",
+        "frames": [
+          -1,
+          -1
+        ],
+        "why": "return phase"
+      }
+    ],
+    "below_aim": [],
+    "touches_start_or_end": false,
+    "source_range": []
+  },
+  "comparisons": {},
+  "videos": {
+    "1": "/mnt/data/jihun/g1-dex3-dance-check/half_m50/catch_long_half/case1/video.mp4",
+    "2": "/mnt/data/jihun/g1-dex3-dance-check/half_m50/catch_long_half/case2/video.mp4",
+    "3": "/mnt/data/jihun/g1-dex3-dance-check/half_m50/catch_long_half/case3/video.mp4",
+    "4": "/mnt/data/jihun/g1-dex3-dance-check/half_m50/catch_long_half/case4/video.mp4"
+  },
+  "candidate": "/mnt/data/jihun/g1-dex3-dance-check/half_m50/catch_long_half/catch_long_half_dex3.npz"
+}

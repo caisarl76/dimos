@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 import math
 from threading import Event
+import time
 
 import numpy as np
 import pytest
@@ -202,6 +203,198 @@ def test_replan_near_goal_checks_heading(
     assert planner.is_goal_reached() == arrived
     assert outcomes == [True] * int(arrived)
     assert planner._replan_limiter.get_attempt() == int(not arrived)
+
+
+@pytest.mark.parametrize(
+    "wall_column, unknown, room", [(36, False, False), (36, True, False), (40, False, True)]
+)
+def test_a_turn_in_place_stays_in_place_or_is_refused(
+    planner: GlobalPlanner, mocker: MockerFixture, wall_column: int, unknown: bool, room: bool
+) -> None:
+    """The safe-goal search needs rotation_diameter/2 of clearance. Beside a wall it
+    moved the goal off the robot (up to 4 m away) and the short path lost the goal
+    heading, so the robot walked or did nothing instead of turning. Now a turn stays
+    at the robot, and is refused without room to turn, also on unseen floor."""
+    grid = np.full((60, 60), -1 if unknown else 0, dtype=np.int8)
+    grid[:, wall_column] = 100  # a wall 0.3 m (36) or 0.5 m (40) beside the robot at x=1.5 m
+    planner.handle_global_costmap(
+        OccupancyGrid(grid=grid, resolution=0.05, origin=Pose(), frame_id="world")
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[1.5, 1.5, 0.3]))
+
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+
+    if not room:
+        start.assert_not_called()
+        return
+    (path,) = start.call_args.args
+    (end,) = path.poses
+    assert math.hypot(end.position.x - 1.5, end.position.y - 1.5) < 0.05
+    assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
+
+
+def test_a_turn_in_place_counts_an_obstacle_from_the_robot_not_its_cell(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """Robot at the far corner of its cell (1.549, 1.549): the cell 6 columns over and
+    2 rows up is 0.26 m away at its nearest, inside the 0.3 m clearance; a disc of
+    whole cells around the robot's cell (6^2 + 2^2 > 6^2) left it out."""
+    grid = np.zeros((60, 60), dtype=np.int8)
+    grid[32, 36] = 100
+    planner.handle_global_costmap(
+        OccupancyGrid(grid=grid, resolution=0.05, origin=Pose(), frame_id="world")
+    )
+    planner._reset_safe_goal_clearance()
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[1.549, 1.549, 0.3]))
+
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.549, 1.549, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+
+    start.assert_not_called()
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: no room to turn in place"
+
+
+def test_a_base_link_turn_is_placed_at_the_planner_pose(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """The peer forwards a turn in base_link: the planner, not the peer, places it,
+    so a correction between the two cannot make it a walk."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8), resolution=0.05, origin=Pose(), frame_id="world"
+        )
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(30))),
+        )
+    )
+
+    planner.handle_goal_request(
+        PoseStamped(
+            frame_id="base_link",
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(60))),
+        )
+    )
+
+    assert planner._goal_is_turn
+    (path,) = start.call_args.args
+    (end,) = path.poses
+    assert math.hypot(end.position.x - 1.5, end.position.y - 1.5) < 0.05
+    assert math.isclose(end.orientation.euler[2], math.radians(90), abs_tol=1e-6)
+
+
+def test_a_base_link_turn_without_odometry_fails_with_a_reason(planner: GlobalPlanner) -> None:
+    planner.handle_goal_request(PoseStamped(frame_id="base_link"))
+    assert planner.get_goal_cancel_reason() == "GlobalPlanner: missing odometry"
+    assert not planner.is_goal_reached()
+
+
+def test_a_turn_at_the_odometry_origin_is_planned(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """A Vector3 at (0, 0, 0) is falsy: the safe-goal check must test for None."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8),
+            resolution=0.05,
+            origin=Pose(position=Vector3(-1.5, -1.5, 0.0)),
+            frame_id="world",
+        )
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[0.0, 0.0, 0.0]))
+
+    planner.handle_goal_request(
+        PoseStamped(
+            frame_id="base_link",
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+
+    assert start.call_count == 1, planner.get_goal_cancel_reason()
+
+
+def test_a_turn_that_drifts_off_its_spot_fails_while_running(
+    planner: GlobalPlanner, mocker: MockerFixture
+) -> None:
+    """No replan comes for a slow 0.3 m drift (the deviation limit is 0.9 m), and the
+    final rotation checks the heading only. The monitor fails the turn."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8), resolution=0.05, origin=Pose(), frame_id="world"
+        )
+    )
+    mocker.patch.object(LocalPlanner, "start_planning")
+    mocker.patch.object(LocalPlanner, "get_distance_to_path", return_value=0.3)
+    planner.handle_odom(PoseStamped(position=[1.5, 1.5, 0.3]))
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+    planner.handle_odom(PoseStamped(position=[1.8, 1.5, 0.3]))
+    planner.start()
+
+    deadline = time.monotonic() + 2.0
+    while planner.get_goal_cancel_reason() is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert planner.get_goal_cancel_reason() == global_planner.MOVED_OFF_TURN
+    assert not planner.is_goal_reached()
+
+    # A late "arrived" from the local planner does not make it reached either.
+    planner._current_goal = PoseStamped(position=[1.5, 1.5, 0.3])
+    planner._handle_stop_message("arrived")
+    assert not planner.is_goal_reached()
+
+
+@pytest.mark.parametrize("moved", [0.95, 0.3])
+def test_a_turn_in_place_is_cancelled_not_walked_after_the_robot_moved(
+    planner: GlobalPlanner, mocker: MockerFixture, moved: float
+) -> None:
+    """A replan (off-path deviation, obstacle) after the robot moved past the goal
+    tolerance would plan a walk back to the turn's spot. It cancels the turn instead."""
+    planner.handle_global_costmap(
+        OccupancyGrid(
+            grid=np.zeros((60, 60), dtype=np.int8), resolution=0.05, origin=Pose(), frame_id="world"
+        )
+    )
+    start = mocker.patch.object(LocalPlanner, "start_planning")
+    planner.handle_odom(PoseStamped(position=[1.5, 1.5, 0.3]))
+    planner.handle_goal_request(
+        PoseStamped(
+            position=[1.5, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(90))),
+        )
+    )
+    assert start.call_count == 1
+
+    # Moved 0.95 m (off-path replan) or 0.3 m (within the 0.5 m arrival shortcut), and
+    # turned to within 10 degrees of the goal heading.
+    planner.handle_odom(
+        PoseStamped(
+            position=[1.5 + moved, 1.5, 0.3],
+            orientation=Quaternion.from_euler(Vector3(0, 0, math.radians(80))),
+        )
+    )
+    planner._replan_path("Robot veered off track")
+
+    assert start.call_count == 1
+    assert planner.get_goal_cancel_reason() == global_planner.MOVED_OFF_TURN
 
 
 @pytest.mark.parametrize(

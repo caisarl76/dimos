@@ -25,6 +25,8 @@ HOST_LIVELINESS_KEY = "dimos/hosts/{host_id}/live"
 HOST_CONTROL_RPC_NAME = "hosts/{host_id}"
 # Held by a run's blueprint root; a Host stops the run's fragment once it is gone.
 RUN_LIVELINESS_KEY = "dimos/runs/{run_id}/live"
+# Published at 10 Hz by a run's blueprint root; a fragment stops its robot once it goes quiet.
+RUN_HEARTBEAT_KEY = "dimos/runs/{run_id}/heartbeat"
 # Every output line of a fragment, published while its run's blueprint root listens.
 RUN_LOG_KEY = "dimos/runs/{run_id}/logs/{host}"
 RUN_MODULE_RPC_NAMESPACE = "runs/{run_id}/hosts/{host_id}/modules"
@@ -34,6 +36,12 @@ RUN_COORDINATOR_RPC_NAME = "runs/{run_id}/hosts/{host_id}/coordinator"
 
 def run_module_rpc_namespace(run_id: str, host_id: str) -> str:
     return RUN_MODULE_RPC_NAMESPACE.format(run_id=run_id, host_id=host_id)
+
+
+def is_hosted_rpc_name(rpc_name: str | None) -> bool:
+    """True for a module of a Host fragment (``runs/<run>/hosts/<host>/modules/...``)."""
+    parts = (rpc_name or "").split("/")
+    return parts[:1] == ["runs"] and parts[2:3] == ["hosts"]
 
 
 def run_module_rpc_name(run_id: str, host_id: str, module_name: str) -> str:

@@ -16,6 +16,8 @@
 import threading
 import time
 
+import pytest
+
 from dimos.agents.capabilities import CapabilityRegistry
 
 
@@ -158,3 +160,96 @@ def test_acquire_can_wait_false_returns_immediately():
     )
     assert conflict == ("movement", "patrol")
     assert time.monotonic() - start < 0.5  # did not block for the 5s timeout
+
+
+def test_two_robots_own_movement_caps_are_apart_and_a_plain_one_covers_both() -> None:
+    """Review R5-7: g1_222 and g1_224 move at once; a fleet-wide `movement` excludes both."""
+    reg = CapabilityRegistry()
+    assert reg.acquire(["g1_222/movement"], tool_name="g1_222__play_motion", token="a") is None
+    assert reg.acquire(["g1_224/movement"], tool_name="g1_224__play_motion", token="b") is None
+    assert reg.acquire(["movement"], tool_name="play_motion_all", token="c") is not None
+    reg.release_by_token("a")
+    reg.release_by_token("b")
+    assert reg.acquire(["movement"], tool_name="play_motion_all", token="c") is None
+    conflict = reg.acquire(["g1_222/movement"], tool_name="g1_222__play_motion", token="d")
+    assert conflict == ("movement", "play_motion_all")
+
+
+def test_nested_namespaces_are_apart() -> None:
+    reg = CapabilityRegistry()
+    assert reg.acquire(["west/g1_222/movement"], tool_name="west__g1_222__x", token="a") is None
+    assert reg.acquire(["g1_222/movement"], tool_name="g1_222__x", token="b") is None
+    assert reg.acquire(["movement"], tool_name="all", token="c") is not None
+
+
+def test_undo_gives_a_taken_over_hold_back() -> None:
+    """A same-tool retry took the live play's hold over, then started nothing."""
+    reg = CapabilityRegistry()
+    assert reg.acquire(["movement"], tool_name="play", token="A") is None
+    assert reg.acquire(["movement"], tool_name="play", token="B") is None  # takeover
+    reg.undo("B")
+    assert reg.snapshot() == {"movement": "play"}
+    assert reg.release_by_token("A") == ["movement"]  # the play's own end frees it
+    assert reg.snapshot() == {}
+
+
+@pytest.mark.parametrize("order", [("B", "C"), ("C", "B")])
+def test_undo_in_any_order_ends_with_the_live_hold(order: tuple[str, str]) -> None:
+    """Review R5-8: retries B then C took over; they finish in either order."""
+    reg = CapabilityRegistry()
+    reg.acquire(["movement"], tool_name="play", token="A")
+    reg.acquire(["movement"], tool_name="play", token="B")
+    reg.acquire(["movement"], tool_name="play", token="C")
+    for token in order:
+        reg.undo(token)
+    assert reg.release_by_token("A") == ["movement"]
+    assert reg.snapshot() == {}
+
+
+def test_undo_after_the_replaced_play_ended_frees_the_hold() -> None:
+    reg = CapabilityRegistry()
+    reg.acquire(["movement"], tool_name="play", token="A")
+    reg.acquire(["movement"], tool_name="play", token="B")
+    assert reg.release_by_token("A") == []  # A's end: B holds now
+    reg.undo("B")
+    assert reg.snapshot() == {}
+
+
+def test_undo_of_a_fresh_hold_frees_it() -> None:
+    reg = CapabilityRegistry()
+    reg.acquire(["movement"], tool_name="play", token="A")
+    reg.undo("A")
+    assert reg.snapshot() == {}
+
+
+def test_two_refused_retries_leave_the_live_hold() -> None:
+    """Retries B and C both started nothing (undone in that order)."""
+    reg = CapabilityRegistry()
+    for token in ("A", "B", "C"):
+        reg.acquire(["g1_222/movement"], tool_name="g1_222__play", token=token)
+    reg.undo("B")
+    reg.undo("C")
+    assert reg.acquire(["movement"], tool_name="play_all", token="X") is not None  # A holds
+    assert reg.release_by_token("A") == ["g1_222/movement"]
+
+
+def test_rebinding_one_stream_leaves_no_history() -> None:
+    """Review R10-5: a live stream rebound to each newer token ends with the newest only."""
+    reg = CapabilityRegistry()
+    for cycle in range(50):
+        tokens = [f"{cycle}-{n}" for n in range(3)]
+        for token in tokens:
+            reg.acquire(["movement"], tool_name="play", token=token)
+        assert reg.release_by_token(tokens[-1]) == ["movement"]
+    assert reg.snapshot() == {} and reg._replaced == {}
+
+
+def test_no_empty_history_is_left() -> None:
+    """Review R12-2, R12-5: A ends while B is out; B then started nothing."""
+    reg = CapabilityRegistry()
+    reg.acquire(["movement"], tool_name="play", token="A")
+    reg.acquire(["movement"], tool_name="play", token="B")
+    reg.release_by_token("A")
+    assert reg._replaced == {}  # B replaced only A, which ended
+    reg.undo("B")
+    assert reg.snapshot() == {} and reg._replaced == {}

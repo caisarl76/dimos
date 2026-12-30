@@ -183,6 +183,10 @@ class SonicEncoder:
         x[:, 4:294] = body[rows].reshape(-1, 290)
         x[:, 294:584] = vel[rows].reshape(-1, 290)
         x[:, 584:644] = np.tile([1, 0, 0, 1, 0, 0] if anchor is None else anchor, 10)
+        return self.encode_rows(x)
+
+    def encode_rows(self, x: NDArray[np.float32]) -> NDArray[np.float64]:
+        """[N,1751] encoder inputs -> [N,64] tokens."""
         tokens = [self._session.run(None, {"obs_dict": row[None]})[0] for row in x]
         return np.asarray(np.concatenate(tokens), np.float64)
 

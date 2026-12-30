@@ -1,0 +1,111 @@
+{
+  "robots": [
+    "222"
+  ],
+  "netns": "net:[4026563961]",
+  "host_netns": "net:[4026563881]",
+  "interfaces": [
+    [
+      1,
+      "lo"
+    ],
+    [
+      2,
+      "tunl0"
+    ]
+  ],
+  "gpu": "0",
+  "cpus": [
+    88,
+    89,
+    90,
+    91,
+    92,
+    93,
+    94,
+    95,
+    184,
+    185,
+    186,
+    187,
+    188,
+    189,
+    190,
+    191
+  ],
+  "blueprint": "unitree-g1-sonic-navigation-fleet-agentic --disable agent (skills + McpServer, no LLM)",
+  "hosts_file": {
+    "222": {
+      "ip": "192.168.0.222",
+      "peer_endpoint": "tcp://127.0.0.1:17104",
+      "cloud_bind": "tcp://127.0.0.1:17201",
+      "state_bind": "tcp://127.0.0.1:17202",
+      "reference_bind": "tcp://127.0.0.1:18556",
+      "feedback_endpoint": "tcp://127.0.0.1:18557",
+      "network_interface": "lo",
+      "dds_domain": 1,
+      "journal_dir": "/home/jihun/g1-fleet-evidence/s3/s3-fleet-01/r222/sessions",
+      "torso_to_sensor": [
+        0.0002835,
+        3e-05,
+        0.41618,
+        0.9997985784932998,
+        1.2289293145202804e-18,
+        -0.020069938783589012,
+        6.122000644719466e-17
+      ]
+    }
+  },
+  "harness_sha256": {
+    "demo_navigation_fleet.py": "f38261b9794d7c3cc57915b66b4a3a49621a79d622a68efe91960f5b14cad007",
+    "run_fleet.sh": "92776d181e307affff4ceb4fa7562eacb9f4aef0dcc1bc3b0377264e7ec5804d",
+    "sitecustomize.py": "ebdc1e7943db0fc269b8f33e504f5a257be195ce8677dac6a40e1c31b4fe46df",
+    "demo_navigation_two_host.py": "78a6aef984da0e2d478726ceb196e85c5818fd2dc659ab884dc2a77f5f9528cd",
+    "demo_navigation_sim_worker.py": "fac18e78a34f53a46d195ce9f84b9ba87814c41a2716723030ecbace159e13d9"
+  },
+  "simulation_only": [
+    "DDS reader stand-in replays recorded MID360S payloads; lowstate from physics",
+    "nominal URDF torso->MID360 mount stands in for the commissioned extrinsic",
+    "goal cases: PointLIO and the CostMapper worker paused; truth pose/cloud and a synthetic costmap published in the robot's namespace frames",
+    "stand-in Hosts are processes on loopback with their own XDG dirs"
+  ],
+  "sim": {
+    "command": [
+      "/home/jihun/work/dimos-g1-multi-upstream/build/sonic-navigation-runtime/source/gear_sonic_deploy/target/release/g1_deploy_onnx_ref",
+      "lo",
+      "/home/jihun/work/dimos-g1-multi-upstream/build/sonic-navigation-runtime/assets/model_decoder.onnx",
+      "/home/jihun/work/GR00T-WholeBodyControl/gear_sonic_deploy/reference/example",
+      "--obs-config",
+      "/home/jihun/work/dimos-g1-multi-upstream/build/sonic-navigation-runtime/assets/observation_config.yaml",
+      "--encoder-file",
+      "/home/jihun/work/dimos-g1-multi-upstream/build/sonic-navigation-runtime/assets/model_encoder.onnx",
+      "--planner-file",
+      "/home/jihun/work/dimos-g1-multi-upstream/build/sonic-navigation-runtime/assets/planner/target_vel/V2/planner_sonic.onnx",
+      "--input-type",
+      "zmq_manager",
+      "--output-type",
+      "zmq",
+      "--zmq-host",
+      "127.0.0.1",
+      "--zmq-port",
+      "18556",
+      "--zmq-out-port",
+      "18557",
+      "--disable-crc-check",
+      "--reference-timeout-ms",
+      "200",
+      "--guarded-planner",
+      "--planner-motion-logfile",
+      "/home/jihun/g1-fleet-evidence/s3/s3-fleet-01/r222/planner-motion.csv",
+      "--target-motion-logfile",
+      "/home/jihun/g1-fleet-evidence/s3/s3-fleet-01/r222/target-motion.csv",
+      "--dds-domain",
+      "1"
+    ],
+    "binary_sha256": "87aaac59adb0cf4738e22818145e0ba17250d1e62f13f460bbc17511927010d9",
+    "dds_domain": 1,
+    "reference_port": 18556,
+    "feedback_port": 18557,
+    "deploy_log_dds_line": "[INFO] DDS domain 1"
+  }
+}

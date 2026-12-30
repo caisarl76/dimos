@@ -95,7 +95,7 @@ def serve(
     pub.bind(f"tcp://127.0.0.1:{feedback_port}")
 
     def note(text: str) -> None:
-        log.write(f"{time.time():.3f} {text}\n")
+        log.write(f"{time.time():.6f} {text}\n")
         log.flush()
 
     note(f"fake up reference_port={reference_port} feedback_port={feedback_port}")

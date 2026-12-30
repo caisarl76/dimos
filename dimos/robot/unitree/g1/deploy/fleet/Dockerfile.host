@@ -1,0 +1,22 @@
+# Host image for a pc2: the SONIC navigation base image plus a checkout of this repo.
+#   docker build --build-arg BASE_IMAGE=<image built from pc2/Dockerfile.base> \
+#     --build-arg DIMOS_REVISION="$(python -c 'from dimos.hosted.machine import code_revision; print(code_revision())')" \
+#     -f Dockerfile.host <checkout>
+# DIMOS_REVISION: the checkout's code_revision() on the workstation. The build context has no
+# .git, and the root refuses a Host whose revision differs from its own.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG DIMOS_REVISION
+RUN test -n "${DIMOS_REVISION}" || { echo "DIMOS_REVISION is required" >&2; exit 1; }
+
+USER nav
+ENV UV_PROJECT_ENVIRONMENT=/opt/dimos/.venv UV_LINK_MODE=copy PYTHONDONTWRITEBYTECODE=1 \
+    CYCLONEDDS_HOME=/opt/cyclonedds LD_LIBRARY_PATH=/opt/cyclonedds/lib \
+    DIMOS_REVISION=${DIMOS_REVISION}
+COPY --chown=nav:nav . /opt/dimos
+WORKDIR /opt/dimos
+# As pc2/Dockerfile: the sensor sender reads the robot's DDS, the motion executor talks ZMQ.
+RUN uv sync --frozen --no-dev --extra unitree-dds --extra sonic-feedback && \
+    .venv/bin/python -c "import cyclonedds, unitree_sdk2py, zmq"
+ENV PATH=/opt/dimos/.venv/bin:$PATH
+CMD ["dimos", "host", "start", "-f"]

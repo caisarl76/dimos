@@ -53,6 +53,15 @@ def test_installed_host_uses_package_version_inside_another_git_repo(monkeypatch
     git.assert_not_called()
 
 
+def test_a_baked_revision_wins_in_an_image_without_git(monkeypatch, mocker) -> None:
+    monkeypatch.setattr(machine, "IS_CHECKOUT", False)
+    monkeypatch.setenv("DIMOS_REVISION", "abc123+0f0f0f0f")
+    git = mocker.patch.object(machine, "_git")
+
+    assert machine.code_revision.__wrapped__() == "abc123+0f0f0f0f"
+    git.assert_not_called()
+
+
 def test_host_record_counts_only_while_the_lock_is_held(monkeypatch: pytest.MonkeyPatch) -> None:
     assert machine.local_host() is None
     machine.write_host_file(_record(os.getpid()))

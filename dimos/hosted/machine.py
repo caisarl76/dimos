@@ -97,7 +97,13 @@ def _git(*args: str) -> str:
 
 @lru_cache(maxsize=1)
 def code_revision() -> str:
-    """The commit this checkout runs, plus a digest of its uncommitted diff; else the package version."""
+    """The commit this checkout runs, plus a digest of its uncommitted diff; else the package version.
+
+    DIMOS_REVISION, when set, wins: an image built from a checkout without its .git bakes the
+    checkout's revision in (deploy/fleet/Dockerfile.host).
+    """
+    if baked := os.environ.get("DIMOS_REVISION"):
+        return baked
     if not IS_CHECKOUT:
         return package_version("dimos")
     try:

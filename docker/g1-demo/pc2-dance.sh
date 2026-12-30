@@ -13,6 +13,8 @@
 #   PC2           pc2-dance.sh keys [--port N]     key console, open it before Play: p pause, i return,
 #                                                  q quit (one keypress, no start-up). f/SPACE (freeze)
 #                                                  only with --enable-freeze (not yet validated on hardware)
+#                                                  --walk-max-s N adds the walk keys 8 2 4 6 5 (blueprint
+#                                                  with --sonicmotionplayer.walk-enabled=true)
 #   PC2           pc2-dance.sh show <motion>[:<line>]... [options]   show console: each act is its
 #                                                  voice line, then its dance, in a loop. s start or
 #                                                  go on, w wait after the running dance, e end the
@@ -33,6 +35,8 @@
 #                                                  that order. Run it again to come back to the
 #                                                  session. Never kill the session while the deploy
 #                                                  runs: the robot then loses its joint torque
+#                                                  Another robot's commands come from SONIC_DEPLOY
+#                                                  (1), DANCE_RUN_OPTIONS (2) and DANCE_CONSOLE (4)
 #   PC2           pc2-dance.sh pause               the dance slows to a stop and holds that pose
 #   PC2           pc2-dance.sh return              pause, then return to the start pose, then planner
 #   PC2           pc2-dance.sh freeze              NOT YET VALIDATED ON HARDWARE: starts slowing down at
@@ -71,6 +75,7 @@ source_commit() {
   [[ -z $(git ls-files --others --exclude-standard -- "${SOURCES[@]}") ]] || echo '+ untracked files'
 }
 STOCK_DEPLOY='cd ~/GR00T-WholeBodyControl/gear_sonic_deploy && source scripts/setup_env.sh && export LD_PRELOAD="$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddsc.so:$(pwd)/thirdparty/unitree_sdk2/thirdparty/lib/aarch64/libddscxx.so" && bash deploy.sh --cp policy/sonic_v1_1/model --obs-config policy/sonic_v1_1/observation_config.yaml --input-type zmq_manager --output-type zmq --zmq-host localhost real'
+STOCK_DEPLOY=${SONIC_DEPLOY:-$STOCK_DEPLOY}  # a robot with another controller (222) names it
 
 case ${1:-} in
   deploy)
@@ -116,12 +121,14 @@ case ${1:-} in
     ;;
   event)
     # bad_hit first: only its line greets. The kit and the lines are the show's folders on 224.
+    # --lines-dir ends the greeter list: a mistyped option (—walk-max-s 2) is then refused at
+    # start-up, not taken as a greeter act that stops the loop when the shuffle reaches it.
     exec "$PYTHON" -m dimos.robot.unitree.g1.sonic_show \
       bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss \
       --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 \
-      --lines-dir "${SHOW_LINES_DIR:-$HOME/jihun/show-lines}" \
       --greeter greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
-      greet_wave:16_wave_aix "${@:2}"
+      greet_wave:16_wave_aix \
+      --lines-dir "${SHOW_LINES_DIR:-$HOME/jihun/show-lines}" "${@:2}"
     ;;
   tmux)
     S=g1-show
@@ -147,10 +154,11 @@ case ${1:-} in
         "4 event console: after 3 is confirmed; wait for READY")
       options=""
       (($# > 1)) && printf -v options ' %q' "${@:2}"  # as typed: no newline, nothing expanded
+      show_options="--sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
       commands=("$STOCK_DEPLOY"
-        "$me run --sonicmotionplayer.kit-dir=~/jihun/show-kit --sonicmotionplayer.music-volume=100 --sonicmotionplayer.walk-enabled=true --sonicdancepage.host=127.0.0.1"
+        "$me run ${DANCE_RUN_OPTIONS:-$show_options}"
         "$me engage"
-        "$me event$options")
+        "${DANCE_CONSOLE:-$me event}$options")
       ids=("$(t new-session -d -s "$S" -n show -c "$PWD" -x 220 -y 50 -P -F '#{pane_id}')")
       for _ in 1 2 3; do
         ids+=("$(t split-window -t "$S:show" -c "$PWD" -P -F '#{pane_id}')")
@@ -202,7 +210,7 @@ case ${1:-} in
     dimos stop
     ;;
   *)
-    sed -n '2,45p' "$0" >&2
+    sed -n '2,46p' "$0" >&2
     exit 2
     ;;
 esac

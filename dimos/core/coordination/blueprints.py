@@ -190,6 +190,9 @@ class BlueprintAtom:
         )
 
 
+# A check of the final graph, its resolved module kwargs and module -> Host name.
+PlacementCheck = Callable[["Blueprint", Mapping[str, Mapping[str, Any]], Mapping[str, str]], None]
+
 # MappingProxyType fields: sent as plain dicts, rebuilt on decode.
 _PROXY_FIELDS = ("transport_map", "global_config_overrides", "remapping_map")
 
@@ -238,6 +241,8 @@ class BlueprintProtocol(Protocol):
         self, *checks: Callable[["Blueprint", Mapping[str, Mapping[str, Any]]], None]
     ) -> Self: ...
 
+    def placement_validators(self, *checks: PlacementCheck) -> Self: ...
+
 
 @dataclass(frozen=True)
 class Blueprint(BlueprintProtocol):
@@ -261,6 +266,9 @@ class Blueprint(BlueprintProtocol):
         field(default_factory=tuple)
     )
     hosted_placements: tuple[HostedPlacement, ...] = field(default_factory=tuple)
+    # Like validator_checks, plus where each module runs: its Host name on the hosted
+    # entry point, "local" on a plain build. Hosted fragments do not carry them.
+    placement_checks: tuple[PlacementCheck, ...] = field(default_factory=tuple)
 
     def __post_init__(self) -> None:
         module_names = {atom.name for atom in self.blueprints}
@@ -499,6 +507,9 @@ class Blueprint(BlueprintProtocol):
     ) -> Self:
         return replace(self, validator_checks=self.validator_checks + tuple(checks))
 
+    def placement_validators(self, *checks: PlacementCheck) -> Self:
+        return replace(self, placement_checks=self.placement_checks + tuple(checks))
+
     @cached_property
     def active_blueprints(self) -> tuple[BlueprintAtom, ...]:
         if not self.disabled_modules_tuple:
@@ -638,6 +649,9 @@ class MetaBlueprint(BlueprintProtocol):
     ) -> Self:
         return self._defer(Blueprint.validators, *checks)
 
+    def placement_validators(self, *checks: PlacementCheck) -> Self:
+        return self._defer(Blueprint.placement_validators, *checks)
+
     def solidify(self, *, choices: Mapping[str, str] | None = None) -> Blueprint:
         """Resolve selected alternatives and compose a concrete Blueprint.
 
@@ -714,6 +728,7 @@ def _merge_blueprints(*blueprints: Blueprint) -> Blueprint:
     all_requirement_checks = tuple(check for bs in blueprints for check in bs.requirement_checks)
     all_configurator_checks = tuple(check for bs in blueprints for check in bs.configurator_checks)
     all_validator_checks = tuple(check for bs in blueprints for check in bs.validator_checks)
+    all_placement_checks = tuple(check for bs in blueprints for check in bs.placement_checks)
     winning_blueprint_indexes = {
         atom.name: index
         for index, blueprint in enumerate(blueprints)
@@ -745,6 +760,7 @@ def _merge_blueprints(*blueprints: Blueprint) -> Blueprint:
         configurator_checks=all_configurator_checks,
         validator_checks=all_validator_checks,
         hosted_placements=all_hosted_placements,
+        placement_checks=all_placement_checks,
     )
 
 

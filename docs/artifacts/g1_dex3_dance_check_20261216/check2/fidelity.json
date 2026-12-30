@@ -1,0 +1,142 @@
+{
+  "lag_s": 0.0,
+  "coverage": 1.0,
+  "longest_gap_s": 0.02040839195251465,
+  "wrist_pos_max_m": {
+    "left": 0.033984785414637037,
+    "right": 0.02836768716206512
+  },
+  "wrist_pos_rms_m": {
+    "left": 0.0087677614390824,
+    "right": 0.008723851057477746
+  },
+  "wrist_rot_max_deg": {
+    "left": 15.200206553940259,
+    "right": 8.76653459652708
+  },
+  "wrist_rot_rms_deg": {
+    "left": 2.6513956357553994,
+    "right": 2.786113876106985
+  },
+  "fingertip_max_m": {
+    "left": 0.08654898897929149,
+    "right": 0.054006868014704675
+  },
+  "fingertip_rms_m": {
+    "left": 0.01437850819745744,
+    "right": 0.012892212676163889
+  },
+  "fingertip_max_at_s": {
+    "left": 17.38,
+    "right": 6.78
+  },
+  "fingertip_path_max_m": {
+    "left": 0.0563273930573221,
+    "right": 0.04384398148196361
+  },
+  "fingertip_path_p99_m": {
+    "left": 0.03301973051540334,
+    "right": 0.03214205678375258
+  },
+  "fingertip_path_rms_m": {
+    "left": 0.011309471281710198,
+    "right": 0.010935926500269377
+  },
+  "fingertip_path_max_at_s": {
+    "left": 8.104372482181594,
+    "right": 7.884368060110919
+  },
+  "fingertip_path_over_m": {
+    "0.03": 55,
+    "0.04": 11,
+    "0.05": 2
+  },
+  "fingertip_path_samples": 3400,
+  "hand_to_hand_max_m": 0.05127062752539081,
+  "warnings": 0,
+  "joint_rms_rad": {
+    "waist_yaw": 0.011393323563338881,
+    "waist_roll": 0.00992115114043523,
+    "waist_pitch": 0.016685783358977593,
+    "left_shoulder_pitch": 0.022875958870129446,
+    "left_shoulder_roll": 0.020180870101051823,
+    "left_shoulder_yaw": 0.026870975579490468,
+    "left_elbow": 0.02148946373190669,
+    "left_wrist_roll": 0.021696875849722443,
+    "left_wrist_pitch": 0.015489266263516108,
+    "left_wrist_yaw": 0.016296915541455813,
+    "right_shoulder_pitch": 0.025944946311830627,
+    "right_shoulder_roll": 0.035997778260771156,
+    "right_shoulder_yaw": 0.03020845919961723,
+    "right_elbow": 0.026478079343385866,
+    "right_wrist_roll": 0.02520693719679404,
+    "right_wrist_pitch": 0.017782785368647434,
+    "right_wrist_yaw": 0.01668121590770601
+  },
+  "joint_max_rad": {
+    "waist_yaw": 0.0534978089137135,
+    "waist_roll": 0.04748142254258744,
+    "waist_pitch": 0.07658889454179066,
+    "left_shoulder_pitch": 0.114384124723164,
+    "left_shoulder_roll": 0.08331450592892575,
+    "left_shoulder_yaw": 0.1357335979667923,
+    "left_elbow": 0.1088551051192791,
+    "left_wrist_roll": 0.09481379690451844,
+    "left_wrist_pitch": 0.09943846721704167,
+    "left_wrist_yaw": 0.07128687114077403,
+    "right_shoulder_pitch": 0.15297478837081313,
+    "right_shoulder_roll": 0.10920462178253154,
+    "right_shoulder_yaw": 0.13449519406527685,
+    "right_elbow": 0.10792457755991297,
+    "right_wrist_roll": 0.0865140960703844,
+    "right_wrist_pitch": 0.08137700351254842,
+    "right_wrist_yaw": 0.07382474983185461
+  },
+  "fell": false,
+  "passed": true,
+  "first_limit_failed": true,
+  "accepted": null,
+  "min_margin_m": 0.043019730515403344,
+  "played": {
+    "cmd": "badhit_test_cmd.npz",
+    "first_tick": 0,
+    "end_tick": 2063,
+    "n_ticks": 2063,
+    "fps": 30.0
+  },
+  "limits": {
+    "fingertip_path_rms_m": 0.015,
+    "path_window_s": 0.04,
+    "first_fingertip_max_m": 0.03,
+    "coverage_min": 0.95,
+    "longest_gap_max_s": 0.2,
+    "margin_floor_m": 0.03
+  },
+  "profile": {
+    "hand": "default",
+    "hand_mass_kg": null,
+    "finger_kp": 1.5,
+    "finger_kd": 0.1,
+    "mass_overrides": {},
+    "kp_scale": 1.0,
+    "kd_scale": 1.0,
+    "hand_pose": "open"
+  },
+  "knobs": {
+    "mass_overrides": {},
+    "kp_scale": 1.0,
+    "kd_scale": 1.0
+  },
+  "hashes": {
+    "g1_29dof.xml": "439c1ec0806583d73b492da9484b0cb9e9eae215e0d9506e3c2fa69016733532",
+    "scene_43dof.xml": "274e7b3755dc1eedcf210af54d1c97749f31457d77ae2c499ec234e804065b21",
+    "g1_29dof_with_hand.xml": "58c82f77753db54f8a6ca0a8e020e142b015d8587db6cfc442f9a75f2bc444c6",
+    "model_encoder.onnx": "fb97de22819b2057b41459802128d91723d91a25f0ad73e7bfc41a9cf8365bae",
+    "model_decoder.onnx": "34bae8570d4a4421a5391a5c2befd745d4a02d182ec539e5f9da44c091c67509",
+    "planner_sonic.onnx": "39b553e197f62f077975ba38512bc04781a3fc37c2af7c6756e04629f760edea"
+  },
+  "inputs": {
+    "badhit_test_cmd.npz": "e520d1b23d17e097007d4e018e5f08172b6dc9a91ebc21b15ab60bb9988d66b9",
+    "badhit_test_state.msgpack": "002432dd26dd47085ca81d1b6b3cd4bbf6fef87a3abc8550c5b51dcd772beceb"
+  }
+}

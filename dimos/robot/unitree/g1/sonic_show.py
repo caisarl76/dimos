@@ -58,23 +58,32 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Iterator
+import contextlib
 from dataclasses import dataclass
 import itertools
 import math
 from pathlib import Path
 import random
-import re
 import shlex
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Protocol
+import unicodedata
 
 from dimos.agents.mcp.constants import DEFAULT_MCP_PORT
 from dimos.agents.mcp.mcp_adapter import McpAdapter
 from dimos.robot.unitree.g1.greeter import GestureStream, shuffled
-from dimos.robot.unitree.g1.sonic_dance_keys import KEYS, Console, _reply_text, run
+from dimos.robot.unitree.g1.sonic_dance_keys import (
+    KEYS,
+    KEYS_READ_S,
+    WALK_KEYS,
+    WalkConsole,
+    _walk_max,
+    run,
+)
+from dimos.robot.unitree.g1.sonic_show_link import SHOW_PORT, USE, ShowClient
 
 TOOL = "play_motion"
 STARTED = f"{TOOL} started"
@@ -83,19 +92,7 @@ FINISHED = "finished;"  # after the motion's name in the result of a motion that
 SPEAK_TIMEOUT_S = 30.0
 PLAY_TIMEOUT_S = 10  # as the dance page: play_motion answers at once (at most about 2.5 s)
 UP_WAIT_S = 5.0
-WALK = "walk"
 JUST_WALKED = "just walked"  # play_motion's refusal until the robot stands after a walk
-WALK_KEYS = {"8": "forward", "2": "backward", "4": "left", "6": "right", "5": "stop", " ": "stop"}
-# A walk key is a switch. While it is on, the console repeats the walk call this often: a call
-# is in force for the player's walk_burst_s (0.8 s), so the robot stands by itself within that
-# time when the console or the player's MCP server dies.
-WALK_REPEAT_S = 0.2
-# A walk starts only after this long without a walk key and since a walk ended by itself (see
-# ShowConsole.walk): longer than a keyboard's delay before the first repeat (0.25 to 0.66 s), so
-# a held key never starts a walk again.
-WALK_KEY_QUIET_S = 1.0
-WALK_MAX_S = 30.0  # the longest --walk-max-s; the player refuses a longer walk too
-WALKING = "Walking "  # with the direction: the start of the reply to a walk call it accepted
 _POLL_S = 0.2
 
 Act = tuple[str, str]  # motion, voice line ("" for none)
@@ -111,22 +108,36 @@ def parse_act(text: str) -> Act:
     motion, _, line = text.partition(":")
     if not motion:
         raise argparse.ArgumentTypeError(f"bad act {text!r}: want <motion>[:<line>]")
+    # An option typed with a dash argparse does not know (an editor's em dash for --) would
+    # become an act, and the loop would stop when it reaches it.
+    if unicodedata.category(motion[0]) == "Pd":
+        raise argparse.ArgumentTypeError(
+            f"bad act {text!r}: a motion name does not start with a dash; an option needs --"
+        )
     return motion, line
 
 
-def speaker(command: str, lines_dir: str, volume: int) -> Callable[[str], str | None]:
-    """A speak(line) that plays lines_dir/<line>.wav to its end; it returns the error, if any."""
+def speaker(
+    command: str, lines_dir: str, volume: int, link: ShowClient | None = None
+) -> Callable[[str], str | None]:
+    """A speak(line) that plays lines_dir/<line>.wav to its end; it returns the error, if any.
+    With a link, the playing process holds it too: the robot stays in use until the line ends,
+    also when this console dies."""
     argv = [str(Path(a).expanduser()) for a in shlex.split(command)]
     folder = Path(lines_dir).expanduser()
 
     def speak(line: str) -> str | None:
         try:
-            done = subprocess.run(
-                [*argv, "play", str(folder / f"{line}.wav"), str(volume)],
-                capture_output=True,
-                text=True,
-                timeout=SPEAK_TIMEOUT_S,
-            )
+            with link.held() if link is not None else contextlib.nullcontext() as fd:
+                if link is not None and fd is None:
+                    return "the link to the player was lost"
+                done = subprocess.run(
+                    [*argv, "play", str(folder / f"{line}.wav"), str(volume)],
+                    capture_output=True,
+                    text=True,
+                    timeout=SPEAK_TIMEOUT_S,
+                    pass_fds=() if fd is None else (fd,),
+                )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return f"{type(exc).__name__}: {exc}"
         return None if done.returncode == 0 else (done.stderr or done.stdout).strip()[-300:]
@@ -183,6 +194,7 @@ class Show:
         closing: Act | None = None,
         closing_delay_s: float = 1.5,
         greeter: Program | None = None,
+        link: ShowClient | None = None,
     ) -> None:
         # The programs by their key. d: the acts given here; g: the greeter acts, if any.
         self.programs = {
@@ -203,6 +215,9 @@ class Show:
         if greeter is not None:
             self.programs["g"] = greeter
         self.program = self.programs["d"]
+        # --sync: the robot is shared with the two-robot dance. The loop, its lines and the walk
+        # start only with the player's yes over this link (None: as ever, without asking).
+        self.link = link
         self.start = start
         self.speak = speak
         self.stream = stream
@@ -213,6 +228,7 @@ class Show:
         self.go = threading.Event()
         self.end = threading.Event()  # e: the closing is pending or plays
         self.quit = threading.Event()
+        self._wake = threading.Event()  # s or e: the waiting loop looks at once, not at its poll
         # Orders a start against the wait keys: a key is handled either before the start's gate
         # check (nothing starts) or after play_motion has answered (the key's stop finds the
         # motion). A key waits for a start in flight (play_motion answers in about 20 ms).
@@ -220,6 +236,7 @@ class Show:
         self._cut = False  # w, p, i, e, d or g during the act: no --after motion
         self._t0: float | None = None  # the show clock: from the first `s`, waits included
         self._fresh = True  # the next act is the program's first: a new show
+        self._pressed = False  # s took the loop out of a wait
         # Goes up with each choice (d, g), under _order. What the loop took before a choice
         # (an act, its line, its --after motion, a closing) starts nothing after it.
         self._gen = 0
@@ -228,8 +245,23 @@ class Show:
         if self.end.is_set():
             self.say("s does nothing while the show ends (e); w, p or i cancels the ending")
             return
+        if not self.go.is_set():
+            self._pressed = True
         self.go.set()
+        self._wake.set()
         self.say("s: the loop goes on with the next act")
+
+    def _claim(self) -> bool:
+        """The robot is this loop's for lines and motions (kept until _release); otherwise the
+        loop is on hold: nothing is kept for later."""
+        why = None if self.link is None else self.link.claim("show")
+        if why is not None:
+            self.hold(f"nothing started: {why}")
+        return why is None
+
+    def _release(self) -> None:
+        if self.link is not None:
+            self.link.free("show")
 
     def hold(self, why: str) -> None:
         """w, p, i, or a failure: nothing new starts, a pending closing included."""
@@ -267,13 +299,18 @@ class Show:
             self.go.clear()
             self._cut = True
             self.end.set()
+        self._wake.set()
         self.say("e: the running act plays to its end, then the closing; nothing new starts")
 
-    def _speak_with(self, line: str, delay_s: float) -> None:
+    def _speak_with(self, line: str, delay_s: float, who: str) -> None:
         """The line of a running motion: not when the motion has already ended (stopped or
         failed) before the line's start."""
-        if not self.stream.ended.wait(delay_s) and not self.quit.is_set():
-            self._speak(line)
+        try:
+            if not self.stream.ended.wait(delay_s) and not self.quit.is_set():
+                self._speak(line)
+        finally:
+            if self.link is not None:
+                self.link.free(who)
 
     def _speak(self, line: str) -> None:
         self.say(f"line {line}")
@@ -311,6 +348,11 @@ class Show:
                 if not self.stream.up.is_set():
                     reply = "the MCP stream is down, the motion's end could not be heard"
                     break
+                # Each start, retries, the closing and --after too: the claim may be gone
+                # since it was made (review R5-6).
+                if self.link is not None and not self.link.owned():
+                    reply = "the link to the player was lost"
+                    break
                 try:
                     reply = self.start(motion, music)
                 except Exception as exc:
@@ -326,7 +368,12 @@ class Show:
             return False, False
         self.say(f"dance {motion} started")
         if line:
-            threading.Thread(target=self._speak_with, args=(line, delay_s), daemon=True).start()
+            who = f"line {time.monotonic_ns()}"
+            if self.link is not None:
+                self.link.add(who)  # from now until it has ended: the robot is in use
+            threading.Thread(
+                target=self._speak_with, args=(line, delay_s, who), daemon=True
+            ).start()
         if not self.stream.ended.wait(self.timeout_s):
             self.hold(f"no stop notice from {motion} after {self.timeout_s:g} s")
             return True, False
@@ -370,16 +417,26 @@ class Show:
         acts = program.order()
         act = next(acts)
         while not self.quit.is_set():
+            self._wake.clear()  # before the looks below: a key after them ends the wait
             if self.end.is_set():
-                self._close()
+                if self._claim():
+                    self._close()
                 continue
-            if not self.go.wait(_POLL_S):
+            if not self.go.is_set():
+                self._release()  # A motion that still runs (p, a lost notice) the player sees.
+                self._wake.wait(_POLL_S)
                 continue
             # One step with the keys: a wait key or a choice comes either before it (nothing
             # of this turn starts) or after it (it stops what this turn started).
             with self._order:
                 if not self.go.is_set():
                     continue
+                pressed, self._pressed = self._pressed, False
+                if self.link is not None and pressed and self._t0 is not None:
+                    # The show time ended while the loop waited (for the two-robot dance): this
+                    # s starts the new show at once.
+                    left = program.duration_s - (time.monotonic() - self._t0)
+                    self._fresh = self._fresh or left < program.act_s
                 if self._fresh:  # a new show: the chosen program, from its first act
                     self._fresh = False
                     self._t0 = None
@@ -400,6 +457,8 @@ class Show:
                     f"WAITING (the show time of {program.duration_s:g} s is over; a new show "
                     "starts with s); s goes on"
                 )
+                continue
+            if not self._claim():  # first: a refused s must not wait here and start later
                 continue
             if not self.stream.up.wait(UP_WAIT_S):
                 self.hold("the MCP stream is down; is the blueprint running?")
@@ -426,18 +485,11 @@ class Show:
             self.quit.wait(program.gap_s)
 
 
-class ShowConsole(Console):
+class ShowConsole(WalkConsole):
     def __init__(self, url: str, show: Show, walk_max_s: float = 5.0, **kwargs: Any) -> None:
-        super().__init__(url, **kwargs)
+        super().__init__(url, walk_max_s, **kwargs)
         self.show = show
-        self.walk_max_s = walk_max_s
-        # The walk switch: the direction that is on ("" when off) and a count that goes up with
-        # every change, so a repeat thread knows when another key took over.
-        self._walk_lock = threading.RLock()
-        self._walk_on = ""
-        self._walk_gen = 0
-        self._walk_key = -math.inf  # the time of the last walk key
-        self._walk_said = ""  # the last walk reply printed (the repeats give the same one)
+        self.quit = show.quit
 
     def legend(self) -> str:
         return "\n".join(
@@ -456,12 +508,16 @@ class ShowConsole(Console):
                     if "g" in self.show.programs
                     else []
                 ),
-                "    8 2 4 6  walk forward / backward, turn left / right, while the loop waits:",
-                "             one short press starts, the same key again stops, another key",
-                "             changes the direction (a held key stops the walk); it stops by",
-                f"             itself after {self.walk_max_s:g} s",
-                "             (needs walk-enabled on the blueprint)",
-                "    5 SPACE  stand (stop walking) at once",
+                *(
+                    [
+                        "             while the loop waits the workstation can start the two-robot",
+                        "             dance; during it s, e and the walk keys are refused, and",
+                        "             p and i stop both robots",
+                    ]
+                    if self.show.link is not None
+                    else []
+                ),
+                *self.walk_legend(", while the loop waits"),
                 "    q Ctrl-C quit this console only (a walk stops; a running dance goes on)",
                 "None of these keys is an emergency stop: SONIC keeps control of the motors.",
             ]
@@ -471,113 +527,59 @@ class ShowConsole(Console):
         choose = " d g" if "g" in self.show.programs else ""
         return f"READY: keys are live: s w e{choose} p i q 8 2 4 6 5 SPACE"
 
-    def walk(self, direction: str) -> threading.Thread | None:
-        """One walk key: start, stop or change the walk. None when nothing is sent.
+    def check(self) -> None:
+        """On its own thread, beside the reader of the keys: the link starts only after the keys
+        typed before this console was up have been read, so a start key among them is dropped."""
+        if self.show.link is not None:
+            time.sleep(KEYS_READ_S)
+            self.show.link.start()
+        super().check()
 
-        A key that is held down cannot be told from a second press, so every doubtful key event
-        stops the walk and none starts one: a walk starts (or changes direction) only after
-        WALK_KEY_QUIET_S without a walk key. Holding a key, or pressing keys fast, ends with the
-        robot standing."""
-        # One step with a walk that ends by itself (_walk_repeat): a key meant to stop it must
-        # not find it gone and start the next one.
-        with self._walk_lock:
-            now = time.monotonic()
-            quiet = now - self._walk_key >= WALK_KEY_QUIET_S
-            self._walk_key = now
-            on = self._walk_on
-            if direction == "stop" or direction == on or (on and not quiet):
-                # Nothing to stop and a stop was just sent: a held key, not a stop per repeat.
-                return self.stand() if on or quiet else None
-            if not quiet:
-                return None
-            if self.show.go.is_set():
-                self.say("the walk keys work only while the loop waits: press w first")
-                return None
-            self._walk_gen += 1
-            self._walk_on = direction
-            thread = threading.Thread(
-                target=self._walk_repeat, args=(direction, self._walk_gen, now), daemon=True
-            )
-        thread.start()
-        return thread
+    def _not_ready(self) -> bool:
+        """--sync: the player has not confirmed this console yet. A start key pressed now is
+        dropped, not kept until it does."""
+        link = self.show.link
+        if link is None or link.state:
+            return False
+        self.say("not ready: the player has not confirmed this console yet; press the key again")
+        return True
 
-    @property
-    def walking(self) -> bool:
-        return bool(self._walk_on)
-
-    def stand(self) -> threading.Thread:
-        """Switch the walk off and send one stop call on its own thread."""
-        with self._walk_lock:
-            self._walk_gen += 1
-            self._walk_on = ""
-        # The player orders the calls by this stamp, not by their arrival: a walk call that
-        # arrives after this stop is refused there.
-        thread = threading.Thread(
-            target=self._send_walk, args=("stop", time.monotonic()), daemon=True
-        )
-        thread.start()
-        return thread
+    def _walk_refused(self) -> bool:
+        if self.show.go.is_set():
+            self.say("the walk keys work only while the loop waits: press w first")
+            return True
+        return self._not_ready()
 
     def _walk_repeat(self, direction: str, gen: int, since: float) -> None:
         """Repeat the walk call while the switch is on. Ends, with a stop call, when the player
         refuses a call, after walk_max_s, or when the console closes; ends with nothing when
         another key took over (that key sent what is needed)."""
-        while True:
-            now = time.monotonic()
-            if self._walk_gen != gen:
-                return
-            if self.show.quit.is_set():
-                why = "the console closes"
-                break
-            if not now - since < self.walk_max_s:
-                why = f"the {self.walk_max_s:g} s limit; press the key again to go on"
-                break
-            # `since` names this press: the player refuses the repeats once it ended the walk
-            # itself (a safety check, an engage), until the operator presses the key again.
-            text = self._send_walk(direction, now, since)
-            if self._walk_gen != gen:
-                return
-            if not text.startswith(f"{WALKING}{direction} "):  # not "Walking is disabled ..."
-                why = "the call was not accepted"
-                break
-            burst = re.search(r"for up to ([0-9.]+) s", text)
-            if burst and float(burst[1]) < 2 * WALK_REPEAT_S < self.walk_max_s:
-                # Each call would end before the next one: the robot starts and stops, and
-                # does not walk (seen on robot 224 with walk-burst-s=0.1, 2026-12-17).
-                why = (
-                    f"the blueprint runs with walk-burst-s={burst[1]}, too short for the walk "
-                    "keys: start it again without --sonicmotionplayer.walk-burst-s"
-                )
-                break
-            self.show.quit.wait(WALK_REPEAT_S)
-        with self._walk_lock:
-            if self._walk_gen != gen:
-                return
-            self._walk_gen += 1
-            self._walk_on = ""
-            # A key pressed now was meant to stop this walk: it must not start one.
-            self._walk_key = time.monotonic()
-        self._send_walk("stop", time.monotonic())
-        self.say(f"{time.strftime('%H:%M:%S')} walk {direction} ended: {why}")
-
-    def _send_walk(self, direction: str, sent_at: float, since: float = 0.0) -> str:
+        link, who = self.show.link, f"walk {gen}"
         try:
-            arguments = {"direction": direction, "sent_at": sent_at, "since": since}
-            if since:  # the player ends the walk there too, also when the stop call is lost
-                arguments["max_s"] = self.walk_max_s
-            text = _reply_text(self.call("tools/call", {"name": WALK, "arguments": arguments}))
-        except Exception as exc:
-            text = f"NO REPLY ({type(exc).__name__}); the robot stands when the last call ends"
-        if text != self._walk_said:
-            self._walk_said = text
-            self.say(f"{time.strftime('%H:%M:%S')} walk {direction}: {text}")
-        return text
+            self._walk_calls(direction, gen, since, None if link is None else link.claim(who))
+        finally:
+            if link is not None:
+                link.free(who)
+
+    def _walk_gone(self) -> str | None:
+        """The link went away after the claim: no further repeat, also when the lost notice
+        (link_lost) is late."""
+        link = self.show.link
+        return None if link is None or link.state == USE else "the link to the player was lost"
+
+    def link_lost(self) -> None:
+        """The player or its link is gone: a walk stops and the loop waits."""
+        if self.walking:
+            self.stand()
+        self.show.hold("the link to the player was lost")
 
     def press(self, ch: str) -> threading.Thread | None:
         if ch in WALK_KEYS:
             return self.walk(WALK_KEYS[ch])
         if self._walk_on:
             self.stand()  # any other key: the robot stands (before the next act, the closing)
+        if ch in "se" and self._not_ready():
+            return None
         if ch == "s":
             self.show.resume()
             return None
@@ -593,13 +595,6 @@ class ShowConsole(Console):
         if ch in KEYS:
             self.show.hold(ch)
         return super().press(ch)
-
-
-def _walk_max(text: str) -> float:
-    value = float(text)
-    if not 0 < value <= WALK_MAX_S:  # Also a NaN.
-        raise argparse.ArgumentTypeError(f"must be over 0 and at most {WALK_MAX_S:g} s")
-    return value
 
 
 def main() -> None:
@@ -656,14 +651,22 @@ def main() -> None:
         default=0.0,
         help="with --line-with-dance: wait this long after the motion is accepted",
     )
+    p.add_argument(
+        "--sync",
+        action="store_true",
+        help="share the robot with the two-robot dance: the player must run with\n"
+        f"--sonicmotionplayer.show-port={SHOW_PORT}. While the loop waits (w) the workstation\n"
+        "can start a dance on both robots; s goes on after it. During it p acts as i",
+    )
     a = p.parse_args()
     url = f"http://127.0.0.1:{a.port}/mcp"
     stream = GestureStream(url, TOOL)
     mcp = McpAdapter(url, timeout=PLAY_TIMEOUT_S)
+    link = ShowClient(SHOW_PORT) if a.sync else None
     show = Show(
         a.acts,
         lambda motion, music: mcp.call_tool_text(TOOL, {"name": motion, "music": music}),
-        speaker(a.voice_command, a.lines_dir, a.voice_volume),
+        speaker(a.voice_command, a.lines_dir, a.voice_volume, link),
         stream,
         duration_s=a.duration_s,
         act_s=a.act_s,
@@ -685,17 +688,21 @@ def main() -> None:
             gap_s=a.greeter_gap_s,
             duration_s=math.inf,
         ),
+        link=link,
     )
     console = ShowConsole(url, show, walk_max_s=a.walk_max_s)
     show.say = console.say  # one print lock for the keys' replies and the loop's lines
     stream.start()
+    if link is not None:
+        link.say = console.say
+        link.on_lost = console.link_lost  # the console starts it (ShowConsole.check)
     threading.Thread(target=show.run, name="show", daemon=True).start()
     try:
         run(console, sys.stdin.fileno())
     finally:
-        show.quit.set()
-        if console.walking:
-            console.stand().join(2.0)  # the robot stands before the console ends
+        show.quit.set()  # run() already stood the robot (WalkConsole.shutdown)
+        if link is not None:
+            link.close()  # a line that still plays holds its own copy
         stream.close()
 
 

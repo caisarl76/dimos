@@ -20,6 +20,7 @@ from collections import deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 import math
+from pathlib import Path
 import threading
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -32,6 +33,8 @@ import zmq
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
+from dimos.hosted.heartbeat import RootHeartbeatGate, check_hosted_expiry
+from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -42,8 +45,12 @@ from dimos.msgs.sensor_msgs.Imu import Imu
 from dimos.msgs.sensor_msgs.PointCloud2 import PointCloud2
 from dimos.msgs.tf2_msgs.TFMessage import TFMessage
 from dimos.navigation.base import NavigationState
-from dimos.navigation.go2.replanning_a_star.module_spec import ReplanningAStarPlannerSpec
+from dimos.navigation.go2.replanning_a_star.module_spec import (
+    TURN_FRAME,
+    ReplanningAStarPlannerSpec,
+)
 from dimos.robot.unitree.g1.sonic_navigation import NavigationInput
+from dimos.robot.unitree.g1.sonic_navigation_frames import namespaced_frame
 from dimos.robot.unitree.g1.sonic_navigation_link import (
     MAX_FRAME_BYTES,
     NavigationPollReply,
@@ -84,6 +91,10 @@ class SonicNavigationPeerConfig(ModuleConfig):
     clock_domains: dict[str, str] = Field(default_factory=dict)
     odom_frame: str = Field(default="odom", min_length=1)
     base_frame: str = Field(default="base_link", min_length=1)
+    # Fleet mode: no heartbeat of the run's root means no commands and a cancelled goal.
+    require_root_heartbeat: bool = False
+    root_heartbeat_expiry_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    heartbeat_drop_flag: Path | None = None
 
 
 class SonicNavigationPeerModule(Module):
@@ -125,6 +136,15 @@ class SonicNavigationPeerModule(Module):
         self._yaw_rate: float | None = None
         self._settled_since: float | None = None
         self._settled_for = 0.0
+        self._heartbeat = RootHeartbeatGate(
+            self.config.root_heartbeat_expiry_seconds, self.config.heartbeat_drop_flag
+        )
+        self._heartbeat_cancelled = False
+        self._hb_lapses = 0  # the serve thread's mark of the heartbeat's lapse count
+        self._velocity_lapses = 0  # under _lock: the lapse count when _velocity was set
+
+    def _heartbeat_lost(self) -> bool:
+        return self.config.require_root_heartbeat and not self._heartbeat.watch.fresh()
 
     @property
     def bound_endpoint(self) -> str:
@@ -146,7 +166,20 @@ class SonicNavigationPeerModule(Module):
                 return
             if self._planner_spec is None:
                 raise RuntimeError("navigation peer requires its public planner Spec")
-            super().start()
+            c = self.config
+            if is_hosted_rpc_name(c.rpc_name):  # a Host fragment of a fleet run
+                if not c.require_root_heartbeat:
+                    raise RuntimeError("a hosted navigation peer requires require_root_heartbeat")
+                check_hosted_expiry("navigation peer", c.root_heartbeat_expiry_seconds)
+            if self.config.require_root_heartbeat:
+                if not self.config.g.zenoh_domain:
+                    raise RuntimeError("require_root_heartbeat needs a run id (g.zenoh_domain)")
+                self._heartbeat.subscribe(self.config.g.zenoh_domain, self.config.g)
+            try:
+                super().start()
+            except Exception:
+                self._heartbeat.close()
+                raise
             handlers = {
                 "cmd_vel": self.observe_cmd_vel,
                 "lidar_raw": self.observe_lidar_raw,
@@ -166,6 +199,7 @@ class SonicNavigationPeerModule(Module):
             self._thread.start()
             if not self._started.wait(2) or self._error is not None:
                 self._stopping.set()
+                self._heartbeat.close()
                 raise RuntimeError("navigation peer startup failed") from self._error
 
     @rpc
@@ -173,6 +207,7 @@ class SonicNavigationPeerModule(Module):
         self._stopping.set()
         if self._thread is not None and self._thread is not threading.current_thread():
             self._thread.join(timeout=0.6)
+        self._heartbeat.close()
         super().stop()
 
     def _ramp_turn(self, msg: Twist, now: float) -> Twist:
@@ -187,6 +222,12 @@ class SonicNavigationPeerModule(Module):
 
     def observe_cmd_vel(self, msg: Twist) -> None:
         with self._lock:
+            guarded = self.config.require_root_heartbeat
+            # Freshness and generation in one read (review R10-2).
+            _, fresh, lapses = self._heartbeat.watch.snapshot()
+            if guarded and lapses != self._velocity_lapses:
+                # A lapse since the last command: no turn ramp from before it (review R10-4).
+                self._velocity = None
             msg = self._ramp_turn(msg, monotonic())
             try:
                 self._velocity = NavigationInput(
@@ -195,6 +236,11 @@ class SonicNavigationPeerModule(Module):
             except (ValueError, OverflowError):
                 self._command_fault = "invalid_velocity"
                 return
+            if guarded and not fresh:
+                self._velocity = None  # no command of an expired root lives past it (R7-4)
+            # Its heartbeat generation: a lapse after it, even one gone by the next poll,
+            # drops it (review R9-3).
+            self._velocity_lapses = lapses
             self._source_sequence += 1
             self._source_at = monotonic()
             self._command_fault = None
@@ -240,10 +286,10 @@ class SonicNavigationPeerModule(Module):
             )
 
     def observe_tf(self, msg: TFMessage) -> None:
+        odom_frame = namespaced_frame(self, self.config.odom_frame)
+        base_frame = namespaced_frame(self, self.config.base_frame)
         matching = [
-            t
-            for t in msg.transforms
-            if t.frame_id == self.config.odom_frame and t.child_frame_id == self.config.base_frame
+            t for t in msg.transforms if t.frame_id == odom_frame and t.child_frame_id == base_frame
         ]
         # Unrelated static/waist messages cannot invalidate or refresh a base edge.
         if not matching:
@@ -264,8 +310,8 @@ class SonicNavigationPeerModule(Module):
         p, q = msg.position, msg.orientation
         values = (p.x, p.y, p.z, q.x, q.y, q.z, q.w)
         valid = (
-            msg.frame_id == self.config.odom_frame
-            and msg.child_frame_id == self.config.base_frame
+            msg.frame_id == namespaced_frame(self, self.config.odom_frame)
+            and msg.child_frame_id == namespaced_frame(self, self.config.base_frame)
             and all(math.isfinite(v) for v in values)
             and abs(math.hypot(*values[3:]) - 1) < 1e-3
         )
@@ -314,13 +360,29 @@ class SonicNavigationPeerModule(Module):
         with self._lock:
             now = monotonic()
             readiness = self._monitor.snapshot(now=now)
+            if (
+                self.config.require_root_heartbeat
+                and self._velocity is not None
+                and not self._heartbeat.watch.fresh_since(self._velocity_lapses)
+            ):
+                # Loss is a new sample, so the relay never sees one sequence change velocity.
+                self._velocity = None
+                self._source_sequence += 1
+            velocity = self._velocity
             if self._command_fault is not None:
                 readiness = replace(readiness, ready=False, fault=self._command_fault)
+            if self._heartbeat_lost():
+                fault = (
+                    "peer root heartbeat expired"
+                    if self._heartbeat.watch.seen()
+                    else "root heartbeat not seen"
+                )
+                readiness = replace(readiness, ready=False, fault=fault)
             return NavigationPollReply(
                 correlation_id,
                 self._request_id,
                 self._source_sequence,
-                None if self._velocity is None else self._velocity.twist,
+                None if velocity is None else velocity.twist,
                 0.350 if self._source_at is None else max(0.0, now - self._source_at),
                 readiness,
             )
@@ -349,18 +411,21 @@ class SonicNavigationPeerModule(Module):
             return "empty request id"
         if request_id in self._retired_requests:
             return "retired request"
-        if goal.frame_id != self.config.odom_frame:
-            return f"goal frame {goal.frame_id!r} is not {self.config.odom_frame!r}"
+        odom_frame = namespaced_frame(self, self.config.odom_frame)
+        if goal.frame_id != odom_frame:
+            return f"goal frame {goal.frame_id!r} is not {odom_frame!r}"
         snapshot = self._monitor.snapshot(now=monotonic())
         if not snapshot.ready:
             return f"not ready ({snapshot.fault})"
+        if self._heartbeat_lost():  # a goal now would outlive the cancel (review R7-4)
+            return "the root heartbeat is not fresh"
         if self._request_id not in (None, request_id) and not self._cancelled:
             return f"previous request {self._request_id} not cancelled (state {self._state})"
         return None
 
     def _in_odom(self, goal: PoseStamped) -> PoseStamped | None:
         """A base-relative goal (an agent's "2 m ahead") in odom from the latest pose."""
-        if goal.frame_id != self.config.base_frame:
+        if goal.frame_id != namespaced_frame(self, self.config.base_frame):
             return goal
         if not self._poses:
             return None
@@ -369,19 +434,27 @@ class SonicNavigationPeerModule(Module):
         dx, dy = goal.position.x, goal.position.y
         return PoseStamped(
             ts=goal.ts,
-            frame_id=self.config.odom_frame,
+            frame_id=namespaced_frame(self, self.config.odom_frame),
             position=Vector3(x + c * dx - s * dy, y + s * dx + c * dy, 0.0),
             orientation=Quaternion.from_euler(Vector3(0.0, 0.0, yaw + goal.orientation.euler[2])),
         )
 
     def set_goal(self, request_id: str, goal: PoseStamped) -> bool:
+        # A base-relative goal at offset zero is a turn in place. The planner places it
+        # at its own pose and keeps it a turn (GlobalPlanner.handle_goal_request).
+        base = namespaced_frame(self, self.config.base_frame)  # As _in_odom.
+        turn = goal.frame_id == base and math.hypot(goal.x, goal.y) < 1e-6
         with self._lock:
             converted = self._in_odom(goal)
             if converted is None:
                 reason: str | None = "no current pose for a base-relative goal"
             else:
-                goal = converted
-                reason = self._goal_refusal(request_id, goal)
+                reason = self._goal_refusal(request_id, converted)
+                goal = (
+                    PoseStamped(ts=goal.ts, frame_id=TURN_FRAME, orientation=goal.orientation)
+                    if turn
+                    else converted
+                )
             if reason is not None:
                 logger.warning("Navigation goal refused", reason=reason, request_id=request_id)
                 return False
@@ -455,6 +528,7 @@ class SonicNavigationPeerModule(Module):
                 self._bound_endpoint = sock.getsockopt_string(zmq.LAST_ENDPOINT)
                 self._started.set()
                 while not self._stopping.is_set():
+                    self._cancel_on_heartbeat_loss(worker)
                     if pending is not None and pending[2].done():
                         identity, request, future = pending
                         pending = None
@@ -476,6 +550,9 @@ class SonicNavigationPeerModule(Module):
                         continue
                     if request["reply"]:
                         continue
+                    # Again before the answer: a lapse during the poll wait above drops the
+                    # velocity (and queues its cancel ahead of a goal) first (review R8-4).
+                    self._cancel_on_heartbeat_loss(worker)
                     if request["operation"] == "poll":
                         payload = encode_poll_payload(self.poll_reply(request["correlation_id"]))
                         self._reply(sock, identity, request, payload)
@@ -490,6 +567,25 @@ class SonicNavigationPeerModule(Module):
             self._started.set()
         finally:
             worker.shutdown(wait=False, cancel_futures=True)
+
+    def _cancel_on_heartbeat_loss(self, worker: ThreadPoolExecutor) -> None:
+        """Cancel the planner goal once per loss, after at least one heartbeat was seen."""
+        if not self.config.require_root_heartbeat:
+            return
+        seen, fresh, lapses = self._heartbeat.watch.snapshot()  # one read (review R7-6)
+        lapsed, self._hb_lapses = lapses != self._hb_lapses, lapses
+        lost = seen and not fresh
+        # A lapse that came and went between two loops (review R5-3); one this loop saw as a
+        # loss was handled then, so its recovery cancels nothing new (review R6-7).
+        escaped = lapsed and seen and not self._heartbeat_cancelled
+        if lost or escaped:  # every loss drops the velocity, polled or not (review R7-4)
+            with self._lock:
+                if self._velocity is not None:
+                    self._velocity = None
+                    self._source_sequence += 1
+        if (lost or escaped) and not self._heartbeat_cancelled and self._planner_spec is not None:
+            worker.submit(self._planner_spec.cancel_goal)
+        self._heartbeat_cancelled = lost
 
     @staticmethod
     def _reply(

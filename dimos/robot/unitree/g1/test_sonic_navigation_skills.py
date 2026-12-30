@@ -94,6 +94,31 @@ def test_walk_to_reports_an_execution_refusal(skills) -> None:
     assert "peer refused" in module.walk_to(1.0)
 
 
+@pytest.mark.parametrize("degrees", [45.0, -90.0])
+def test_turn_in_place_sends_a_heading_at_the_robot(skills, degrees) -> None:
+    module, execution = skills
+    reply = module.turn_in_place(degrees)
+    assert reply.startswith(f"Turning {abs(degrees):.0f} degrees")
+    ((request_id, goal),) = execution.goals
+    assert request_id == "req-1" and goal.frame_id == "base_link"
+    assert (goal.position.x, goal.position.y) == (0.0, 0.0)
+    assert goal.orientation.euler[2] == pytest.approx(math.radians(degrees))
+
+
+@pytest.mark.parametrize("degrees", [0.0, 20.0, -29.0, 91.0, -180.0, math.nan, math.inf])
+def test_turn_in_place_refuses_out_of_bounds_angles(skills, degrees) -> None:
+    module, execution = skills
+    assert module.turn_in_place(degrees).startswith("Refused")
+    assert execution.goals == []
+
+
+def test_turn_in_place_needs_an_operator_begun_request(skills) -> None:
+    module, execution = skills
+    execution.phase = "disarmed"
+    assert "operator" in module.turn_in_place(60.0)
+    assert execution.goals == [] and execution.begun == 0
+
+
 def test_stop_walking_ends_the_request(skills) -> None:
     module, execution = skills
     assert "stopping" in module.stop_walking()
@@ -156,5 +181,43 @@ def test_walk_to_begins_a_session_only_when_auto_begin_is_set() -> None:
             "confirmed native planner handback required"
         )
         assert len(execution.goals) == 2
+    finally:
+        module.stop()
+
+
+def test_walk_to_namespace_goal_frame_is_namespaced() -> None:
+    module = SonicNavigationSkills(instance_name="g1_222/sonicnavigationskills")
+    execution = FakeExecution()
+    module._execution = execution
+    try:
+        module.walk_to(1.0)
+        assert execution.goals[0][1].frame_id == "g1_222/base_link"
+    finally:
+        module.stop()
+
+
+HOSTED = "runs/r1/hosts/h/modules/g1_222/sonicnavigationskills"
+
+
+def test_hosted_skills_refuse_auto_begin() -> None:
+    module = SonicNavigationSkills(auto_begin_navigation=True, rpc_name=HOSTED)
+    try:
+        with pytest.raises(RuntimeError, match="auto_begin_navigation"):
+            module.start()
+    finally:
+        module.stop()
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"auto_begin_navigation": False, "rpc_name": HOSTED},
+        {"auto_begin_navigation": True, "rpc_name": "runs/r1/modules/sonicnavigationskills"},
+    ],
+)
+def test_skills_start_unless_hosted_with_auto_begin(kwargs: dict[str, object]) -> None:
+    module = SonicNavigationSkills(**kwargs)
+    try:
+        module.start()
     finally:
         module.stop()

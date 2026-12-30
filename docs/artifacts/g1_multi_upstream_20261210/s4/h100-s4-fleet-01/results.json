@@ -1,0 +1,843 @@
+{
+  "status": "failed",
+  "cases": [
+    {
+      "name": "dds_isolation",
+      "pass": true,
+      "evidence": {
+        "own_pair_seen_after_s": 0.0001387558877468109,
+        "domains": {
+          "222": 1,
+          "224": 2
+        },
+        "owner_pids": {
+          "202": "222",
+          "297": "222",
+          "328": "224",
+          "423": "224"
+        },
+        "walk_of": "222",
+        "walk": {
+          "reply": "Walking to 1.00 m ahead, 0.00 m left.",
+          "window_s": 5.041338458657265,
+          "walk_packets": 186,
+          "walked_m": 0.6986240215016911,
+          "settled": {
+            "settled": true,
+            "settle_s": 0.8115161396563053
+          }
+        },
+        "counts_before_walk": {
+          "222": {
+            "rt/lowcmd": {
+              "222": 3149
+            },
+            "rt/lowstate": {
+              "222": 3143
+            }
+          },
+          "224": {
+            "rt/lowcmd": {
+              "224": 3167
+            },
+            "rt/lowstate": {
+              "224": 3148
+            }
+          }
+        },
+        "counts_final": {
+          "222": {
+            "rt/lowcmd": {
+              "222": 3900
+            },
+            "rt/lowstate": {
+              "222": 3894
+            }
+          },
+          "224": {
+            "rt/lowcmd": {
+              "224": 3909
+            },
+            "rt/lowstate": {
+              "224": 3888
+            }
+          }
+        },
+        "counts_during_walk": {
+          "222": {
+            "rt/lowcmd": {
+              "222": 751
+            },
+            "rt/lowstate": {
+              "222": 751
+            }
+          },
+          "224": {
+            "rt/lowcmd": {
+              "224": 742
+            },
+            "rt/lowstate": {
+              "224": 740
+            }
+          }
+        },
+        "verdict": {
+          "recorders": {
+            "222": {
+              "own": {
+                "rt/lowcmd": 3900,
+                "rt/lowstate": 3894
+              },
+              "own_during_walk": {
+                "rt/lowcmd": 751,
+                "rt/lowstate": 751
+              },
+              "foreign": {
+                "rt/lowcmd": {},
+                "rt/lowstate": {}
+              },
+              "pass": true
+            },
+            "224": {
+              "own": {
+                "rt/lowcmd": 3909,
+                "rt/lowstate": 3888
+              },
+              "own_during_walk": {
+                "rt/lowcmd": 742,
+                "rt/lowstate": 740
+              },
+              "foreign": {
+                "rt/lowcmd": {},
+                "rt/lowstate": {}
+              },
+              "pass": true
+            }
+          },
+          "pass": true
+        },
+        "writer_identity": "sample publication_handle -> DCPSPublication instance -> participant -> __Pid (demo_dds_recorder.py)"
+      }
+    },
+    {
+      "name": "tf_isolation",
+      "pass": true,
+      "evidence": {
+        "blocked_robot": "224",
+        "mechanism": "fleet-site/sitecustomize.py drops SonicNavigationSensorReceiver TF publication in namespace g1_224 while /home/jihun/g1-fleet-evidence/s4/s4-fleet-01/tf-block/g1_224 exists (sim-only)",
+        "window_after_block_s": [
+          1.514524221420288,
+          3.535349566489458
+        ],
+        "base_edges_in_window": {
+          "222": 20,
+          "224": 0
+        },
+        "readiness_in_window": {
+          "222": {
+            "rows": 10,
+            "base_tf_valid": [
+              true
+            ],
+            "others_valid": [
+              true
+            ],
+            "ready": [
+              true
+            ],
+            "faults": [
+              "None"
+            ],
+            "invalid_others": []
+          },
+          "224": {
+            "rows": 10,
+            "base_tf_valid": [
+              false
+            ],
+            "others_valid": [
+              true
+            ],
+            "ready": [
+              false
+            ],
+            "faults": [
+              "stale:base_tf"
+            ],
+            "invalid_others": []
+          }
+        },
+        "restored_after_s": 0.1360759548842907,
+        "link_ready_after_restore_s": 4.913657903671265e-06
+      }
+    }
+  ],
+  "error": "TimeoutError: two_goals begin",
+  "runs": {
+    "a": {
+      "run_id": "20261211-063611-944c-unitree-g1-sonic-navigation-fleet-agentic",
+      "host_ids": {
+        "workstation": "01b1e52d584d436ca936c0c401bc2637",
+        "g1-222": "ce2ecff0fdd04dc4baf083c52e93d092",
+        "g1-224": "c3d6598d3e4443d4a873e014bfd11e0c"
+      },
+      "ports": {
+        "workstation": 7450,
+        "g1-222": 7451,
+        "g1-224": 7452
+      },
+      "root_command": [
+        "/home/jihun/work/dimos-g1-multi-upstream/.venv/bin/dimos",
+        "--simulation",
+        "mujoco",
+        "run",
+        "unitree-g1-sonic-navigation-fleet-agentic",
+        "--disable",
+        "agent",
+        "--g1_222/sonicexecutionmodule.heartbeat_drop_flag",
+        "/home/jihun/g1-fleet-evidence/s4/s4-fleet-01/r222/heartbeat-drop",
+        "--g1_224/sonicexecutionmodule.heartbeat_drop_flag",
+        "/home/jihun/g1-fleet-evidence/s4/s4-fleet-01/r224/heartbeat-drop"
+      ],
+      "root_robot_ips": "192.168.0.222,192.168.0.224",
+      "harness_dials": "workstation",
+      "deploy_s": 15.93130599334836,
+      "pinned_cpus": {
+        "workstation": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          128,
+          129,
+          130,
+          131,
+          132,
+          133,
+          134,
+          135,
+          144,
+          145,
+          146,
+          147,
+          148,
+          149,
+          150,
+          151
+        ],
+        "g1-222": [
+          48,
+          49,
+          50,
+          51,
+          52,
+          53,
+          54,
+          55,
+          144,
+          145,
+          146,
+          147,
+          148,
+          149,
+          150,
+          151
+        ],
+        "g1-224": [
+          32,
+          33,
+          34,
+          35,
+          36,
+          37,
+          38,
+          39,
+          128,
+          129,
+          130,
+          131,
+          132,
+          133,
+          134,
+          135
+        ]
+      },
+      "robots": {
+        "222": {
+          "execution_rpc": "runs/20261211-063611-944c-unitree-g1-sonic-navigation-fleet-agentic/hosts/ce2ecff0fdd04dc4baf083c52e93d092/modules/g1_222/sonicexecutionmodule",
+          "ready_s": 0.41415445134043694,
+          "affinity": {
+            "set": "48-55,144-151",
+            "processes": {
+              "sim_worker": {
+                "202": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ]
+              },
+              "controller": {
+                "297": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ]
+              },
+              "g1-222": {
+                "457": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "566": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "567": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "597": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "619": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "620": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "621": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ],
+                "622": [
+                  48,
+                  49,
+                  50,
+                  51,
+                  52,
+                  53,
+                  54,
+                  55,
+                  144,
+                  145,
+                  146,
+                  147,
+                  148,
+                  149,
+                  150,
+                  151
+                ]
+              }
+            }
+          },
+          "truth_setup": {
+            "paused": {
+              "pointlio_native": 1481,
+              "CostMapper": 717
+            },
+            "workers": {
+              "622": [
+                "SonicExecutionModule-g1_222"
+              ],
+              "621": [
+                "SonicNavigationRelayModule-g1_222"
+              ],
+              "620": [
+                "SonicNavigationSensorSender-g1_222"
+              ],
+              "661": [
+                "SonicNavigationRelayModule-g1_224"
+              ],
+              "714": [
+                "SonicNavigationSensorReceiver-g1_222"
+              ],
+              "660": [
+                "SonicNavigationSensorSender-g1_224"
+              ],
+              "719": [
+                "MovementManager-g1_222"
+              ],
+              "716": [
+                "RayTracingVoxelMap-g1_222"
+              ],
+              "725": [
+                "RayTracingVoxelMap-g1_224"
+              ],
+              "720": [
+                "SonicNavigationPeerModule-g1_222"
+              ],
+              "728": [
+                "MovementManager-g1_224"
+              ],
+              "662": [
+                "SonicExecutionModule-g1_224"
+              ],
+              "717": [
+                "CostMapper-g1_222"
+              ],
+              "718": [
+                "ReplanningAStarPlanner-g1_222"
+              ],
+              "723": [
+                "PointLio-g1_224"
+              ],
+              "721": [
+                "SonicNavigationSkills-g1_222"
+              ],
+              "729": [
+                "SonicNavigationPeerModule-g1_224"
+              ],
+              "730": [
+                "SonicNavigationSkills-g1_224"
+              ],
+              "731": [
+                "McpServer-"
+              ],
+              "715": [
+                "PointLio-g1_222"
+              ],
+              "722": [
+                "SonicNavigationSensorReceiver-g1_224"
+              ],
+              "726": [
+                "CostMapper-g1_224"
+              ],
+              "727": [
+                "ReplanningAStarPlanner-g1_224"
+              ]
+            },
+            "settled": true,
+            "settle_s": 0.4795503243803978
+          }
+        },
+        "224": {
+          "execution_rpc": "runs/20261211-063611-944c-unitree-g1-sonic-navigation-fleet-agentic/hosts/c3d6598d3e4443d4a873e014bfd11e0c/modules/g1_224/sonicexecutionmodule",
+          "ready_s": 0.0008689723908901215,
+          "affinity": {
+            "set": "32-39,128-135",
+            "processes": {
+              "sim_worker": {
+                "328": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ]
+              },
+              "controller": {
+                "423": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ]
+              },
+              "g1-224": {
+                "458": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "568": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "569": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "627": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "655": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "660": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "661": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ],
+                "662": [
+                  32,
+                  33,
+                  34,
+                  35,
+                  36,
+                  37,
+                  38,
+                  39,
+                  128,
+                  129,
+                  130,
+                  131,
+                  132,
+                  133,
+                  134,
+                  135
+                ]
+              }
+            }
+          },
+          "truth_setup": {
+            "paused": {
+              "pointlio_native": 1508,
+              "CostMapper": 726
+            },
+            "workers": {
+              "622": [
+                "SonicExecutionModule-g1_222"
+              ],
+              "621": [
+                "SonicNavigationRelayModule-g1_222"
+              ],
+              "620": [
+                "SonicNavigationSensorSender-g1_222"
+              ],
+              "661": [
+                "SonicNavigationRelayModule-g1_224"
+              ],
+              "714": [
+                "SonicNavigationSensorReceiver-g1_222"
+              ],
+              "660": [
+                "SonicNavigationSensorSender-g1_224"
+              ],
+              "719": [
+                "MovementManager-g1_222"
+              ],
+              "716": [
+                "RayTracingVoxelMap-g1_222"
+              ],
+              "725": [
+                "RayTracingVoxelMap-g1_224"
+              ],
+              "720": [
+                "SonicNavigationPeerModule-g1_222"
+              ],
+              "728": [
+                "MovementManager-g1_224"
+              ],
+              "662": [
+                "SonicExecutionModule-g1_224"
+              ],
+              "717": [
+                "CostMapper-g1_222"
+              ],
+              "718": [
+                "ReplanningAStarPlanner-g1_222"
+              ],
+              "723": [
+                "PointLio-g1_224"
+              ],
+              "721": [
+                "SonicNavigationSkills-g1_222"
+              ],
+              "729": [
+                "SonicNavigationPeerModule-g1_224"
+              ],
+              "730": [
+                "SonicNavigationSkills-g1_224"
+              ],
+              "731": [
+                "McpServer-"
+              ],
+              "715": [
+                "PointLio-g1_222"
+              ],
+              "722": [
+                "SonicNavigationSensorReceiver-g1_224"
+              ],
+              "726": [
+                "CostMapper-g1_224"
+              ],
+              "727": [
+                "ReplanningAStarPlanner-g1_224"
+              ]
+            },
+            "settled": true,
+            "settle_s": 0.5006847158074379
+          }
+        }
+      }
+    }
+  },
+  "load": {
+    "physics_after_release_r222": {
+      "max_scheduler_lateness_s": 0.08125708997249603,
+      "p99_scheduler_lateness_s": 0.0062121989950537975,
+      "missed_step_deadlines": 126,
+      "automatic_resets": 0
+    },
+    "physics_after_release_r224": {
+      "max_scheduler_lateness_s": 0.08984751254320145,
+      "p99_scheduler_lateness_s": 0.008021252304315801,
+      "missed_step_deadlines": 155,
+      "automatic_resets": 0
+    }
+  }
+}
