@@ -939,6 +939,7 @@ ignore = [
     "*/Cargo.lock",
     "dimos/manipulation/manipulation_module.py",
     "dimos/manipulation/test_roboplan.py",
+    "dimos/robot/unitree/g1/handover/test_console_core.py",
     "docs/artifacts/g1_navigation_sonic_20261013/demo_navigation_two_host.py",
     # multi-robot B (two-robot fleet sim harness) and the CI file after the upstream 2e3d6a9508 merge
     "docs/artifacts/g1_multi_upstream_20261210/demo_navigation_fleet.py",
