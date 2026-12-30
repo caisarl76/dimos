@@ -33,7 +33,8 @@ import zmq
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.stream import In
-from dimos.hosted.heartbeat import RootHeartbeatGate
+from dimos.hosted.heartbeat import RootHeartbeatGate, check_hosted_expiry
+from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.msgs.geometry_msgs.Quaternion import Quaternion
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -163,6 +164,11 @@ class SonicNavigationPeerModule(Module):
                 return
             if self._planner_spec is None:
                 raise RuntimeError("navigation peer requires its public planner Spec")
+            c = self.config
+            if is_hosted_rpc_name(c.rpc_name):  # a Host fragment of a fleet run
+                if not c.require_root_heartbeat:
+                    raise RuntimeError("a hosted navigation peer requires require_root_heartbeat")
+                check_hosted_expiry("navigation peer", c.root_heartbeat_expiry_seconds)
             if self.config.require_root_heartbeat:
                 if not self.config.g.zenoh_domain:
                     raise RuntimeError("require_root_heartbeat needs a run id (g.zenoh_domain)")
@@ -417,7 +423,8 @@ class SonicNavigationPeerModule(Module):
     def set_goal(self, request_id: str, goal: PoseStamped) -> bool:
         # A base-relative goal at offset zero is a turn in place. The planner places it
         # at its own pose and keeps it a turn (GlobalPlanner.handle_goal_request).
-        turn = goal.frame_id == self.config.base_frame and math.hypot(goal.x, goal.y) < 1e-6
+        base = namespaced_frame(self, self.config.base_frame)  # As _in_odom.
+        turn = goal.frame_id == base and math.hypot(goal.x, goal.y) < 1e-6
         with self._lock:
             converted = self._in_odom(goal)
             if converted is None:

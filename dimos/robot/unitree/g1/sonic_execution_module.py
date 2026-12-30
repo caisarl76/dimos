@@ -42,7 +42,7 @@ from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.core.rpc_client import RPCClient
 from dimos.core.stream import In, Out
-from dimos.hosted.heartbeat import RootHeartbeatGate
+from dimos.hosted.heartbeat import RootHeartbeatGate, check_hosted_expiry
 from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
 from dimos.robot.unitree.g1.sonic_feedback import (
@@ -248,6 +248,8 @@ class SonicExecutionModule(Module):
         if is_hosted_rpc_name(config.rpc_name):  # a Host fragment of a fleet run
             if config.navigation_enabled and not config.require_root_heartbeat:
                 raise RuntimeError("a hosted navigation module requires require_root_heartbeat")
+            if config.require_root_heartbeat:
+                check_hosted_expiry("execution module", config.root_heartbeat_expiry_seconds)
             if config.heartbeat_drop_flag is not None and not config.g.simulation:
                 raise RuntimeError("heartbeat_drop_flag is allowed only in simulation")
         if config.require_root_heartbeat and not config.g.zenoh_domain:

@@ -26,6 +26,7 @@ from unittest.mock import call
 import numpy as np
 import pytest
 
+from dimos.core.global_config import GlobalConfig
 from dimos.hosted.heartbeat import RootHeartbeatGate
 from dimos.msgs.geometry_msgs.Pose import Pose
 from dimos.msgs.geometry_msgs.PoseStamped import PoseStamped
@@ -898,6 +899,40 @@ def test_namespaced_peer_chain_plans_only_own_robot_goals(peers):
         feed_inputs(peer, ns="g1_222")
         assert not peer.set_goal("r1", PoseStamped(frame_id=frame, position=Vector3(2, 0, 0)))
         planner.set_goal.assert_not_called()
+
+
+def test_namespaced_turn_in_place_reaches_the_planner_as_a_turn(peers):
+    """g1_222__turn_in_place gives g1_222/base_link at offset zero: still a turn, never an
+    odom goal the planner could walk to."""
+    peer, planner = peers(instance_name="g1_222/sonicnavigationpeermodule")
+    feed_inputs(peer, x=1.0, yaw=math.pi / 2, ns="g1_222")
+    goal = PoseStamped(
+        frame_id="g1_222/base_link", orientation=Quaternion.from_euler(Vector3(0, 0, math.pi / 2))
+    )
+    assert peer.set_goal("request-1", goal) is True
+    (sent,), _ = planner.set_goal.call_args
+    assert sent.frame_id == TURN_FRAME and math.hypot(sent.x, sent.y) == 0.0
+
+
+@pytest.mark.parametrize(
+    ("overrides", "error"),
+    [
+        ({}, "requires require_root_heartbeat"),
+        (
+            {"require_root_heartbeat": True, "root_heartbeat_expiry_seconds": 30.0},
+            "root_heartbeat_expiry_seconds",
+        ),
+    ],
+)
+def test_a_hosted_peer_needs_the_heartbeat_with_a_short_expiry(peers, overrides, error):
+    """Review PR60-5: checked on the Host, from the peer's own resolved config."""
+    peer, _ = peers(
+        rpc_name="runs/r1/hosts/h/modules/g1_222/sonicnavigationpeermodule",
+        g=GlobalConfig(zenoh_domain="r1"),
+        **overrides,
+    )
+    with pytest.raises(RuntimeError, match=error):
+        peer.start()
 
 
 def test_peer_heartbeat_loss_stops_commands_and_cancels_once(peers, clock):

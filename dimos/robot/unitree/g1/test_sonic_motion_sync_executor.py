@@ -597,6 +597,114 @@ def test_the_play_conditions_say_whether_the_start_blends(kit: Path, deploy: Fak
     assert reply["conditions"]["enter_blend"] is False
 
 
+def test_engage_and_disengage_are_refused_while_a_sync_run_is_prepared(
+    kit: Path, deploy: FakeDeploy
+) -> None:
+    """Review PR60-1: the transmit thread may start the run in the tick a disengage is sent."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        run_id = _new_id()
+        assert executor.sync_prepare(run_id, "wave", False, time.time() + 3.0)["ok"]
+        commands = len([p for _, p in deploy.snapshot() if _kind(p) == "command"])
+        assert "synchronized run is prepared" in executor._disengage()
+        assert "synchronized run is prepared" in executor._engage()
+        assert len([p for _, p in deploy.snapshot() if _kind(p) == "command"]) == commands
+        executor.sync_cancel(run_id)
+        assert executor._disengage().startswith("Disengaged")
+
+
+def test_a_local_stop_while_a_play_loads_starts_nothing(
+    kit: Path, deploy: FakeDeploy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review PR60-2: the stop found nothing to stop yet; the play must not start after it."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        loading, go = threading.Event(), threading.Event()
+        load = executor._new_run
+
+        def slow_load(*args: Any) -> Any:
+            loading.set()
+            go.wait(WAIT_S)
+            return load(*args)
+
+        monkeypatch.setattr(executor, "_new_run", slow_load)
+        reply: list[dict[str, Any]] = []
+        thread = threading.Thread(target=lambda: reply.append(executor.play("wave", music=False)))
+        thread.start()
+        assert loading.wait(WAIT_S)
+        assert executor._local_stop() == "No motion is running."
+        go.set()
+        thread.join(WAIT_S)
+        assert not reply[0]["ok"] and "stop came" in reply[0]["text"]
+        assert executor._run is None
+
+
+def test_a_stop_just_before_the_play_is_published_ends_it_at_once(
+    kit: Path, deploy: FakeDeploy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review PR60-2: a lock-free stop that read _run just before it was set; the recheck after
+    publishing ends the run before it moves."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        started = executor._on_started
+
+        def stop_meanwhile() -> None:
+            started()
+            assert executor._local_stop() == "No motion is running."  # _run is not set yet
+
+        monkeypatch.setattr(executor, "_on_started", stop_meanwhile)
+        assert executor.play("wave", music=False)["ok"]
+        wait_until(lambda: executor._run is None, WAIT_S)
+        last = executor.get_motion_status()["last"]
+        assert last["end_reason"] == "stopped_by_request", last
+
+
+def test_a_prepare_that_loads_through_the_module_stop_is_refused(
+    kit: Path, deploy: FakeDeploy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review PR60-10 residual: stop() gave up waiting for the prepare and cleaned up first."""
+    monkeypatch.setattr(sonic_motion_player, "_LIFECYCLE_WAIT_S", 0.2)
+    with _sync_executor(kit, deploy) as (executor, _):
+        loading, go = threading.Event(), threading.Event()
+        load = executor._new_run
+
+        def slow_load(*args: Any) -> Any:
+            loading.set()
+            go.wait(WAIT_S)
+            return load(*args)
+
+        monkeypatch.setattr(executor, "_new_run", slow_load)
+        reply: list[dict[str, Any]] = []
+        thread = threading.Thread(
+            target=lambda: reply.append(
+                executor.sync_prepare(_new_id(), "wave", False, time.time() + 10.0)
+            )
+        )
+        thread.start()
+        assert loading.wait(WAIT_S)
+        executor.stop()
+        go.set()
+        thread.join(WAIT_S)
+    assert not reply[0]["ok"] and "shutting down" in reply[0]["text"], reply
+    assert executor._pending is None and executor._slot.state == "empty"
+
+
+def test_a_nonfinite_start_time_is_refused(kit: Path, deploy: FakeDeploy) -> None:
+    """Review PR60-11: a NaN start would make a reservation that never expires."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        for start in (float("nan"), float("inf")):
+            reply = executor.sync_prepare(_new_id(), "wave", False, start)
+            assert not reply["ok"] and executor._pending is None, reply
+        assert executor.sync_prepare(_new_id(), "wave", False, time.time() + 3.0)["ok"]
+        executor.sync_cancel(executor._slot.run_id)
+
+
+def test_module_stop_with_a_prepared_run_removes_its_files(kit: Path, deploy: FakeDeploy) -> None:
+    """Review PR60-10: stop() may halt the transmit thread before a tick drops the run."""
+    with _sync_executor(kit, deploy) as (executor, _):
+        assert executor.sync_prepare(_new_id(), "wave", False, time.time() + 5.0)["ok"]
+        private = executor._pending.private_dir
+        assert private is not None and private.is_dir()
+    assert executor._pending is None and not private.exists()
+
+
 def test_the_fleet_executor_has_no_walk() -> None:
     assert not hasattr(SonicMotionExecutor, "walk")
 

@@ -225,22 +225,37 @@ class ShowClient:
             with self._lock:
                 if self._sock is not None and not _alive(self._sock):
                     self._drop()
-                if self._sock is None:
-                    self._connect()
-                if self._sock is not None and not self._users and self.state != WAITING:
-                    self._note(self._ask(WAITING))
+                # A loss (seen here, by a claim or by a failed request) is told before the next
+                # connection: no claim can succeed before that, so the notice never meets a
+                # newer walk.
                 lost, self._lost = self._lost, False
+                if not lost:
+                    if self._sock is None:
+                        self._connect()
+                    if self._sock is not None and not self._users and self.state != WAITING:
+                        why = self._ask(WAITING)
+                        if not self._lost:  # else told first, next round
+                            self._note(why)
             if lost:
-                self.say("the link to the player was lost; connecting again")
-                self.on_lost()  # no lock held: it may wait for a start in flight
+                # First, before any output. No lock held: it may wait for a start in flight.
+                try:
+                    self.on_lost()
+                except Exception as exc:
+                    self._say(f"the link's lost hook failed: {exc!r}")
+                self._say("the link to the player was lost; connecting again")
             self._halt.wait(_POLL_S)
+
+    def _say(self, text: str) -> None:
+        """Output never stops the link's thread (a closed terminal raises BrokenPipeError)."""
+        with contextlib.suppress(Exception):
+            self.say(text)
 
     def _note(self, why: str | None) -> None:
         """Say each new answer to "waiting" once."""
         said = "waiting" if why is None else why
         if said != self._said:
             self._said = said
-            self.say(
+            self._say(
                 "READY for the two-robot dance: nothing runs here; s goes on with the show"
                 if why is None
                 else f"not ready for the two-robot dance yet: {why}"

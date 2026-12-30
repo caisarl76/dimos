@@ -18,10 +18,12 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import threading
+import time
 from typing import Any
 
 import pytest
 
+from dimos.agents.mcp.tool_stream import TOOL_STREAM_STOPPED_METHOD
 from dimos.robot.unitree.g1.sonic_motion_skills import (
     LINK_LOST,
     NOT_REPORTED,
@@ -120,6 +122,55 @@ def test_refused_play_opens_no_stream(skills: Any, fake: FakeExecutor) -> None:
     fake.reply = {"ok": False, "text": "SONIC control is not engaged", "play_id": None}
     assert skills.play_motion("wave") == "SONIC control is not engaged"
     assert skills._tools == {} and skills.updates.call_count == 0
+
+
+def _stop_tokens(transport: Any) -> list[Any]:
+    return [
+        c.args[0]["params"].get("token")
+        for c in transport.publish.call_args_list
+        if c.args[0].get("method") == TOOL_STREAM_STOPPED_METHOD
+    ]
+
+
+def test_refused_play_gives_its_mcp_hold_back(
+    skills: Any, fake: FakeExecutor, tool_transport: Any
+) -> None:
+    fake.reply = {"ok": False, "text": "SONIC control is not engaged", "play_id": None}
+    skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
+    assert _stop_tokens(tool_transport) == ["t1"]  # movement is free for the next skill
+    skills.play_motion("wave")  # a plain RPC holds nothing
+    assert _stop_tokens(tool_transport) == ["t1"]
+
+
+def test_refused_retry_during_a_play_hands_its_hold_to_the_live_stream(
+    skills: Any, fake: FakeExecutor, tool_transport: Any
+) -> None:
+    skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
+    fake.reply = {"ok": False, "text": "play_motion is already running", "play_id": None}
+    skills.play_motion("wave", _mcp_context={"acquire_token": "t2"})
+    assert _stop_tokens(tool_transport) == []  # the play still runs and holds movement
+    fake.end("p1", "wave finished")
+    wait_until(lambda: _stop_tokens(tool_transport) == ["t2"], 5.0)
+
+
+def test_a_follow_that_ends_during_the_hand_over_releases_the_newest_token(
+    skills: Any, fake: FakeExecutor, tool_transport: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review PR60-6 residual: the play ends between finding its stream and the rebind."""
+    skills.play_motion("wave", _mcp_context={"acquire_token": "t1"})
+    stream = skills._tools[f"{TOOL}#p1"]
+    rebind = stream.rebind_acquire_token
+
+    def racing() -> None:
+        assert skills._tools_lock.locked()  # the follow cannot take the stream out meanwhile
+        fake.end("p1", "wave finished")
+        time.sleep(0.3)  # the follow thread reaches stop_tool and waits for the lock
+        rebind()
+
+    monkeypatch.setattr(stream, "rebind_acquire_token", racing)
+    fake.reply = {"ok": False, "text": "play_motion is already running", "play_id": None}
+    skills.play_motion("wave", _mcp_context={"acquire_token": "t2"})
+    wait_until(lambda: _stop_tokens(tool_transport) == ["t2"], 5.0)
 
 
 def test_link_lost_after_three_failed_reads(skills: Any, fake: FakeExecutor) -> None:

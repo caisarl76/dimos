@@ -2,7 +2,7 @@
 
 - `host_start.sh` (pc2): runs the same refusals as `launch.sh graph` (`pc2/checks.sh`), then starts this robot's
   Host in a container: `host_start.sh --robot <id> --lan-iface <name> --workstation <ip>:<port>`.
-- `Dockerfile.host`: the Host image, built on the image from `pc2/Dockerfile.base`; `CMD dimos host start -f`.
+- `Dockerfile.host`: the Host image, built on the image from `pc2/Dockerfile.base`, with the `unitree-dds` and `sonic-feedback` extras; `CMD dimos host start -f`. The build needs `--build-arg DIMOS_REVISION=<the workstation checkout's code_revision()>` (the image has no `.git`; the root refuses a Host whose revision differs). The build command is in the file's header.
 - `stand_in_hosts.sh`: one workstation Host plus stand-in Hosts as processes on loopback (tests, rehearsals).
 
 Environment: `FLEET_HOST_IMAGE` (required, Host image), `FLEET_HOST_ROOT` (XDG dirs; default: the script's

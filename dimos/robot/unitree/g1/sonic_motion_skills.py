@@ -24,8 +24,9 @@ from __future__ import annotations
 import threading
 from typing import Any, Protocol
 
-from dimos.agents.annotation import skill
+from dimos.agents.annotation import current_skill_context, skill
 from dimos.agents.capabilities import CAP_MOVEMENT
+from dimos.agents.mcp.tool_stream import ToolStream
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
 from dimos.spec.utils import Spec
@@ -95,6 +96,7 @@ class SonicMotionSkills(Module):
         text = str(reply.get("text", ""))
         play_id = reply.get("play_id")
         if not reply.get("ok") or not play_id:
+            self._give_back_hold()
             return text
         self.start_tool(TOOL)
         key = self._detach_stream(str(play_id))
@@ -125,6 +127,21 @@ class SonicMotionSkills(Module):
     def motion_status(self) -> str:
         """This robot's dance state: what plays, how far, and the last result."""
         return _describe(self._executor.get_motion_status())
+
+    def _give_back_hold(self) -> None:
+        """A refused play opened no stream, but the MCP server left this call's capability hold
+        to one (as the single-robot player). A play still followed takes it over (a same-tool
+        retry replaced its token); else a stop frame releases it now."""
+        if not (current_skill_context() or {}).get("acquire_token"):
+            return  # a plain RPC call: nothing is held
+        # Under the table's lock, as start_tool: a follow that ends now (stop_tool) takes the
+        # stream out under it, so a stream found here stops later, with the new token.
+        with self._tools_lock:
+            live = [stream for key, stream in self._tools.items() if key.startswith(f"{TOOL}#")]
+            if live:
+                live[-1].rebind_acquire_token()
+        if not live:
+            ToolStream(f"{TOOL}_refused").stop()
 
     def _detach_stream(self, play_id: str) -> str:
         """Move the stream just opened under TOOL to a key of this play's own, so a later play

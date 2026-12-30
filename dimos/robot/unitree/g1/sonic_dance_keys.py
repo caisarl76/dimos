@@ -293,6 +293,11 @@ class WalkConsole(Console):
         """A start key is dropped (said why) when True."""
         return False
 
+    def _walk_gone(self) -> str | None:
+        """Checked before each repeat: why the walk must end now (the robot is no longer this
+        console's), or None."""
+        return None
+
     def drop_walk_key(self, ch: str) -> None:
         """A walk key typed before READY: dropped, and it counts as a walk key for the 1 s
         quiet time, so the repeats of a key held since then never start a walk."""
@@ -351,6 +356,9 @@ class WalkConsole(Console):
                 break
             if refused is not None:
                 why = f"not started: {refused}"
+                break
+            if (gone := self._walk_gone()) is not None:
+                why = gone
                 break
             if not now - since < self.walk_max_s:
                 why = f"the {self.walk_max_s:g} s limit; press the key again to go on"

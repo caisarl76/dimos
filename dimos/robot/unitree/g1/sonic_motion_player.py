@@ -70,7 +70,11 @@ from dimos.agents.mcp.tool_stream import ToolStream
 from dimos.constants import WORKER_SHUTDOWN_TIMEOUT
 from dimos.core.core import rpc
 from dimos.core.module import Module, ModuleConfig
-from dimos.hosted.heartbeat import RootHeartbeatGate, subscribe_root_heartbeat
+from dimos.hosted.heartbeat import (
+    RootHeartbeatGate,
+    check_hosted_expiry,
+    subscribe_root_heartbeat,
+)
 from dimos.hosted.machine import code_revision
 from dimos.hosted.protocol import is_hosted_rpc_name
 from dimos.msgs.geometry_msgs.Twist import Twist
@@ -890,6 +894,16 @@ class SonicMotionExecutor(Module):
             thread.join(timeout=max(0.0, left()))
             if thread.is_alive():
                 skipped.append(f"{name} thread join")
+        # A prepared run that no tick dropped (stop() halted the transmit thread first): drop
+        # it here, so its private folder goes too. Nothing was sent for it.
+        if self._pending is not None:
+            if self._lock.acquire(timeout=max(0.0, min(_ACCEPT_S, left()))):
+                try:
+                    self._drop_pending("shutdown", "the motion player is shutting down")
+                finally:
+                    self._lock.release()
+            else:
+                skipped.append("prepared run cleanup")
         for sock in (self._pub, self._sub):
             if sock is not None:
                 sock.close(linger=max(0, min(_LINGER_MS, int(left() * 1000))))
@@ -932,8 +946,13 @@ class SonicMotionExecutor(Module):
         with self._lifecycle:
             if self._shutdown.is_set():
                 return "Shutting down; nothing sent."
-            if self._run is not None:
+            # _current: a prepared sync run, too. The transmit thread installs it without
+            # _lifecycle, but no new one is prepared while this holds _lifecycle.
+            pending, running = self._current()
+            if running is not None:
                 return "A motion is running; nothing sent."
+            if pending is not None:
+                return "A synchronized run is prepared on this robot; nothing sent."
             self._walk_end()  # An engage always ends a walk, also when nothing else is sent.
             if self._engaged and self._approved and self._in_planner():
                 return "Already engaged."
@@ -976,8 +995,11 @@ class SonicMotionExecutor(Module):
                 return "Shutting down; nothing sent."
             if not self._engaged:
                 return "Not engaged; nothing sent."
-            if self._run is not None:
+            pending, running = self._current()  # As in _engage.
+            if running is not None:
                 return "A motion is running; stop it first. Nothing sent."
+            if pending is not None:
+                return "A synchronized run is prepared on this robot; stop it first. Nothing sent."
             if (wait := self._walk_wait()) > 0:
                 return f"The robot is walking or just walked; wait {wait:.1f} s. Nothing sent."
             b = self._send_commands(encode_command(start=False, stop=True, planner=True))
@@ -1117,6 +1139,7 @@ class SonicMotionExecutor(Module):
             self._plays.discard(request)
 
     def _admit_play(self, name: str, music: bool) -> tuple[str, _Run | None]:
+        stop_mark = self._stop_mark  # First, as in sync_prepare: a stop while this loads wins.
         if self._shutdown.is_set():
             return "The motion player is shutting down; nothing started.", None
         iface = self._music_iface() if music else ""  # Up to 2 s: never under _lifecycle.
@@ -1165,6 +1188,8 @@ class SonicMotionExecutor(Module):
             try:
                 if self._shutdown.is_set():  # stop() began: it would not see this run.
                     return "The motion player is shutting down; nothing started.", None
+                if self._stop_mark != stop_mark:  # The stop found nothing to stop yet.
+                    return "A stop came while the motion loaded; nothing started.", None
                 # The hook takes only the tool table's own lock; it never waits on the stream.
                 self._on_started()
                 try:
@@ -1180,6 +1205,10 @@ class SonicMotionExecutor(Module):
                     self._walk_end()
                     self._walk_new = True
                     self._run = run  # The transmit thread plays it from the next tick.
+                    if self._stop_mark != stop_mark:
+                        # A lock-free stop (_stop_any) that read _run just before it was set:
+                        # the run ends in the tick it starts (_apply_stop).
+                        self._request_stop(run, "stopped_by_request")
             finally:
                 self._lock.release()
         if failed is not None:  # No lock held: the hook may wait on the stream.
@@ -1343,6 +1372,10 @@ class SonicMotionExecutor(Module):
                     (private / "line.wav").write_bytes(line_bytes)
                     made.line = (helper, private / "line.wav", iface)
                 with self._lock:
+                    if self._shutdown.is_set():
+                        # stop() began while this loaded; its cleanup may be done already, and
+                        # no transmit tick would expire the reservation.
+                        raise ValueError("the motion player is shutting down")
                     verdict = self._slot.prepare(
                         run_id, self._wall(), time.monotonic(), start_wall_s, c.hold_s, busy=False
                     )
@@ -1353,12 +1386,15 @@ class SonicMotionExecutor(Module):
                         # After it is public: an earlier stop changed the mark, a later one
                         # finds the reservation (_stop_any).
                         gone = None
-                        if self._stop_mark != stop_mark:
+                        if self._shutdown.is_set():  # it began after the check above
+                            gone = "the motion player is shutting down"
+                        elif self._stop_mark != stop_mark:
                             gone = "a stop came while this robot prepared"
                         elif self._show is not None and self._show.current() is not console:
                             gone = "the show console went away while this robot prepared"
                         if gone is not None:
-                            self._drop_pending("stopped_by_request", gone)
+                            reason = "shutdown" if self._shutdown.is_set() else "stopped_by_request"
+                            self._drop_pending(reason, gone)
                             verdict = Verdict(False, f"{gone}; nothing prepared.")
                 if not verdict.ok:
                     raise ValueError(verdict.text)
@@ -2572,6 +2608,7 @@ class SonicMotionExecutor(Module):
         if is_hosted_rpc_name(c.rpc_name):  # a Host fragment of a fleet run
             if not c.require_root_heartbeat:
                 raise RuntimeError("a hosted motion executor requires require_root_heartbeat")
+            check_hosted_expiry("motion executor", c.root_heartbeat_expiry_seconds)
             if c.heartbeat_drop_flag is not None and not c.g.simulation:
                 raise RuntimeError("heartbeat_drop_flag is allowed only in simulation")
             if c.sync_test_switches is not None and not c.g.simulation:

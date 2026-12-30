@@ -878,6 +878,24 @@ def test_hosted_fragment_without_heartbeat_fails_start(execution_config):
     assert module.get_status()["reference_endpoint"] == ""
 
 
+def test_hosted_fragment_with_a_long_heartbeat_expiry_fails_start(execution_config):
+    """Review PR60-5: a Host's environment may set what the root's validator never saw."""
+    module = SonicExecutionModule(
+        **execution_config,
+        navigation_enabled=True,
+        rpc_name=HOSTED,
+        require_root_heartbeat=True,
+        root_heartbeat_expiry_seconds=30.0,
+        g=GlobalConfig(zenoh_domain="r1"),
+    )
+    try:
+        with pytest.raises(RuntimeError, match="root_heartbeat_expiry_seconds"):
+            module.start()
+    finally:
+        module.stop()
+    assert module.get_status()["reference_endpoint"] == ""
+
+
 def test_hosted_fragment_drop_flag_on_hardware_fails_start(execution_config, tmp_path):
     module = SonicExecutionModule(
         **execution_config,

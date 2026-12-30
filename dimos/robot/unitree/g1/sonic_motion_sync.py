@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import math
 from typing import Literal
 
 REMEMBERED = 16  # ended or cancelled run ids refused afterwards
@@ -92,6 +93,8 @@ class SyncSlot:
             return Verdict(False, f"Another synchronized run is prepared ({self.run_id}).")
         if busy:
             return Verdict(False, "A motion is running on this robot.")
+        if not all(math.isfinite(v) for v in (now_wall, now_mono, start_wall, hold_s)):
+            return Verdict(False, "Start time, clock or hold is not a finite number.")
         lead = start_wall - now_wall
         if lead - hold_s < MIN_HOLD_LEAD_S:
             return Verdict(

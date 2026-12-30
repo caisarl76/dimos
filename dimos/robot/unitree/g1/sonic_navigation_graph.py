@@ -40,6 +40,7 @@ from dimos.core.coordination.module_coordinator import resolve_module_refs
 from dimos.core.global_config import global_config
 from dimos.core.module import ModuleBase
 from dimos.hardware.sensors.lidar.pointlio.module import PointLio
+from dimos.hosted.heartbeat import MAX_HOSTED_EXPIRY_S
 from dimos.mapping.costmapper import CostMapper
 from dimos.mapping.ray_tracing.module import RayTracingVoxelMap
 from dimos.navigation.go2.replanning_a_star.local_planner import LocalPlanner
@@ -254,7 +255,7 @@ _PEER_ROLE = ROLES["peer"].required
 _FLEET_ROBOT_MODULES = _PC2_ROLE | _PEER_ROLE | {SonicNavigationSkills}
 _HEARTBEAT_MODULES = (SonicExecutionModule, SonicNavigationPeerModule)
 # The 2 s stop bound (spec 6.8) assumes this expiry.
-_MAX_HEARTBEAT_EXPIRY_S = 1.0
+_MAX_HEARTBEAT_EXPIRY_S = MAX_HOSTED_EXPIRY_S
 
 
 def _fleet_role(module: type[ModuleBase]) -> str:

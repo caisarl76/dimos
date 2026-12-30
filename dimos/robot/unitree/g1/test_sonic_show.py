@@ -972,6 +972,27 @@ def test_a_lost_link_stops_the_walk(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not console.walking and not walk.is_alive() and not link.users
 
 
+def test_a_walk_ends_when_the_link_drops_before_the_lost_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    robot, link = _Robot(), _Link()
+    console = ShowConsole("http://127.0.0.1:1/mcp", robot.show(link=link), walk_max_s=20.0)
+    sent: list[str] = []
+
+    def send(direction: str, *args: Any) -> str:
+        sent.append(direction)
+        return f"Walking {direction} at 0.4 m/s for up to 0.8 s"
+
+    monkeypatch.setattr(console, "_send_walk", send)
+    walk = console.walk("forward")
+    assert walk is not None
+    _until(lambda: sent.count("forward") >= 2)
+    link.state = ""  # ShowClient._drop: link_lost has not run yet
+    walk.join(2.0)
+    console.show.quit.set()
+    assert sent[-1] == "stop" and not console.walking and not walk.is_alive()
+
+
 def test_s_in_the_two_robot_dance_is_refused_also_while_the_mcp_stream_is_down() -> None:
     robot, link = _Robot(), _Link()
     link.why = "a two-robot dance is prepared or runs"

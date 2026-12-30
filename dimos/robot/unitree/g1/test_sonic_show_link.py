@@ -170,6 +170,23 @@ def test_no_line_starts_on_a_lost_connection(player: Player, connect: Any, tmp_p
     assert said == ["the link to the player was lost"] and not (tmp_path / "spoken").exists()
 
 
+def test_a_lost_link_is_told_first_also_when_output_fails(player: Player, connect: Any) -> None:
+    events: list[str] = []
+
+    def say(text: str) -> None:
+        raise BrokenPipeError  # the console's terminal went away
+
+    client = connect(player.port, say=say, on_lost=lambda: events.append("lost"))
+    wait_until(lambda: player.state() == WAITING)
+    assert client.claim("walk 1") is None
+    reconnect = client._connect
+    client._connect = lambda: (events.append("connect"), reconnect())  # type: ignore[method-assign]
+    player.server.close()
+    wait_until(lambda: "lost" in events)
+    assert events[0] == "lost"  # before any new connection
+    assert client._thread.is_alive()  # it goes on (connecting again)
+
+
 def test_a_late_answer_ends_the_connection(player: Player, connect: Any) -> None:
     client = connect(player.port, reply_timeout_s=0.3)
     wait_until(lambda: player.state() == WAITING)

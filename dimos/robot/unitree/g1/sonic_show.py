@@ -83,7 +83,7 @@ from dimos.robot.unitree.g1.sonic_dance_keys import (
     _walk_max,
     run,
 )
-from dimos.robot.unitree.g1.sonic_show_link import SHOW_PORT, ShowClient
+from dimos.robot.unitree.g1.sonic_show_link import SHOW_PORT, USE, ShowClient
 
 TOOL = "play_motion"
 STARTED = f"{TOOL} started"
@@ -555,6 +555,12 @@ class ShowConsole(WalkConsole):
         finally:
             if link is not None:
                 link.free(who)
+
+    def _walk_gone(self) -> str | None:
+        """The link went away after the claim: no further repeat, also when the lost notice
+        (link_lost) is late."""
+        link = self.show.link
+        return None if link is None or link.state == USE else "the link to the player was lost"
 
     def link_lost(self) -> None:
         """The player or its link is gone: a walk stops and the loop waits."""

@@ -120,6 +120,19 @@ def subscribe_root_heartbeat(
     return subscriber.undeclare
 
 
+MAX_HOSTED_EXPIRY_S = 1.0  # a hosted safety module stops within 2 s of losing its root
+
+
+def check_hosted_expiry(what: str, expiry_s: float) -> None:
+    """A Host fragment checks its own resolved expiry: its environment may differ from the
+    blueprint the root validated."""
+    if not 0 < expiry_s <= MAX_HOSTED_EXPIRY_S:
+        raise RuntimeError(
+            f"a hosted {what} needs 0 < root_heartbeat_expiry_seconds <= {MAX_HOSTED_EXPIRY_S} s"
+            f" (got {expiry_s})"
+        )
+
+
 class RootHeartbeatGate:
     """A module's view of its run's root heartbeat; a drop-flag file makes it ignore beats (sim only)."""
 

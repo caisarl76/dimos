@@ -575,6 +575,13 @@ def test_hosted_executor_needs_the_heartbeat(kit: Path) -> None:
         heartbeat_drop_flag=kit / "drop",
         g=GlobalConfig(zenoh_domain="r1"),
     )
+    assert "root_heartbeat_expiry_seconds" in _config_error(
+        kit,
+        rpc_name=hosted,
+        require_root_heartbeat=True,
+        root_heartbeat_expiry_seconds=30.0,
+        g=GlobalConfig(zenoh_domain="r1"),
+    )
     assert "needs a run id" in _config_error(kit, require_root_heartbeat=True)
     assert _config_error(kit) == ""
 

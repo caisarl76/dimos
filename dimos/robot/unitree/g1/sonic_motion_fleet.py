@@ -65,6 +65,7 @@ _RESEND_S = 0.5  # a stop or cancel to a robot that did not answer is sent again
 _RELEASED_BY_S = 0.3  # every member must have confirmed its release this long before T
 _RELEASE_FRESH_S = 0.45  # a read this old still counts then: one lost call (0.3 s) and a period
 _CLOCK_STEP_S = 0.005  # this host's wall clock moved by more against its monotonic one: set
+_STOPS_FRESH_S = 1.0  # an older polled stop count is not the reference (the polls run at 5 Hz)
 _COORD_STALE_S = 0.3  # no finished coordinator tick for this long: no keepalive goes out
 _EXPECTED = {"prepared", "committed", "hold", "play", "returning", "settle", "handback", "ended"}
 
@@ -135,10 +136,16 @@ class _SyncRun:
     drift: DriftVerdict | None = None
     stop_sent: dict[str, float] = field(default_factory=dict)  # robot -> last send time
     results: dict[str, Any] = field(default_factory=dict)  # robot -> its last result
+    # robot -> its operator stop count, as last polled when the run was registered (fresh only)
+    stops: dict[str, int] = field(default_factory=dict)
 
 
 class SonicMotionFleet(Module):
     """Dance commands for several robots: one robot, or all in a synchronized run."""
+
+    # _set_up compares each robot's stop count with the one polled at the request. False: the
+    # subclass's own _set_up checks the stop counts (EventFleet: stop_counts).
+    _own_stop_reference = True
 
     config: SonicMotionFleetConfig
     _executor_0: MotionExecutorRpcSpec | None = None
@@ -472,8 +479,21 @@ class SonicMotionFleet(Module):
         with self._lock:
             if self._run is not None and self._run.phase != "done":
                 return f"A synchronized run is already active ({self._run.name}); nothing started."
+            # Each robot's operator stop count as polled now: the reference for the setup (a
+            # local stop before a prepare finds nothing to stop on the robot).
+            now, stops = time.monotonic(), {}
+            for robot in members if self._own_stop_reference else ():
+                r = self._robots[robot]
+                count = (r.status or {}).get("stops")
+                if not isinstance(count, int) or now - r.status_t > _STOPS_FRESH_S:
+                    return (
+                        f"Robot {robot} has no fresh status with its stop count yet; nothing "
+                        "started. Try again in a moment."
+                    )
+                stops[robot] = count
             # Registered before the first step, so a stop during the setup reaches it.
             run = self._run = _SyncRun(uuid.uuid4().hex, name, music_robot, members, music)
+            run.stops = stops
             self._watch = DriftWatch(drift_action=self.config.drift_action)
         try:
             reply = self._set_up(run, name, music_robot, music)
@@ -501,7 +521,13 @@ class SonicMotionFleet(Module):
     def _set_up(self, run: _SyncRun, name: str, music_robot: str, music: bool) -> str:
         members, run_id = run.members, run.run_id
         stopped = "Stopped during the setup; nothing started."
-        # 1. Every robot ready, from a fresh read.
+        # 1. Every robot ready, from a fresh read. Its stop count must still be the one polled
+        # at the request (run.stops), here and in its prepare reply.
+        stops = run.stops
+        local = (
+            "was stopped locally since its last status (just before or during the setup); "
+            "nothing started."
+        )
         for robot in members:
             try:
                 status = self._call(robot, "get_motion_status", timeout=1.0)
@@ -510,6 +536,11 @@ class SonicMotionFleet(Module):
             why = ready(status)
             if why is not None:
                 return f"Robot {robot} is not ready: {why}. Nothing started."
+            seen = status.get("stops") if isinstance(status, dict) else None
+            if not isinstance(seen, int):
+                return f"Robot {robot}: no stop count (stops); nothing started."
+            if seen != stops[robot]:
+                return f"Robot {robot} {local}"
         if self._stopped(run, "setup"):
             return stopped
         # 2. Clocks.
@@ -571,6 +602,10 @@ class SonicMotionFleet(Module):
                 f"Robot {', '.join(old)} runs an older player without the release or the play "
                 "check; nothing started."
             )
+        changed = [r for r in members if replies[r].get("stops") != stops[r]]
+        if changed:
+            self._cancel_all(members, run_id)
+            return f"Robot {', '.join(changed)} {local}"
         dex3 = [p for r in members if (p := dex3_problem(name, replies[r]["conditions"]))]
         if dex3:
             self._cancel_all(members, run_id)

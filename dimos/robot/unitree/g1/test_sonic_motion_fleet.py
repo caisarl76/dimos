@@ -48,6 +48,7 @@ class FakeExecutor:
         self.hand_pose: str | None = "open"
         self.play_check = True  # False: the player of eed33a108d (release, no play check)
         self.new = True  # False: an older player that needs no release
+        self.stops = 0  # the operator stops at this robot (its status and prepare say it)
         self.status: dict[str, Any] = {
             "state": "idle",
             "run_id": None,
@@ -84,7 +85,7 @@ class FakeExecutor:
                 elif method == "sync_release" and s["state"] == "hold" and self.takes_release:
                     s.update(released=True)
             if method in ("get_motion_status", "sync_keepalive", "sync_release"):
-                return dict(s)
+                return dict(s, stops=self.stops)
             if method == "clock_probe":
                 return {"wall_s": time.time(), "mono_s": time.monotonic()}
             if method == "sync_prepare":
@@ -94,6 +95,7 @@ class FakeExecutor:
                     "text": "prepared",
                     "needs_release": self.new,
                     "play_check": self.new and self.play_check,
+                    "stops": self.stops,
                     "conditions": {
                         "speed": 1.0,
                         "hold_s": self.hold_s,
@@ -142,6 +144,8 @@ def fleet(fakes: dict[str, FakeExecutor]) -> Iterator[SonicMotionFleet]:
     for slot, robot in enumerate(ROBOTS):
         setattr(module, f"_executor_{slot}", FakeProxy(fakes[robot]))
     module.start()
+    # A run needs every robot's polled stop count (review PR60-3).
+    wait_until(lambda: all(r.status is not None for r in module._robots.values()), 5.0)
     yield module
     module.stop()
 
@@ -366,6 +370,57 @@ def test_all_stop_before_the_start_when_one_member_is_not_released(
     wait_until(lambda: _phase(fleet) == "done", 2.0)
     assert "not released in time: robot" in fleet.fleet_state()["run"]["why"]
     assert "224" in fleet.fleet_state()["run"]["why"]
+
+
+def test_a_local_stop_before_the_prepare_starts_nothing(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    """Review PR60-3: the robot had nothing to stop yet; its count says the operator stopped."""
+    gate = threading.Event()
+    fakes["224"].gates["clock_probe"] = gate
+    reply = _play_all_in_thread(fleet)
+    wait_until(lambda: "clock_probe" in fakes["224"].methods(), 5.0)
+    fakes["224"].stops += 1  # the local stop key at 224
+    gate.set()
+    assert "Robot 224 was stopped locally" in reply.result(10.0)
+    for fake in fakes.values():
+        assert not {"sync_commit", "sync_keepalive"} & set(fake.methods())
+
+
+def test_a_local_stop_while_another_robot_is_read_starts_nothing(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor]
+) -> None:
+    """Review PR60-3 residual: 224 is stopped before its own readiness read; the count polled at
+    the request is the reference, not that read."""
+    gate = threading.Event()
+    fakes["222"].gates["get_motion_status"] = gate
+    reply = _play_all_in_thread(fleet)
+    wait_until(lambda: fleet._run is not None, 5.0)  # registered: the reference is taken
+    fakes["224"].stops += 1  # the local stop key at 224, before 224 is read
+    gate.set()
+    assert "Robot 224 was stopped locally" in reply.result(10.0)
+    for fake in fakes.values():
+        assert not {"sync_prepare", "sync_commit"} & set(fake.methods())
+
+
+@pytest.mark.parametrize("cached", ["missing", "stale"])
+def test_no_run_starts_without_a_fresh_polled_stop_count(
+    fleet: SonicMotionFleet, fakes: dict[str, FakeExecutor], cached: str
+) -> None:
+    """Review PR60-3 residual: with no reference, a stop while another robot is read would be
+    taken as the reference itself."""
+    fakes["224"].down = True  # its polls fail from now: the cached status stays as set here
+    time.sleep(0.3)  # a poll in flight has ended
+    with fleet._lock:
+        robot = fleet._robots["224"]
+        robot.status_t = -1e9  # stale
+        if cached == "missing":
+            robot.status = None
+    reply = fleet.play_motion_all("wave", "", False)
+    assert "Robot 224 has no fresh status" in reply, reply
+    assert fleet._run is None
+    for fake in fakes.values():
+        assert not {"sync_prepare", "sync_commit"} & set(fake.methods())
 
 
 def test_a_player_without_the_release_is_refused_before_the_commit(
