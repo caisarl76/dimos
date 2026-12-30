@@ -176,3 +176,15 @@ places, with roll and yaw negated. At the event the visitors' table is on the ro
 ```
 python /mnt/data/jihun/aix-1223-ardy/mirror.py $C/take_right_natural.csv $C/take_left_natural.csv --swap
 ```
+
+## Step in place (`step/`)
+
+`step/step_in_place.npz` and `step/step_in_place_mirror.npz` are whole-body kit motions for
+SonicMotionPlayer (10 s, 50 Hz), not arm gestures: the show console's `t` key plays them
+(`sonic_show --step`). Made 2026-12-22 from an ARDY sample (model ARDY-G1-RP-25FPS-Horizon52,
+prompt "A person stands in place and slowly steps on the spot, lifting each foot a little off the
+ground in turn, without moving forward.", seed 0, sample 01): legs, waist and root rotation from
+the sample's first 8 s, arms in the kit's standing pose with the shoulders rolled out 0.12 rad,
+1 s blends from and to the kit's standing pose. The mirror file is the left-right mirror image.
+Checked in the MuJoCo simulation with the SONIC policy only (no fall, tilt under 7 degrees, real
+foot lift about 45 mm, reference peak 5.0 rad/s); not yet run on a robot.

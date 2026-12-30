@@ -1073,3 +1073,80 @@ def test_the_playing_process_holds_the_link(tmp_path: Any) -> None:
     speak = speaker(f"{sys.executable} {tmp_path / 'probe.py'}", str(tmp_path), 50, Held())  # type: ignore[arg-type]
     assert speak("x") is None
     assert (tmp_path / "fd").read_text() == "x"
+
+
+def test_t_plays_one_step_motion_without_music_while_the_loop_waits_and_each_press_the_next() -> (
+    None
+):
+    robot = _Robot()
+    show = robot.show(step=["step", "step_mirror"])
+    for n in (1, 2, 3):
+        show.step_once()
+        _until(lambda n=n: sum("ended" in line for line in robot.said) == n)
+        _until(lambda: not show.step.is_set())
+    assert not show.go.is_set()  # the loop still waits: no act started
+    assert robot.events == ["motion step", "motion step_mirror", "motion step"]
+    show.quit.set()
+
+
+def test_t_during_an_act_plays_the_step_after_it_and_the_loop_goes_on() -> None:
+    robot = _Robot(dance_s=0.2)
+    show = robot.show(step=["step"])
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.step_once()
+    _until(lambda: "dance catch_long" in robot.events)
+    assert robot.events[:5] == [
+        "line 12_bad",
+        "dance bad_hit",
+        "motion step",
+        "line 13_catch",
+        "dance catch_long",
+    ]
+    show.quit.set()
+
+
+def test_a_wait_key_takes_a_pending_step_away_and_a_failed_step_makes_the_loop_wait() -> None:
+    robot = _Robot(dance_s=0.2)
+    show = robot.show(step=["step"])
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.step_once()
+    show.hold("w")
+    _until(lambda: any("bad_hit ended" in line for line in robot.said))
+    time.sleep(0.5)
+    assert "motion step" not in robot.events and not show.step.is_set()
+    robot.reply = "Unknown motion 'step'; nothing started."
+    show.step_once()
+    _until(lambda: any("step not started" in line for line in robot.said))
+    _until(lambda: not show.step.is_set())
+    assert not show.go.is_set()
+    show.quit.set()
+
+
+def test_t_without_step_motions_and_while_the_show_ends_says_so() -> None:
+    said: list[str] = []
+    show = Show(ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), said.append)
+    console = ShowConsole("http://unused/mcp", show, out=lambda line: None)
+    assert console.press("t") is None and not show.step.is_set()
+    assert "without --step" in said[-1] and " t " not in console.ready_line()
+    show = Show(
+        ACTS, lambda m, music: STARTED, lambda line: None, _Stream(), said.append, step=["step"]
+    )
+    console = ShowConsole("http://unused/mcp", show, out=lambda line: None)
+    assert " t " in console.ready_line()
+    show.finish()
+    console.press("t")
+    assert not show.step.is_set() and "while the show ends" in said[-1]
+
+
+def test_t_during_the_two_robot_dance_plays_nothing() -> None:
+    robot, link = _Robot(), _Link()
+    link.why = "a two-robot dance is prepared or runs"
+    show = robot.show(link=link, step=["step"])
+    show.step_once()
+    _until(lambda: any("two-robot dance" in text for text in robot.said))
+    link.why = None  # the dance is over
+    time.sleep(0.6)
+    show.quit.set()
+    assert robot.events == [] and not show.step.is_set()

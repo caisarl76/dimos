@@ -27,6 +27,10 @@ waits for the motion's stop notice. The loop starts nothing until `s` is pressed
        (--closing); the show is over. SONIC still stands the robot: only the operator stops it
        (s does nothing while the show ends; w, p or i cancels the ending)
     q  quit this console only (a running dance goes on to its end)
+    t  with --step: one step-in-place motion, without music or line (the next of the --step
+       motions, in turn). At once when the loop waits, else after the running act; the loop
+       then goes on as before. It moves the feet of a robot that has stood for a long time
+       (ankle motor heat). w, p or i takes a step that has not started yet away
     d g  with --greeter: choose the dances (d) or the greeter acts (g). The running act plays to
        its end, nothing new starts; s then starts the chosen acts from the first one
     8 2 4 6  walk forward, walk backward, turn left, turn right: only while the loop waits, and
@@ -195,6 +199,7 @@ class Show:
         closing_delay_s: float = 1.5,
         greeter: Program | None = None,
         link: ShowClient | None = None,
+        step: list[str] | None = None,
     ) -> None:
         # The programs by their key. d: the acts given here; g: the greeter acts, if any.
         self.programs = {
@@ -229,6 +234,10 @@ class Show:
         self.end = threading.Event()  # e: the closing is pending or plays
         self.quit = threading.Event()
         self._wake = threading.Event()  # s or e: the waiting loop looks at once, not at its poll
+        # t: a step-in-place motion is asked for. The loop plays it between two acts or while it
+        # waits; a wait key before its start takes it away.
+        self.step = threading.Event()
+        self._steps = itertools.cycle(step) if step else None
         # Orders a start against the wait keys: a key is handled either before the start's gate
         # check (nothing starts) or after play_motion has answered (the key's stop finds the
         # motion). A key waits for a start in flight (play_motion answers in about 20 ms).
@@ -270,6 +279,7 @@ class Show:
             self._cut = True
             ending = self.end.is_set()
             self.end.clear()
+            self.step.clear()
         self.say(
             f"WAITING ({why}); s goes on" + ("; the ending (e) is cancelled" if ending else "")
         )
@@ -286,6 +296,7 @@ class Show:
             self._cut = True
             ending = self.end.is_set()
             self.end.clear()
+            self.step.clear()
             self.program = program
             self._fresh = True
             self._gen += 1
@@ -299,8 +310,35 @@ class Show:
             self.go.clear()
             self._cut = True
             self.end.set()
+            self.step.clear()
         self._wake.set()
         self.say("e: the running act plays to its end, then the closing; nothing new starts")
+
+    def step_once(self) -> None:
+        """t: ask for one step-in-place motion."""
+        if self._steps is None:
+            self.say("key 't' does nothing: this console was started without --step")
+            return
+        with self._order:
+            if self.end.is_set():
+                self.say("t does nothing while the show ends (e)")
+                return
+            self.step.set()
+            going = self.go.is_set()
+        self._wake.set()
+        self.say(
+            "t: the step motion plays "
+            + ("after the running act, then the loop goes on" if going else "now")
+        )
+
+    def _step(self) -> None:
+        """One step-in-place motion, without music. A failure makes the loop wait, as for an act."""
+        assert self._steps is not None
+        if self.stream.up.wait(UP_WAIT_S):
+            self._play(next(self._steps), False, gate=self.step)
+        else:
+            self.hold("the MCP stream is down; is the blueprint running?")
+        self.step.clear()
 
     def _speak_with(self, line: str, delay_s: float, who: str) -> None:
         """The line of a running motion: not when the motion has already ended (stopped or
@@ -422,6 +460,10 @@ class Show:
                 if self._claim():
                     self._close()
                 continue
+            if self.step.is_set():
+                if self._claim():  # --sync: as an act, only with the player's yes
+                    self._step()
+                continue
             if not self.go.is_set():
                 self._release()  # A motion that still runs (p, a lost notice) the player sees.
                 self._wake.wait(_POLL_S)
@@ -517,6 +559,14 @@ class ShowConsole(WalkConsole):
                     if self.show.link is not None
                     else []
                 ),
+                *(
+                    [
+                        "    t        one step-in-place motion (moves the feet): at once when the",
+                        "             loop waits, else after the running act",
+                    ]
+                    if self.show._steps is not None
+                    else []
+                ),
                 *self.walk_legend(", while the loop waits"),
                 "    q Ctrl-C quit this console only (a walk stops; a running dance goes on)",
                 "None of these keys is an emergency stop: SONIC keeps control of the motors.",
@@ -525,7 +575,8 @@ class ShowConsole(WalkConsole):
 
     def ready_line(self) -> str:
         choose = " d g" if "g" in self.show.programs else ""
-        return f"READY: keys are live: s w e{choose} p i q 8 2 4 6 5 SPACE"
+        step = " t" if self.show._steps is not None else ""
+        return f"READY: keys are live: s w e{choose}{step} p i q 8 2 4 6 5 SPACE"
 
     def check(self) -> None:
         """On its own thread, beside the reader of the keys: the link starts only after the keys
@@ -592,6 +643,9 @@ class ShowConsole(WalkConsole):
         if ch in "dg":
             self.show.select(ch)
             return None
+        if ch == "t":
+            self.show.step_once()
+            return None
         if ch in KEYS:
             self.show.hold(ch)
         return super().press(ch)
@@ -637,6 +691,13 @@ def main() -> None:
         metavar="ACT",
         help="a second set of acts, chosen with the g key (d: back to the acts above): no music,\n"
         "the line with the gesture, a fresh random order each cycle, no time limit",
+    )
+    p.add_argument(
+        "--step",
+        nargs="+",
+        metavar="MOTION",
+        help="the t key: one of these motions per press, in turn, without music (a\n"
+        "step-in-place motion and its mirror image, so that sideways drift cancels)",
     )
     p.add_argument("--greeter-gap-s", type=float, default=3.0, help="rest after a greeter act")
     p.add_argument("--shuffle", action="store_true", help="a fresh random order each cycle")
@@ -689,6 +750,7 @@ def main() -> None:
             duration_s=math.inf,
         ),
         link=link,
+        step=a.step,
     )
     console = ShowConsole(url, show, walk_max_s=a.walk_max_s)
     show.say = console.say  # one print lock for the keys' replies and the loop's lines
