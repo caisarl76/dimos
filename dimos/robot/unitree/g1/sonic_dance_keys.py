@@ -303,6 +303,13 @@ class WalkConsole(Console):
         console's), or None."""
         return None
 
+    def drop_buffered(self, ch: str) -> bool:
+        """A key typed before READY: True, it is dropped (a key that starts a motion)."""
+        if ch not in WALK_STARTS:
+            return False
+        self.drop_walk_key(ch)
+        return True
+
     def drop_walk_key(self, ch: str) -> None:
         """A walk key typed before READY: dropped, and it counts as a walk key for the 1 s
         quiet time, so the repeats of a key held since then never start a walk."""
@@ -514,9 +521,9 @@ def run(console: Console, fd: int) -> None:
             for ch in chars:
                 if ch in QUIT:
                     return False
-                if buffered and ch in WALK_STARTS and isinstance(console, WalkConsole):
-                    console.drop_walk_key(ch)
-                else:
+                if not (
+                    buffered and isinstance(console, WalkConsole) and console.drop_buffered(ch)
+                ):
                     console.press(ch)
             return True
 

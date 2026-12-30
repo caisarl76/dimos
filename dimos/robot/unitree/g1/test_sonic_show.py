@@ -831,6 +831,7 @@ class _Link:
         self.users: set[str] = set()
         self.log: list[str] = []
         self.dead = False  # the connection closed; the monitor has not seen it yet
+        self.ready_at = -math.inf  # confirmed long ago
 
     def claim(self, who: str) -> str | None:
         self.log.append(f"claim {who.split()[0]}")
@@ -961,11 +962,11 @@ def test_a_walk_key_during_the_two_robot_dance_sends_no_walk(
     assert sent == ["stop"] and not console.walking
 
 
-@pytest.mark.parametrize("key", ["s", "e", "8"])
+@pytest.mark.parametrize("key", ["s", "e", "t", "8"])
 def test_a_start_key_before_the_player_confirmed_the_console_is_dropped(key: str) -> None:
     robot, link = _Robot(), _Link()
     link.state = ""
-    show = robot.show(link=link, closing=("closing_talk", "14_closing"))
+    show = robot.show(link=link, closing=("closing_talk", "14_closing"), step=["step"])
     console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
     assert console.press(key) is None
     link.state = "waiting"  # right after the key
@@ -1045,6 +1046,7 @@ def test_start_keys_typed_before_the_console_was_up_start_nothing() -> None:
     try:
         reader.start()
         _until(lambda: client.state == "waiting")
+        assert client.ready_at < math.inf
         time.sleep(0.5)
         assert robot.events == [] and not console.walking
         os.write(master, b"s")  # a fresh press
@@ -1150,3 +1152,406 @@ def test_t_during_the_two_robot_dance_plays_nothing() -> None:
     time.sleep(0.6)
     show.quit.set()
     assert robot.events == [] and not show.step.is_set()
+
+
+def test_a_t_typed_before_ready_starts_nothing_and_a_fresh_t_does() -> None:
+    """Review P61-1: a buffered t is dropped as a walk key is; only a fresh press moves."""
+    robot = _Robot()
+    show = robot.show(step=["step"])
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    master, slave = pty.openpty()
+    os.write(master, b"t")
+    reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+    try:
+        reader.start()
+        _until(lambda: any("typed before READY is dropped" in text for text in robot.said))
+        time.sleep(1.1)  # past the quiet time of the dropped t
+        assert robot.events == [] and not show.step.is_set()
+        os.write(master, b"t")  # a fresh press
+        _until(lambda: "motion step" in robot.events)
+    finally:
+        os.write(master, b"q")
+        reader.join(5.0)
+        show.quit.set()
+        os.close(master)
+        os.close(slave)
+
+
+def test_each_t_press_is_one_step_also_two_during_an_act_and_one_during_a_step() -> None:
+    """Review P61-2: presses are counted, none is lost to a set event."""
+    robot = _Robot(dance_s=0.3)
+    show = robot.show(step=["a", "b", "c"])
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    show.hold("w")  # the act plays to its end; then only the steps
+    show.step_once()
+    show.step_once()
+    _until(lambda: "motion a" in robot.events)
+    show.step_once()  # during the step a
+    _until(lambda: not show.step.is_set())
+    _until(lambda: sum("ended" in line for line in robot.said) == 4)  # bad_hit, a, b, c
+    assert [e for e in robot.events if e.startswith("motion")] == [
+        "motion a",
+        "motion b",
+        "motion c",
+    ]
+    show.quit.set()
+
+
+def test_a_step_taken_away_while_the_stream_is_down_starts_nothing_and_keeps_the_turn() -> None:
+    """Review P61-3: w during the stream wait; the stream comes back; the old step does not
+    start, and the next t plays the first motion, not its mirror."""
+    robot = _Robot()
+    robot.stream.up.clear()
+    show = robot.show(step=["step", "step_mirror"])
+    show.step_once()
+    time.sleep(0.3)  # _step waits for the stream
+    show.hold("w")
+    robot.stream.up.set()
+    time.sleep(0.5)
+    assert robot.events == []
+    show.step_once()
+    _until(lambda: robot.events == ["motion step"])
+    show.quit.set()
+
+
+def test_an_old_step_failing_on_the_stream_does_not_cancel_a_newer_ending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review P61-3: t, then e while the step waits for the stream: the step's time-out does
+    not clear the ending."""
+    monkeypatch.setattr(sonic_show, "UP_WAIT_S", 0.3)
+    robot = _Robot()
+    robot.stream.up.clear()
+    show = robot.show(step=["step"], closing=("closing_talk", "14_closing"))
+    show.step_once()
+    time.sleep(0.1)
+    show.finish()
+    # The step's stream wait runs out, then the closing's: no closing, the show is over.
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said), timeout=2.0)
+    show.quit.set()
+    assert not any("ending (e) is cancelled" in line for line in robot.said), robot.said
+    assert robot.events == []
+
+
+def test_t_cuts_the_rest_after_a_greeter_act_short() -> None:
+    """Review P61-4: the gap after an act ends for a step asked for, not only by quit."""
+    robot = _Robot(dance_s=0.1)
+    show = robot.show(greeter=_greeter(gap_s=30.0), step=["step"])
+    show.select("g")
+    show.resume()
+    _until(lambda: any("greet_invite ended" in line for line in robot.said))
+    show.hold("w")
+    show.step_once()
+    _until(lambda: "motion step" in robot.events, timeout=2.0)
+    show.quit.set()
+
+
+def test_a_held_t_starts_no_step_also_across_ready_and_after_w() -> None:
+    """Review P61-R2-1: a held t's repeats (each within 1 s of the last) start nothing; a press
+    after 1 s quiet starts one step."""
+    robot = _Robot()
+    show = robot.show(step=["step"])
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    master, slave = pty.openpty()
+    os.write(master, b"t")  # held since before READY
+    reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+    try:
+        reader.start()
+        _until(lambda: any("typed before READY is dropped" in text for text in robot.said))
+        for n in range(10):
+            os.write(master, b"w" if n == 5 else b"t")
+            time.sleep(0.1)
+        time.sleep(0.5)
+        assert robot.events == [] and show._step_n == 0
+        time.sleep(0.6)  # 1 s quiet since the last t
+        os.write(master, b"t")
+        _until(lambda: "motion step" in robot.events)
+        time.sleep(0.3)
+        assert robot.events == ["motion step"]
+    finally:
+        os.write(master, b"q")
+        reader.join(5.0)
+        show.quit.set()
+        os.close(master)
+        os.close(slave)
+
+
+@pytest.mark.parametrize("key", ["s", "t"])
+def test_a_start_key_that_arrived_before_the_confirmation_is_dropped(key: str) -> None:
+    """Review P61-R2-2: the key arrived while the link was not confirmed; its dispatch came
+    after the confirmation. It starts nothing."""
+    robot, link = _Robot(), _Link()
+    link.ready_at = time.monotonic()
+    show = robot.show(link=link, step=["step"])
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    console.key_at = link.ready_at - 0.1
+    assert console.press(key) is None
+    time.sleep(0.4)
+    show.quit.set()
+    assert robot.events == [] and any("press the key again" in text for text in robot.said)
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_a_step_taken_away_during_its_claim_does_not_cancel_a_newer_ending(
+    monkeypatch: pytest.MonkeyPatch, granted: bool
+) -> None:
+    """Review P61-R2-3: t, its claim waits, e; then the claim is refused (or granted while the
+    stream is down). The old step does not cancel the ending."""
+    monkeypatch.setattr(sonic_show, "UP_WAIT_S", 0.3)
+    robot, link = _Robot(), _Link()
+    robot.stream.up.clear()
+    claiming, go_on = threading.Event(), threading.Event()
+    claim = link.claim
+
+    def slow_claim(who: str) -> str | None:
+        if not claiming.is_set():
+            claiming.set()
+            go_on.wait(5.0)
+            return None if granted else "the player said no"
+        return claim(who)
+
+    link.claim = slow_claim  # type: ignore[method-assign]
+    show = robot.show(link=link, step=["step"], closing=("closing_talk", "14_closing"))
+    show.step_once()
+    assert claiming.wait(2.0)
+    show.finish()
+    go_on.set()
+    _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said), timeout=3.0)
+    show.quit.set()
+    assert not any("ending (e) is cancelled" in line for line in robot.said), robot.said
+    assert robot.events == []
+
+
+def test_quit_ends_the_rest_after_an_act_at_once() -> None:
+    """Review P61-R2-4: the gap's wait looks at quit within its poll."""
+    robot = _Robot(dance_s=0.1)
+    show = Show(
+        ACTS, robot.start, robot.speak, robot.stream, robot.said.append, gap_s=30.0, music=False
+    )
+    loop = threading.Thread(target=show.run, daemon=True)
+    loop.start()
+    show.resume()
+    _until(lambda: any("bad_hit ended" in line for line in robot.said))
+    time.sleep(0.1)
+    show.quit.set()
+    loop.join(1.0)
+    assert not loop.is_alive()
+
+
+def test_a_second_t_within_1_s_is_dropped() -> None:
+    robot = _Robot()
+    show = robot.show(step=["step"])
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    console.press("t")
+    console.press("t")
+    assert any("held key" in text for text in robot.said)
+    _until(lambda: any("step ended" in line for line in robot.said))
+    time.sleep(0.3)
+    show.quit.set()
+    assert robot.events == ["motion step"]
+
+
+def _live_console(
+    show: Show, said: list[str], block: str = ""
+) -> tuple[ShowConsole, threading.Event, threading.Event]:
+    """A console whose output of a line that starts with `block` (if given) waits for
+    `release`; `live` is set when run() reads fresh keys (check() starts after the drains)."""
+    release, live = threading.Event(), threading.Event()
+
+    def out(text: str) -> None:
+        said.append(text)
+        if block and text.startswith(block):
+            release.wait(30.0)
+
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=out)
+    show.say = console.say  # as main(): one output for the keys' replies and the loop's lines
+    console.check = live.set  # type: ignore[method-assign]
+    return console, release, live
+
+
+def test_an_act_failure_while_the_reply_of_t_blocks_takes_the_step_away() -> None:
+    """Review P61-R5-1: the act stops unclean while the reply to t blocks; no step starts
+    after it, also once the reply is out."""
+    robot = _Robot(dance_s=0.3, result="bad_hit stopped")
+    show = robot.show(step=["step"])
+    console, release, _ = _live_console(show, robot.said, "t: ")
+    show.resume()
+    _until(lambda: "dance bad_hit" in robot.events)
+    threading.Thread(target=console.press, args=("t",), daemon=True).start()
+    try:
+        _until(lambda: show._step_n == 1)
+        # The act stops unclean: the loop holds (its line waits behind the blocked reply).
+        _until(lambda: not show.go.is_set() and show._step_n == 0, timeout=2.0)
+        release.set()
+        _until(lambda: any("did not end clean" in text for text in robot.said))
+        time.sleep(0.5)
+        assert "motion step" not in robot.events, robot.events
+    finally:
+        release.set()
+        show.quit.set()
+
+
+def test_t_in_the_gap_plays_before_the_next_greeter_act_also_while_its_reply_blocks() -> None:
+    """Review P61-R5-3: the loop sees the step at once, not after the reply."""
+    robot = _Robot(dance_s=0.1)
+    show = robot.show(greeter=_greeter(gap_s=1.0), step=["step"])
+    console, release, _ = _live_console(show, robot.said, "t: ")
+    show.select("g")
+    show.resume()
+    _until(lambda: any("greet_invite ended" in line for line in robot.said))
+    threading.Thread(target=console.press, args=("t",), daemon=True).start()
+    try:
+        _until(lambda: "motion step" in robot.events, timeout=2.0)
+        motions = [e for e in robot.events if e.startswith("motion")]
+        assert motions[:2] == ["motion greet_invite", "motion step"], robot.events
+    finally:
+        release.set()
+        show.quit.set()
+
+
+def test_w_then_t_in_one_read_plays_the_step() -> None:
+    robot = _Robot()
+    show = robot.show(step=["step"])
+    console, _, live = _live_console(show, robot.said)
+    master, slave = pty.openpty()
+    reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+    try:
+        reader.start()
+        assert live.wait(5.0)
+        os.write(master, b"wt")
+        _until(lambda: "motion step" in robot.events)
+    finally:
+        os.write(master, b"q")
+        reader.join(5.0)
+        show.quit.set()
+        os.close(master)
+        os.close(slave)
+
+
+def test_e_between_the_loops_look_and_its_snapshot_is_not_cancelled_by_the_old_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review P61-R3-2: the loop sees a step, then e takes it away before the snapshot; the
+    old step's stream time-out does not cancel the ending."""
+    monkeypatch.setattr(sonic_show, "UP_WAIT_S", 0.3)
+    robot = _Robot()
+    robot.stream.up.clear()
+    show = Show(
+        ACTS,
+        robot.start,
+        robot.speak,
+        robot.stream,
+        robot.said.append,
+        step=["step"],
+        closing=("closing_talk", "14_closing"),
+    )
+    show.step_once()
+
+    class Racy(threading.Event):
+        """The loop's first look sees the step; e comes right after it."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.fired = False
+            self.set()
+
+        def is_set(self) -> bool:
+            if not self.fired:
+                self.fired = True
+                show.finish()
+                return True
+            return super().is_set()
+
+    show.step = Racy()
+    loop = threading.Thread(target=show.run, daemon=True)
+    loop.start()
+    try:
+        _until(lambda: any("THE SHOW IS OVER" in line for line in robot.said), timeout=3.0)
+        assert not any("ending (e) is cancelled" in line for line in robot.said), robot.said
+        assert robot.events == []
+    finally:
+        show.quit.set()
+        loop.join(2.0)
+
+
+def test_t_during_the_two_robot_dance_is_refused_at_once_also_while_its_reply_blocks() -> None:
+    """Review P61-R5-2: the claim comes at once (refused), not after the reply; the step does
+    not play after the dance."""
+    robot, link = _Robot(), _Link()
+    link.why = "a two-robot dance is prepared or runs"
+    show = robot.show(link=link, step=["step"])
+    console, release, _ = _live_console(show, robot.said, "t: ")
+    threading.Thread(target=console.press, args=("t",), daemon=True).start()
+    try:
+        _until(lambda: "claim show" in link.log, timeout=2.0)
+        _until(lambda: show._step_n == 0, timeout=2.0)
+        link.why = None  # the dance is over
+        release.set()
+        time.sleep(0.6)
+        assert robot.events == []
+    finally:
+        release.set()
+        show.quit.set()
+
+
+def test_t_while_the_closing_starts_and_is_then_refused_starts_no_step() -> None:
+    """Review P61-R7-1: the closing's start holds _order; t comes meanwhile; the closing is
+    refused and its hold clears the ending. The t was refused at once: no step."""
+    robot = _Robot()
+    starting, refuse = threading.Event(), threading.Event()
+    start = robot.start
+
+    def slow_closing(motion: str, music: bool = True) -> str:
+        if motion != "closing_talk":
+            return start(motion, music)
+        starting.set()
+        refuse.wait(5.0)
+        return "Unknown motion 'closing_talk'; nothing started."
+
+    robot.start = slow_closing  # type: ignore[method-assign]
+    show = robot.show(step=["step"], closing=("closing_talk", "14_closing"))
+    show.finish()
+    assert starting.wait(2.0)
+    press = threading.Thread(target=show.step_once, daemon=True)
+    press.start()
+    press.join(2.0)  # refused at once, while the closing's start still holds _order
+    assert not press.is_alive() and "t does nothing while the show ends" in robot.said[-1]
+    refuse.set()
+    _until(lambda: any("closing_talk not started" in line for line in robot.said))
+    time.sleep(0.5)
+    show.quit.set()
+    assert "motion step" not in robot.events and show._step_n == 0, robot.events
+
+
+def test_s_right_after_t_does_not_start_an_act_before_the_step() -> None:
+    """Review P61-R8-1: the loop looks for a step (none), then t and s are handled before it
+    looks at go: the step plays first, the act after it."""
+    robot = _Robot()
+    show = Show(ACTS, robot.start, robot.speak, robot.stream, robot.said.append, step=["step"])
+
+    class Late(threading.Event):
+        """The loop's first look finds no step; t and s come right after it."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.looked = False
+
+        def is_set(self) -> bool:
+            if not self.looked:
+                self.looked = True
+                was = super().is_set()
+                show.step_once()
+                show.resume()
+                return was
+            return super().is_set()
+
+    show.step = Late()
+    loop = threading.Thread(target=show.run, daemon=True)
+    loop.start()
+    try:
+        _until(lambda: "dance bad_hit" in robot.events)
+        assert robot.events.index("motion step") < robot.events.index("dance bad_hit")
+    finally:
+        show.quit.set()
+        loop.join(2.0)
