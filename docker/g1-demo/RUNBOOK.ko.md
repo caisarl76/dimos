@@ -174,7 +174,7 @@ policy 서버만 내리려면 `docker compose -f compose.demo.yaml --profile wor
 
 ### 공연 루프 (PC2 터미널)
 
-`pc2-dance.sh show <motion>[:<line>]...`은 공연 콘솔이다. `keys`(4단계)와 페이지(5단계) 대신 쓴다. 정지 키도 들어 있다. act 하나는 음성 멘트(`<lines-dir>/<line>.wav`, `g1_audio.py`가 끝까지 재생)와 그 뒤의 춤(음악 포함), 그리고 (`--after`가 있으면) 음악 없는 모션 하나다: 로봇이 박수에 화답한다. act는 처음부터 순서대로 반복된다. `s`를 누르기 전에는 아무것도 시작하지 않는다. 콘솔은 engage, disengage를 하지 않고 5556 포트도 열지 않는다. 위의 순서대로 deploy, blueprint, `engage`를 먼저 실행한다.
+`pc2-dance.sh show <motion>[:<line>]...`은 공연 콘솔이다. `keys`(4단계)와 페이지(5단계) 대신 쓴다. 정지 키도 들어 있다. act 하나는 음성 멘트(`<lines-dir>/<line>.wav`, `g1_audio.py`가 끝까지 재생)와 그 뒤의 춤(음악 포함), 그리고 (`--after`가 있으면) 음악 없는 모션 하나다: 로봇이 박수에 화답한다. act는 처음부터 순서대로 반복된다. act는 `s`를 눌러야 시작한다. `t`(`--step`이 있을 때)는 걸음 모션 하나를 따로 시작한다. 콘솔은 engage, disengage를 하지 않고 5556 포트도 열지 않는다. 위의 순서대로 deploy, blueprint, `engage`를 먼저 실행한다.
 
 ```
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh show bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 --lines-dir ~/jihun/show-lines
@@ -205,6 +205,7 @@ act 하나는 `bad_hit`이나 `catch_long`이면 약 57 s, `kiss_shake`(37.2 s, 
 | `i` | 키 콘솔과 같은 `stop_motion`. 그 뒤 루프는 `s`를 기다린다 |
 | `8` `2` `4` `6` | 앞으로 걷기, 뒤로 걷기, 왼쪽으로 돌기, 오른쪽으로 돌기. 루프가 대기 중일 때만, 그리고 blueprint를 `--sonicmotionplayer.walk-enabled=true`로 실행했을 때만 동작한다. 키는 스위치다: 짧게 한 번 누르면 걷기 시작하고(0.40 m/s, 0.20 rad/s), 같은 키(또는 보행 키가 아닌 아무 키)를 다시 누르면 멈추고, 다른 보행 키를 누르면 방향이 바뀐다. 키를 누르고 있지 않는다: 누르고 있거나 빠르게 여러 번 누르면 보행이 멈춘다. 새 보행은 마지막 보행 키에서 1 s가 지난 뒤에만 시작한다. 보행은 `--walk-max-s`(5 s) 뒤에 스스로 멈춘다. 계속하려면 키를 다시 누른다 |
 | `5` 또는 SPACE | 바로 선다(보행 정지) |
+| `t` | `--step`이 있을 때(`event` 명령에 들어 있다): 제자리걸음 모션을 한 번 재생한다. 음악과 멘트는 없다. 루프가 대기 중이면 바로, 아니면 재생 중인 act가 끝난 뒤에 한다. 그 뒤 루프는 하던 대로 간다. 누를 때마다 `--step`의 다음 모션을 재생한다(`step_in_place`, 그다음 좌우 반전). 누른 횟수만큼 재생한다: 두 번 누르면 두 번 걷는다. 아직 시작하지 않은 제자리걸음은 `w`, `p`, `i`, `e`로(`--greeter`가 있으면 `d`, `g`로도) 취소된다. READY 전에 누른 `t`와 직전 `t`에서 1 s 안에 온 `t`(누르고 있는 키)는 버린다. `--sync`에서는 player가 콘솔을 확인하기 전까지 `t`를 거부한다. 제자리걸음이 요청되었거나 재생 중일 때는 보행 키를 거부한다 |
 | `d` `g` | `--greeter`가 있을 때(`event` 명령): 춤(`d`) 또는 그리터 act(`g`)를 고른다. 재생 중인 act는 끝까지 가고 `--after` 모션은 하지 않으며 새로 시작하는 것은 없다. 그 뒤 `s`가 고른 쪽을 첫 act부터 시작한다 |
 | `q` 또는 Ctrl-C | 콘솔만 닫는다. 재생 중인 춤은 끝까지 간다 |
 
@@ -244,6 +245,8 @@ ssh 연결이 끊겨도 네 칸은 계속 돌고, 공연이나 그리터 루프�
 - 다시 접속해서 같은 명령을 실행한다. 같은 칸들로 돌아가고 다른 접속은 끊기므로 한 사람만 키를 쓴다. 첫 키를 누르기 전에 로봇을 보고, 4번 칸에 `KEYS GO HERE`가 있는지 확인한다. `i`는 춤을 멈추고 `w`는 루프를 대기시킨다.
 
 Ctrl-b `d`는 세션을 켜 둔 채 나온다. deploy가 도는 동안 세션을 종료하거나 1번 칸을 닫지 않는다: deploy가 끝나고 로봇의 관절이 힘을 잃는다. 로봇을 받친 뒤 1번 칸에서 `O`로 끈다.
+
+제자리걸음(`t`): SONIC으로 오래 서 있는 로봇은 발목 모터가 뜨거워진다. 제자리걸음 모션은 10 s 동안 발을 움직인다. 파일 두 개를 kit에 한 번 복사한다: `cp dimos/robot/unitree/g1/gestures/step/*.npz <kit>/motion/` (224: `~/jihun/show-kit/motion/`). 파일이 없으면 `t`는 `Unknown motion`을 답하고 루프는 `s`를 기다린다. 지금은 사람이 몇 분마다 `t`를 누른다. 저절로 눌리지 않는다. MuJoCo 시뮬레이션에서만 확인했다(2026-12-22: 넘어지지 않음, 실제 발 들림 약 45 mm). 로봇에서 처음 돌릴 때는 blueprint에 `--sonicmotionplayer.speed=0.5`를 주고 사람이 로봇 옆에 있는다. 시뮬레이션에서는 한 번 재생에 로봇이 앞으로 약 6 cm 가고 약 6도 돈다. 좌우 반전은 옆 방향만 상쇄한다. 여러 번 재생한 뒤 로봇의 위치를 보고 보행 키로 되돌린다. Dex3 로봇(222)은 blueprint를 `--sonicmotionplayer.hand-pose=fist`로 실행한다.
 
 그리터 act만 따로(음악 없음, 동작과 함께 멘트, 사이클마다 새 무작위 순서, 3 s 휴식). 모션은 `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`로 만든다:
 

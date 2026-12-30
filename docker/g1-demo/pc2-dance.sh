@@ -22,7 +22,8 @@
 #                                                  q quit. Use it in place of keys.
 #                                                  8 2 4 6 walk and turn while the loop waits (run
 #                                                  with --sonicmotionplayer.walk-enabled=true),
-#                                                  5 or SPACE stand.
+#                                                  5 or SPACE stand. With --step MOTION...: t
+#                                                  plays one step-in-place motion (ankle heat).
 #   PC2           pc2-dance.sh event [options]     the 12/23 event on 224 in one show console: the
 #                                                  three dances (key d) and the greeter acts (key g;
 #                                                  no time limit). d or g chooses, s starts from
@@ -126,6 +127,7 @@ case ${1:-} in
     exec "$PYTHON" -m dimos.robot.unitree.g1.sonic_show \
       bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss \
       --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 \
+      --step step_in_place step_in_place_mirror \
       --greeter greet_invite:06_invite greet_take:07_take greet_entrance:10_entrance \
       greet_wave:16_wave_aix \
       --lines-dir "${SHOW_LINES_DIR:-$HOME/jihun/show-lines}" "${@:2}"
@@ -210,7 +212,7 @@ case ${1:-} in
     dimos stop
     ;;
   *)
-    sed -n '2,46p' "$0" >&2
+    sed -n '2,47p' "$0" >&2
     exit 2
     ;;
 esac

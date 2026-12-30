@@ -30,11 +30,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 import contextlib
+import math
 import os
 import select
 import socket
 import socketserver
 import threading
+import time
 
 HOST = "127.0.0.1"
 SHOW_PORT = 7794
@@ -164,6 +166,9 @@ class ShowClient:
         self.port, self.say, self.on_lost = port, say, on_lost
         self.reply_timeout_s = reply_timeout_s
         self.state = ""  # "": no link, or not yet waiting since it was made
+        # When the player confirmed the current link (monotonic; inf: not confirmed). A key that
+        # arrived before it was typed before the confirmation and starts nothing.
+        self.ready_at = math.inf
         self._users: set[str] = set()
         self._sock: socket.socket | None = None
         self._lock = threading.Lock()
@@ -292,6 +297,8 @@ class ShowClient:
             return f"{exc}" if isinstance(exc, ConnectionError) else "the player did not answer"
         text = reply.decode(errors="replace").strip()
         if text == "ok":
+            if not self.state:
+                self.ready_at = time.monotonic()
             self.state = want
             if want == USE:
                 self._said = ""  # the next "waiting" is news again
@@ -303,6 +310,7 @@ class ShowClient:
         copy that a voice line still holds."""
         if self.state:
             self._lost, self._said, self.state = True, "", ""
+        self.ready_at = math.inf
         if self._sock is not None:
             self._sock.close()
             self._sock = None

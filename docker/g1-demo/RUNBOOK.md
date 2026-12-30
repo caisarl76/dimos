@@ -223,7 +223,7 @@ Options for `run` (after the blueprint name; defaults in brackets):
 
 ### Show loop (PC2 terminal)
 
-`pc2-dance.sh show <motion>[:<line>]...` is the show console. Use it in place of `keys` (step 4) and the page (step 5): it has the stop keys too. Each act is its voice line (`<lines-dir>/<line>.wav`, played to its end by `g1_audio.py`), then its dance with music, then (with `--after`) one motion without music: the robot answers the applause. The acts repeat in order from the first one. Nothing starts until `s` is pressed. The console never engages, disengages or opens port 5556: start the deploy, the blueprint and `engage` first, as above.
+`pc2-dance.sh show <motion>[:<line>]...` is the show console. Use it in place of `keys` (step 4) and the page (step 5): it has the stop keys too. Each act is its voice line (`<lines-dir>/<line>.wav`, played to its end by `g1_audio.py`), then its dance with music, then (with `--after`) one motion without music: the robot answers the applause. The acts repeat in order from the first one. The acts start only when `s` is pressed; `t` (with `--step`) starts one step motion on its own. The console never engages, disengages or opens port 5556: start the deploy, the blueprint and `engage` first, as above.
 
 ```
 cd ~/jihun/dimos-show && docker/g1-demo/pc2-dance.sh show bad_hit:12_dance_bad catch_long:13_dance_catch kiss_shake:15_dance_kiss --after wave_hello_mirror --closing closing_talk:14_closing --act-s 65 --lines-dir ~/jihun/show-lines
@@ -254,6 +254,7 @@ One act takes about 57 s with `bad_hit` or `catch_long` and about 62 s with `kis
 | `i` | `stop_motion`, as in the key console; the loop then waits for `s` |
 | `8` `2` `4` `6` | walk forward, walk backward, turn left, turn right. Only while the loop waits, and only if the blueprint runs with `--sonicmotionplayer.walk-enabled=true`. A key is a switch: one short press starts the walk (0.40 m/s, 0.20 rad/s), the same key again (or any key that is not a walk key) stops it, another walk key changes the direction. Do not hold a key: a held key, or keys pressed fast, stop the walk, and a new walk starts only 1 s after the last walk key. A walk stops by itself after `--walk-max-s` (5 s); press the key again to go on |
 | `5` or SPACE | stand (stop walking) at once |
+| `t` | with `--step` (the `event` command has it): one step-in-place motion, without music or line. At once when the loop waits, else after the running act; the loop then goes on as before. Each press plays the next of the `--step` motions (`step_in_place`, then its mirror image). Each press counts: two presses play two steps. `w`, `p`, `i` or `e` (and `d` or `g` with `--greeter`) takes away the steps that have not started yet. A `t` typed before READY, or within 1 s of the last `t` (a held key), is dropped; with `--sync`, `t` is refused until the player has confirmed the console. The walk keys are refused while a step is asked for or plays |
 | `d` `g` | with `--greeter` (the `event` command): choose the dances (`d`) or the greeter acts (`g`). The running act plays to its end, without the `--after` motion, and nothing new starts; `s` then starts the chosen acts from the first one |
 | `q` or Ctrl-C | closes the console only; a running dance goes on to its end |
 
@@ -293,6 +294,8 @@ When the ssh link drops, the panes go on running, and so does the show or the gr
 - Log in and run the same command. It brings the same panes back and puts out any other client, so one person has the keys. Before the first key, look at the robot and check that pane 4 says `KEYS GO HERE`. `i` stops a dance, `w` makes the loop wait.
 
 Ctrl-b `d` leaves the session running. Do not kill the session or close pane 1 while the deploy runs: the deploy ends and the robot's joints lose their torque. Stop it with `O` in pane 1, the robot held.
+
+Step in place (`t`): a robot that stands for a long time under SONIC heats its ankle motors, and the step motion moves the feet for 10 s. Copy the two files once into the kit: `cp dimos/robot/unitree/g1/gestures/step/*.npz <kit>/motion/` (224: `~/jihun/show-kit/motion/`). Without them `t` answers `Unknown motion` and the loop waits for `s`. Press `t` by hand for now, every few minutes; nothing presses it by itself. Checked in the MuJoCo simulation only (2026-12-22: no fall, real foot lift about 45 mm); the first run on a robot: blueprint with `--sonicmotionplayer.speed=0.5`, a person at the robot. In the simulation one play moves the robot about 6 cm forward and turns it about 6 degrees; the mirror image cancels the sideways part only, so watch where the robot stands after several plays and walk it back with the walk keys. On a Dex3 robot (222) run the blueprint with `--sonicmotionplayer.hand-pose=fist`.
 
 Greeter acts alone (no music, the line with the gesture, a fresh random order each cycle, 3 s rest). The motions are built by `python -m dimos.robot.unitree.g1.tool_make_greeter_motions <kit>/motion --scene <scene_43dof.xml>`:
 
