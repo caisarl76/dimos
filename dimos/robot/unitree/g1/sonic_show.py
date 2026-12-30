@@ -64,7 +64,7 @@ Both in one console (the keys d and g choose; the greeter acts have no time limi
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 import contextlib
 from dataclasses import dataclass
 import itertools
@@ -83,10 +83,12 @@ from dimos.agents.mcp.constants import DEFAULT_MCP_PORT
 from dimos.agents.mcp.mcp_adapter import McpAdapter
 from dimos.robot.unitree.g1.greeter import GestureStream, shuffled
 from dimos.robot.unitree.g1.sonic_dance_keys import (
+    ESC,
     KEYS,
     KEYS_READ_S,
     WALK_KEY_QUIET_S,
     WALK_KEYS,
+    WALK_STARTS,
     WalkConsole,
     _walk_max,
     run,
@@ -247,6 +249,9 @@ class Show:
         self._step_gen = 0
         self._steps = list(step) if step else None
         self._step_i = 0  # the next of _steps; it goes on only when a step has started
+        # A step is taken by the loop (from its start call to its end): w takes the steps asked
+        # for away, not this one, so the walk keys wait for it (review P61-F2-2).
+        self.step_on = False
         # Orders a start against the wait keys: a key is handled either before the start's gate
         # check (nothing starts) or after play_motion has answered (the key's stop finds the
         # motion). A key waits for a start in flight (play_motion answers in about 20 ms).
@@ -355,7 +360,11 @@ class Show:
         # Published first, then the reply, as s does: the loop sees the step at once.
         self.say(
             "t: the step motion plays "
-            + ("after the running act, then the loop goes on" if going else "now")
+            + (
+                "after the running act, then the loop goes on"
+                if going
+                else "when nothing else plays (at once if the loop waits)"
+            )
             + (f" ({n} asked for)" if n > 1 else "")
         )
 
@@ -371,7 +380,11 @@ class Show:
         if not self.stream.up.wait(UP_WAIT_S):
             self.hold("the MCP stream is down; is the blueprint running?", step_gen=gen)
             return
-        started, _ = self._play(motion, False, gate=self.step, step_gen=gen)
+        self.step_on = True
+        try:
+            started, _ = self._play(motion, False, gate=self.step, step_gen=gen)
+        finally:
+            self.step_on = False
         if started:
             with self._order:
                 self._step_i = (self._step_i + 1) % len(self._steps)
@@ -406,6 +419,7 @@ class Show:
         gen: int | None = None,
         after: bool = False,
         step_gen: int | None = None,
+        yield_step: bool = False,
     ) -> tuple[bool, bool]:
         """Start one motion and wait for its end: (it started, it played to its end and SONIC's
         planner has the robot). Otherwise the loop is on hold. `line` starts delay_s after the
@@ -422,6 +436,9 @@ class Show:
                 or not gate.is_set()
                 or gen not in (None, self._gen)
                 or step_gen not in (None, self._step_gen)
+                # An act before its line yields to a step asked for (t, after w and s while the
+                # act waited for its claim or the stream, review P61-F-2).
+                or (yield_step and self._step_n > 0)
             )
 
         reply: str | None = None
@@ -559,7 +576,10 @@ class Show:
                 self.hold("the MCP stream is down; is the blueprint running?")
                 continue
             motion, line = act
-            if line and not program.line_with_dance and self.go.is_set() and gen == self._gen:
+            if self._step_n:
+                continue  # a t: the step first, then this act (its line not started yet)
+            spoken = bool(line and not program.line_with_dance)
+            if spoken and self.go.is_set() and gen == self._gen:
                 self._speak(line)
             if not self.go.is_set() or gen != self._gen:
                 continue  # w during the line: the same act plays again after s
@@ -569,6 +589,7 @@ class Show:
                 line if program.line_with_dance else "",
                 program.line_delay_s,
                 gen=gen,
+                yield_step=not spoken,  # once its line has started the act plays (P61-F2-1)
             )
             if started:
                 act = next(acts)
@@ -666,6 +687,9 @@ class ShowConsole(WalkConsole):
         if self.show.go.is_set():
             self.say("the walk keys work only while the loop waits: press w first")
             return True
+        if self.show.step.is_set() or self.show.step_on:
+            self.say("the walk keys wait for the step motion (t) to end")
+            return True
         return self._not_ready()
 
     def _walk_repeat(self, direction: str, gen: int, since: float) -> None:
@@ -691,6 +715,9 @@ class ShowConsole(WalkConsole):
             self.stand()
         self.show.hold("the link to the player was lost")
 
+    def start_keys(self) -> Collection[str]:
+        return WALK_STARTS | ({"t"} if self.show._steps is not None else set())
+
     def drop_buffered(self, ch: str) -> bool:
         if ch == "t":  # a start key: only a fresh press after READY moves the robot
             self._t_repeat()
@@ -710,6 +737,8 @@ class ShowConsole(WalkConsole):
             return self.walk(WALK_KEYS[ch])
         if self._walk_on:
             self.stand()  # any other key: the robot stands (before the next act, the closing)
+        if ch == ESC:  # also a t the filter turned into one (Alt+t, the end of a sequence):
+            self._t_repeat()  # a held t after it is a repeat (review P61-F-1)
         if ch == "t":
             if self._t_repeat():
                 self.say("t within 1 s of the last t (a held key?) is dropped; press it again")

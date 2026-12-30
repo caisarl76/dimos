@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import argparse
 import codecs
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 import math
 import os
 from queue import Empty, Queue
@@ -303,6 +303,10 @@ class WalkConsole(Console):
         console's), or None."""
         return None
 
+    def start_keys(self) -> Collection[str]:
+        """The keys that start a motion: none of them counts within the quiet time of an ESC."""
+        return WALK_STARTS
+
     def drop_buffered(self, ch: str) -> bool:
         """A key typed before READY: True, it is dropped (a key that starts a motion)."""
         if ch not in WALK_STARTS:
@@ -455,7 +459,8 @@ class _KeyFilter:
     slow console output between keys cannot use the time up (review R9-1): such a walk key is
     an ``ESC`` (it stands a walk and stamps WalkConsole's quiet time again)."""
 
-    def __init__(self) -> None:
+    def __init__(self, starts: Collection[str] = WALK_STARTS) -> None:
+        self._starts = starts  # the keys that start a motion (the walk keys; the show's t)
         self._state = ""  # "", "esc", "csi", "ss3"
         self._t = -math.inf  # the last byte of a sequence
         self._esc_t = -math.inf  # the last ESC's arrival
@@ -480,7 +485,7 @@ class _KeyFilter:
                     self._state = {"[": "csi", "O": "ss3"}.get(ch, "")
                 elif self._state == "ss3" or "\x40" <= ch <= "\x7e":
                     self._state = ""
-            elif ch in WALK_STARTS and now - self._esc_t < WALK_KEY_QUIET_S:
+            elif ch in self._starts and now - self._esc_t < WALK_KEY_QUIET_S:
                 keys.append(ESC)
             else:
                 keys.append(ch)
@@ -497,7 +502,9 @@ def run(console: Console, fd: int) -> None:
         tty.setcbreak(fd, termios.TCSANOW)  # TCSANOW: no flush of keys already typed
         console.say(console.legend())
 
-        keyfilter = _KeyFilter()
+        keyfilter = _KeyFilter(
+            console.start_keys() if isinstance(console, WalkConsole) else WALK_STARTS
+        )
         # A character split between two reads decodes whole (review R8-3).
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 

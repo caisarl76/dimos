@@ -1555,3 +1555,108 @@ def test_s_right_after_t_does_not_start_an_act_before_the_step() -> None:
     finally:
         show.quit.set()
         loop.join(2.0)
+
+
+@pytest.mark.parametrize(
+    "first, then", [(b"\x1b[8;30;120", b"t"), (b"\x1bt", b"t")], ids=["split-csi", "alt-t-held"]
+)
+def test_a_t_that_ends_an_escape_sequence_or_follows_alt_t_starts_no_step(
+    first: bytes, then: bytes
+) -> None:
+    """Review P61-F-1: the end of a slow CSI sequence, and a t held after Alt+t, are no t."""
+    robot = _Robot()
+    show = robot.show(step=["step"])
+    console, _, live = _live_console(show, robot.said)
+    master, slave = pty.openpty()
+    reader = threading.Thread(target=run, args=(console, slave), daemon=True)
+    try:
+        reader.start()
+        assert live.wait(5.0)
+        os.write(master, first)
+        for _ in range(8):  # 1.2 s of a held key's repeats
+            time.sleep(0.15)
+            os.write(master, then)
+        time.sleep(0.5)
+        assert robot.events == [] and show._step_n == 0
+    finally:
+        os.write(master, b"q")
+        reader.join(5.0)
+        show.quit.set()
+        os.close(master)
+        os.close(slave)
+
+
+def test_a_step_asked_for_while_an_act_waits_for_the_stream_plays_before_the_act() -> None:
+    """Review P61-F-2: s (the act waits for the stream), then w, t, s: the step plays first."""
+    robot = _Robot()
+    robot.stream.up.clear()
+    show = robot.show(step=["step"])
+    show.resume()
+    time.sleep(0.3)  # the loop waits for the stream, for the act
+    show.hold("w")
+    show.step_once()
+    show.resume()
+    robot.stream.up.set()
+    try:
+        _until(lambda: "dance bad_hit" in robot.events)
+        assert robot.events.index("motion step") < robot.events.index("line 12_bad"), robot.events
+    finally:
+        show.quit.set()
+
+
+def test_the_walk_keys_are_refused_while_a_step_is_asked_for() -> None:
+    """Review P61-F-3: a step waits for the stream; 8 does not walk meanwhile."""
+    robot = _Robot()
+    robot.stream.up.clear()
+    show = robot.show(step=["step"])
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    show.step_once()
+    try:
+        assert console.press("8") is None and not console.walking
+        assert any("wait for the step motion" in text for text in robot.said)
+    finally:
+        show.quit.set()
+
+
+def test_t_during_an_acts_line_plays_after_the_act_and_the_line_plays_once() -> None:
+    """Review P61-F2-1: once its line has started, the act plays; the step comes after it."""
+    robot = _Robot()
+    speaking, done = threading.Event(), threading.Event()
+    speak = robot.speak
+
+    def slow_line(line: str) -> str | None:
+        result = speak(line)
+        speaking.set()
+        done.wait(5.0)
+        return result
+
+    robot.speak = slow_line  # type: ignore[method-assign]
+    show = robot.show(step=["step"])
+    show.resume()
+    try:
+        assert speaking.wait(2.0)
+        show.step_once()
+        done.set()
+        _until(lambda: "motion step" in robot.events)
+        assert robot.events[:3] == ["line 12_bad", "dance bad_hit", "motion step"], robot.events
+    finally:
+        done.set()
+        show.quit.set()
+
+
+def test_w_during_a_playing_step_keeps_the_walk_keys_refused_until_it_ends() -> None:
+    """Review P61-F2-2: w takes the steps asked for away, not the one that plays."""
+    robot = _Robot(dance_s=1.0)
+    show = robot.show(step=["step"])
+    console = ShowConsole("http://127.0.0.1:1/mcp", show, out=robot.said.append)
+    show.step_once()
+    try:
+        _until(lambda: "motion step" in robot.events)
+        show.hold("w")
+        assert not show.step.is_set()
+        assert console.press("8") is None and not console.walking
+        assert any("wait for the step motion" in text for text in robot.said)
+        _until(lambda: any("step ended" in line for line in robot.said), timeout=3.0)
+        assert not show.step_on
+    finally:
+        show.quit.set()
